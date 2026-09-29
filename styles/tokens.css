@@ -1,0 +1,72 @@
+/* Quiet Ground design tokens */
+:root {
+  /* Palette */
+  --paper: #F8F8F8; --mist: #E5E5E5; --stone: #E3E4DF; --ink: #232428;
+  --sage-100: #C8D3BB; --sage-300: #ACB4AA; --sage-500: #849188; --sage-700: #5E6B62;
+  --olive-50: #F2EFE9; --olive-200: #C7C4A3; --olive-400: #B3B07A; --olive-700: #6E7050;
+  --slate-100: #C0C7C6; --slate-400: #6C777A; --slate-600: #4B585C;
+  --sand-50: #DFDDDE; --sand-200: #C9C3BA; --sand-300: #C3B7A8;
+  --clay-100: #D0B9AE; --clay-300: #BB9C88; --clay-500: #987C6E;
+  --rust: #AC7664; --rust-700: #8A5646;
+
+  /* Roles: light */
+  --bg: #F2EFE9;
+  --surface: #F8F8F8;
+  --surface-sunk: #E3E4DF;
+  --line: #D6D5CE;
+  --text: #232428;
+  --text-muted: #5F6A6D;
+  --primary: #4B585C;
+  --on-primary: #F8F8F8;
+  --secondary: #C8D3BB;
+  --on-secondary: #232428;
+  --accent: #AC7664;
+  --accent-text: #8A5646;
+  --success-bg: #DDE4D3; --success-fg: #5E6B62;
+  --warning-bg: #E6E3CC; --warning-fg: #6E7050;
+  --danger-bg: #EBDDD6;  --danger-fg: #8A5646;
+  --focus: #AC7664;
+
+  /* Type (load Newsreader + Hanken Grotesk from Google Fonts) */
+  --font-display: "Newsreader", "Iowan Old Style", Georgia, serif;
+  --font-ui: "Hanken Grotesk", "Segoe UI", system-ui, sans-serif;
+
+  /* Space */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 72px;
+
+  /* Shape */
+  --radius-s: 4px; --radius-m: 10px; --radius-l: 18px; --radius-pill: 999px;
+  --shadow-low: 0 1px 2px rgba(35,36,40,.06), 0 2px 8px rgba(75,88,92,.06);
+  --shadow-high: 0 4px 12px rgba(35,36,40,.07), 0 16px 40px rgba(75,88,92,.10);
+}
+
+/* Roles: dark (follows the OS, or force with data-theme="dark") */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #232428; --surface: #2C2E32; --surface-sunk: #1C1D20; --line: #3B3E43;
+    --text: #E3E4DF; --text-muted: #ACB4AA;
+    --primary: #C8D3BB; --on-primary: #232428;
+    --secondary: #3A433E; --on-secondary: #E3E4DF;
+    --accent-text: #D0B9AE;
+    --success-bg: #2F3833; --success-fg: #C8D3BB;
+    --warning-bg: #36362B; --warning-fg: #C7C4A3;
+    --danger-bg: #3A2E2A;  --danger-fg: #D0B9AE;
+    --focus: #BB9C88;
+    --shadow-low: 0 1px 2px rgba(0,0,0,.3);
+    --shadow-high: 0 12px 32px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #232428; --surface: #2C2E32; --surface-sunk: #1C1D20; --line: #3B3E43;
+  --text: #E3E4DF; --text-muted: #ACB4AA;
+  --primary: #C8D3BB; --on-primary: #232428;
+  --secondary: #3A433E; --on-secondary: #E3E4DF;
+  --accent-text: #D0B9AE;
+  --success-bg: #2F3833; --success-fg: #C8D3BB;
+  --warning-bg: #36362B; --warning-fg: #C7C4A3;
+  --danger-bg: #3A2E2A;  --danger-fg: #D0B9AE;
+  --focus: #BB9C88;
+  --shadow-low: 0 1px 2px rgba(0,0,0,.3);
+  --shadow-high: 0 12px 32px rgba(0,0,0,.35);
+}
