@@ -2,6 +2,7 @@ import { Alert, Platform, View } from 'react-native';
 
 import { useAuth } from '@/auth/AuthProvider';
 import { Button, Card, Notice, Screen, Tag, Text } from '@/components/ui';
+import { LOCAL_ONLY } from '@/lib/localMode';
 import { syncEngine } from '@/sync/syncEngine';
 import { describeSyncStatus, syncTone, useSyncStatus } from '@/sync/useSyncStatus';
 
@@ -27,6 +28,17 @@ export default function Settings() {
     } else {
       void signOut();
     }
+  }
+
+  if (LOCAL_ONLY) {
+    return (
+      <Screen>
+        <Notice tone="warning" title="Local-only mode">
+          There is no account. Entries are saved only on this device and do not sync. Turn this off by removing
+          EXPO_PUBLIC_LOCAL_ONLY from .env.local.
+        </Notice>
+      </Screen>
+    );
   }
 
   return (

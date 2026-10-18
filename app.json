@@ -28,7 +28,16 @@
       "expo-status-bar",
       "expo-sqlite",
       "expo-secure-store",
-      "expo-font"
+      "expo-font",
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose photos to add to your journal.",
+          "cameraPermission": "Take photos to add to your journal.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "scheme": "journal",
     "experiments": {

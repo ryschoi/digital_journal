@@ -1,6 +1,8 @@
 import { Platform, type TextStyle } from 'react-native';
 
-type Family = 'display' | 'ui';
+import { CAPTION } from '@/widgets/caption';
+
+type Family = 'display' | 'ui' | 'board' | 'mono';
 type Weight = 300 | 400 | 500 | 600;
 
 // Native font files loaded in fonts.native.ts, one family name per weight
@@ -8,6 +10,8 @@ type Weight = 300 | 400 | 500 | 600;
 const NATIVE_FAMILIES: Record<Family, Partial<Record<Weight, string>>> = {
   display: { 300: 'Newsreader_300Light', 400: 'Newsreader_400Regular', 500: 'Newsreader_500Medium' },
   ui: { 400: 'HankenGrotesk_400Regular', 500: 'HankenGrotesk_500Medium', 600: 'HankenGrotesk_600SemiBold' },
+  board: { 400: 'font42dotSans_400Regular', 600: 'font42dotSans_600SemiBold' },
+  mono: { 400: 'FragmentMono_400Regular' },
 };
 
 /**
@@ -21,6 +25,9 @@ export function font(family: Family, weight: Weight): TextStyle {
   return { fontFamily: NATIVE_FAMILIES[family][weight] };
 }
 
+/** The platform font: SF Pro on iOS, as in the Figma widget designs. */
+const system: TextStyle = Platform.OS === 'web' ? { fontFamily: 'system-ui, -apple-system, sans-serif' } : {};
+
 /** Type scale from docs/design-system.html. Headings stay light; weight comes from size. */
 export const type = {
   display: { ...font('display', 300), fontSize: 56, lineHeight: 59, letterSpacing: -1.4 },
@@ -33,4 +40,14 @@ export const type = {
   small: { ...font('ui', 400), fontSize: 13, lineHeight: 20 },
   label: { ...font('ui', 500), fontSize: 14, lineHeight: 20 },
   button: { ...font('ui', 500), fontSize: 15, lineHeight: 20 },
+  /** Day screen date, from Figma (Capstone process book, node 53:70): "Wed **Oct 14**". */
+  boardDate: { ...font('board', 400), fontSize: 20, lineHeight: 24 },
+  boardDateStrong: { ...font('board', 600), fontSize: 20, lineHeight: 24 },
+  /** Widget text, from Figma (58:280, 63:297, 63:299). */
+  widgetText: { ...system, fontWeight: '400', fontSize: 13, lineHeight: 16 },
+  widgetCaption: { ...system, fontWeight: '400', fontSize: 12, lineHeight: 14 },
+  /** The name of the option in the middle of the add-widget fan. */
+  /** Caption stickers. Sized from these numbers (see src/widgets/caption.ts). */
+  caption: { ...font('mono', 400), fontSize: CAPTION.fontSize, lineHeight: CAPTION.lineHeight },
+  fanLabel: { ...font('mono', 400), fontSize: 13, lineHeight: 16, textTransform: 'uppercase', letterSpacing: 0.5 },
 } satisfies Record<string, TextStyle>;

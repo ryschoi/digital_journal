@@ -1,9 +1,9 @@
 # Digital Journal — Product Spec
 
 ## Platforms
-- Mobile app (iOS / Android)
-- Web app (browser)
-- Built from one codebase
+- **Mobile app (iOS / Android): primary.** Design and test for phones first.
+- Web app (browser): kept working for now, but not a focus. Mobile may end up being the only target.
+- Built from one codebase (Expo). A Swift rewrite was considered and rejected.
 
 ## Core requirements
 - **End-to-end encryption.** Entries are encrypted on the device before they reach the server. The server only ever stores ciphertext.
@@ -16,11 +16,22 @@
 - TypeScript
 
 ## Concept
-_TODO: to be written up after the user explains the concept._
+Each day is one journal entry, and an entry is a **canvas of widgets** rather than a page of text. A song, a few photos and a short note together make a picture of the day.
+
+The look and feel copies the iPhone: the day screen is modeled on the iOS **Today View** (the widgets-only screen you get by swiping right on the Home Screen). It has a date header over a dark canvas. Unlike iOS, the grid can have gaps: widgets snap into cells, but cells and whole rows can stay empty, and the two-column grid extends down as far as it's used. Editing works like the Home Screen: hold anywhere to make the widgets jiggle, drag to move (it drops into the cell under it), drag the corner handle to resize, use the badge to remove, and use "+" to fan out what can be added: cards on a curve along the bottom of the screen that spin when swiped.
 
 ## Features
 ### MVP
-_TODO_
+- **One canvas per day.** The app opens on today. Past days are listed under the calendar button.
+- **Widget sizes** (iPhone 16 Pro): xs 167×60 (songs only), small 167×167 (square), medium 346×137, large 346×346 (square). xs and small take half a row. 12pt gap, 16pt corners.
+- **Edit mode:** hold to jiggle, drag to rearrange, remove badge, resize handle, "+" and Done.
+- **Add fan:** "+" fans out cards (Note, Song, Photo, Camera, then the stickers: Stamp, Caption) along a curve at the bottom of the screen. Swipe to spin it, tap a card to add. New widgets start at a default size (note medium, song medium, photo small) and can be resized from the corner. Stamps are always small.
+- **Widgets:**
+  - **Note:** text, typed straight into the widget (tap it to bring up the keyboard). While typing, a button next to Done hides or shows its box; without it, the text sits straight on the board (with a dashed outline while editing).
+  - **Photo:** from the photo library, resized on the device and stored encrypted inside the day's entry.
+  - **Stamp:** a photo (library or camera) framed as a postage stamp on off-white paper, the height of a small widget. It floats like a sticker: it stays where it's dropped, on top of other widgets, Across, it can't hang more than 10pt past the sides of the grid; down, it can go anywhere, and the day grows to fit.
+  - **Caption:** a sticker. One line of Fragment Mono, up to 40 characters, on a square-cornered white or black strip that fits the text (the button next to Done switches the color). It floats like a stamp. An empty caption is removed when the keyboard closes.
+  - **Spotify:** paste a share link to show the title, artist and artwork. Tapping it opens Spotify.
 
 ### Later
 _TODO_

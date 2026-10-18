@@ -1,0 +1,433 @@
+import * as Haptics from 'expo-haptics';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  cancelAnimation,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import Svg, { Path } from 'react-native-svg';
+
+import { useTheme } from '@/theme/useTheme';
+import { layout, makeRoom, place, RADIUS, sizeOf, type Rect } from '@/widgets/layout';
+import { onGrid, sizesFor, type Widget } from '@/widgets/types';
+
+import { Glass } from './Glass';
+import { stampInset, WidgetView, type NoteEditing } from './WidgetView';
+
+const SPRING = { damping: 18, stiffness: 180, mass: 0.9 };
+/** Room around each widget for the remove badge, which hangs off the corner. */
+const BLEED = 10;
+const JIGGLE_DEG = 0.9;
+
+/**
+ * The resize handle: a thick rounded arc hugging the bottom-right corner, as on
+ * the iOS Home Screen. Its box is big enough to grab, and since it's anchored to
+ * the widget's corner it moves only when the widget does.
+ */
+const HANDLE_THICKNESS = 9;
+const HANDLE_OUTSET = 3; // between the widget's edge and the arc
+const HANDLE_MARGIN = 14; // room in the box for the arc's rounded ends
+const HANDLE_RADIUS = RADIUS + HANDLE_OUTSET + HANDLE_THICKNESS / 2;
+const HANDLE_BOX = HANDLE_MARGIN + HANDLE_RADIUS + HANDLE_THICKNESS;
+// The box's corner-arc center sits on the widget's corner-arc center.
+const HANDLE_OFFSET = BLEED + RADIUS + HANDLE_MARGIN - HANDLE_BOX;
+
+function arcPath() {
+  const c = HANDLE_MARGIN;
+  const point = (deg: number) => {
+    const a = (deg * Math.PI) / 180;
+    return `${c + HANDLE_RADIUS * Math.cos(a)} ${c + HANDLE_RADIUS * Math.sin(a)}`;
+  };
+  // A little past a quarter turn at each end, like the iOS handle.
+  return `M ${point(-8)} A ${HANDLE_RADIUS} ${HANDLE_RADIUS} 0 0 1 ${point(98)}`;
+}
+const ARC = arcPath();
+
+/** The smallest and largest a widget can be stretched to. */
+function sizeBounds(widget: Widget) {
+  const sizes = sizesFor(widget.kind).map(sizeOf);
+  return {
+    minWidth: Math.min(...sizes.map((s) => s.width)),
+    maxWidth: Math.max(...sizes.map((s) => s.width)),
+    minHeight: Math.min(...sizes.map((s) => s.height)),
+    maxHeight: Math.max(...sizes.map((s) => s.height)),
+  };
+}
+
+/** Follows the finger within the limits and resists past them, like iOS overscroll. */
+function rubberBand(value: number, min: number, max: number) {
+  'worklet';
+  if (value < min) return min - Math.sqrt(min - value) * 2;
+  if (value > max) return max + Math.sqrt(value - max) * 2;
+  return value;
+}
+
+type ItemProps = {
+  widget: Widget;
+  rect: Rect;
+  editing: boolean;
+  /** Set while the keyboard is open on this note: the widget holds still and takes touches as text. */
+  noteEditing?: NoteEditing;
+  onLongPress: () => void;
+  onTap: (w: Widget) => void;
+  onMoveStart: () => void;
+  onMoveEnd: (id: string, x: number, y: number) => void;
+  onRemove: (w: Widget) => void;
+  onResizeStart: () => void;
+  onResizeMove: (id: string, width: number, height: number) => void;
+  onResizeEnd: () => void;
+};
+
+function CanvasItem({
+  widget,
+  rect,
+  editing,
+  noteEditing,
+  onLongPress,
+  onTap,
+  onMoveStart,
+  onMoveEnd,
+  onRemove,
+  onResizeStart,
+  onResizeMove,
+  onResizeEnd,
+}: ItemProps) {
+  const { colors } = useTheme();
+  // Kinds that come in one size (stamps) have no resize handle.
+  const resizable = sizesFor(widget.kind).length > 1;
+  const floats = !onGrid(widget);
+  // Captions are square-cornered strips.
+  const radius = widget.kind === 'caption' ? 0 : RADIUS;
+  // The remove badge sits on the paper's corner, not the cell's.
+  const badgeAt = widget.kind === 'stamp' ? stampInset(rect.width, rect.height) : { x: 0, y: 0 };
+  const x = useSharedValue(rect.x);
+  const y = useSharedValue(rect.y);
+  const w = useSharedValue(rect.width);
+  const h = useSharedValue(rect.height);
+  const startX = useSharedValue(0);
+  const startY = useSharedValue(0);
+  const startW = useSharedValue(0);
+  const startH = useSharedValue(0);
+  // The size the widget settles at: its current size, or while resizing, the nearest one to the finger.
+  const targetW = useSharedValue(rect.width);
+  const targetH = useSharedValue(rect.height);
+  const dragging = useSharedValue(false);
+  const resizing = useSharedValue(false);
+  const scale = useSharedValue(1);
+  const rotation = useSharedValue(0);
+  const badge = useSharedValue(editing ? 1 : 0);
+  // Read inside gestures, so entering edit mode mid-press doesn't reconfigure them.
+  const editingSV = useSharedValue(editing);
+
+  // Spring to the widget's place and size whenever they change, unless it's under the finger.
+  useEffect(() => {
+    targetW.set(rect.width);
+    targetH.set(rect.height);
+    if (!resizing.value) {
+      w.set(withSpring(rect.width, SPRING));
+      h.set(withSpring(rect.height, SPRING));
+    }
+    if (!dragging.value) {
+      x.set(withSpring(rect.x, SPRING));
+      y.set(withSpring(rect.y, SPRING));
+    }
+  }, [rect.x, rect.y, rect.width, rect.height, x, y, w, h, dragging, resizing, targetW, targetH]);
+
+  // Edit mode: every widget wobbles slightly out of step with the others,
+  // except a note being typed into.
+  const typing = noteEditing !== undefined;
+  useEffect(() => {
+    editingSV.set(editing);
+    badge.set(withTiming(editing ? 1 : 0, { duration: 180 }));
+    if (editing && !typing) {
+      const half = 115 + Math.random() * 30;
+      rotation.set(
+        withDelay(
+          Math.random() * 120,
+          withRepeat(withSequence(withTiming(-JIGGLE_DEG, { duration: half }), withTiming(JIGGLE_DEG, { duration: half })), -1, true),
+        ),
+      );
+    } else {
+      cancelAnimation(rotation);
+      rotation.set(withTiming(0, { duration: 120 }));
+    }
+  }, [editing, typing, rotation, badge, editingSV]);
+
+  const longPress = Gesture.LongPress()
+    .enabled(!typing)
+    .minDuration(350)
+    .onStart(() => {
+      if (!editingSV.value) runOnJS(onLongPress)();
+    });
+
+  // Outside edit mode, holding then moving picks the widget up straight away (as on iOS).
+  const pan = Gesture.Pan()
+    .enabled(!typing)
+    .activateAfterLongPress(editing ? 120 : 350)
+    .onStart(() => {
+      dragging.set(true);
+      startX.set(x.value);
+      startY.set(y.value);
+      scale.set(withSpring(1.06, SPRING));
+      runOnJS(onMoveStart)();
+    })
+    .onUpdate((e) => {
+      x.set(startX.value + e.translationX);
+      y.set(startY.value + e.translationY);
+    })
+    .onFinalize(() => {
+      if (!dragging.value) return;
+      dragging.set(false);
+      scale.set(withSpring(1, SPRING));
+      runOnJS(onMoveEnd)(widget.id, x.value, y.value);
+    });
+
+  const tap = Gesture.Tap()
+    .enabled(!typing)
+    .maxDuration(300)
+    .onEnd((_e, success) => {
+      if (success) runOnJS(onTap)(widget);
+    });
+
+  const gesture = Gesture.Exclusive(Gesture.Simultaneous(longPress, pan), tap);
+
+  // Drag the corner: the widget stretches with the finger, then settles at
+  // whichever of its sizes is nearest when let go.
+  const bounds = sizeBounds(widget);
+  const resize = Gesture.Pan()
+    .minDistance(1)
+    .onStart(() => {
+      resizing.set(true);
+      cancelAnimation(w);
+      cancelAnimation(h);
+      startW.set(w.value);
+      startH.set(h.value);
+      runOnJS(onResizeStart)();
+    })
+    .onUpdate((e) => {
+      const width = startW.value + e.translationX;
+      const height = startH.value + e.translationY;
+      w.set(rubberBand(width, bounds.minWidth, bounds.maxWidth));
+      h.set(rubberBand(height, bounds.minHeight, bounds.maxHeight));
+      runOnJS(onResizeMove)(widget.id, width, height);
+    })
+    .onFinalize(() => {
+      if (!resizing.value) return;
+      resizing.set(false);
+      w.set(withSpring(targetW.value, SPRING));
+      h.set(withSpring(targetH.value, SPRING));
+      runOnJS(onResizeEnd)();
+    });
+
+  const container = useAnimatedStyle(() => ({
+    position: 'absolute',
+    left: x.value - BLEED,
+    top: y.value - BLEED,
+    width: w.value + BLEED * 2,
+    height: h.value + BLEED * 2,
+    padding: BLEED,
+    // Stamps float above the grid's widgets; whatever's being moved goes above everything.
+    zIndex: dragging.value || resizing.value ? 10 : floats ? 1 : 0,
+    transform: [{ scale: scale.value }, { rotate: `${dragging.value ? 0 : rotation.value}deg` }],
+  }));
+  const face = useAnimatedStyle(() => ({ width: w.value, height: h.value }));
+  const controls = useAnimatedStyle(() => ({
+    opacity: badge.value,
+    transform: [{ scale: 0.4 + badge.value * 0.6 }],
+  }));
+  const handle = useAnimatedStyle(() => ({ opacity: badge.value }));
+
+  return (
+    <Animated.View style={container}>
+      <GestureDetector gesture={gesture}>
+        <Animated.View style={[face, { borderRadius: radius, overflow: 'hidden' }]}>
+          {/* Fills the face, so the card stretches mid-resize while its contents keep the nearest size's layout. */}
+          <WidgetView
+            widget={widget}
+            width={rect.width}
+            height={rect.height}
+            radius={radius}
+            noteEditing={noteEditing}
+            outline={editing || typing}
+            fill
+          />
+        </Animated.View>
+      </GestureDetector>
+      {editing ? (
+        <>
+          <Animated.View style={[{ position: 'absolute', left: badgeAt.x, top: badgeAt.y }, controls]}>
+            <Pressable onPress={() => onRemove(widget)} accessibilityRole="button" accessibilityLabel="Remove widget" hitSlop={8}>
+              <Glass
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: 13,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <View
+                  style={{
+                    width: 11,
+                    height: 2.5,
+                    borderRadius: 2,
+                    backgroundColor: colors.onBoard,
+                  }}
+                />
+              </Glass>
+            </Pressable>
+          </Animated.View>
+          {resizable ? (
+            <GestureDetector gesture={resize}>
+              <Animated.View
+                accessibilityLabel="Resize widget"
+                style={[
+                  {
+                    position: 'absolute',
+                    right: HANDLE_OFFSET,
+                    bottom: HANDLE_OFFSET,
+                    width: HANDLE_BOX,
+                    height: HANDLE_BOX,
+                  },
+                  handle,
+                ]}
+              >
+                <Svg width={HANDLE_BOX} height={HANDLE_BOX}>
+                  <Path d={ARC} stroke={colors.resizeHandle} strokeWidth={HANDLE_THICKNESS} strokeLinecap="round" fill="none" />
+                </Svg>
+              </Animated.View>
+            </GestureDetector>
+          ) : null}
+        </>
+      ) : null}
+    </Animated.View>
+  );
+}
+
+type CanvasProps = {
+  widgets: Widget[];
+  editing: boolean;
+  /** The note being typed into, if any. */
+  typingId: string | null;
+  onNoteSave: (id: string, text: string) => void;
+  onNoteDone: () => void;
+  onEnterEdit: () => void;
+  onOpen: (w: Widget) => void;
+  /** New positions or sizes, after a move or resize ends. */
+  onChange: (next: Widget[]) => void;
+  onRemove: (w: Widget) => void;
+  /** True while a widget is being moved or resized, so the page can stop scrolling. */
+  onDragChange: (active: boolean) => void;
+};
+
+/**
+ * The day's widgets on a grid that can have gaps. Tap to open, hold to edit,
+ * drag to move (it drops into the cell under it), drag the corner to resize.
+ */
+export function WidgetCanvas({
+  widgets,
+  editing,
+  typingId,
+  onNoteSave,
+  onNoteDone,
+  onEnterEdit,
+  onOpen,
+  onChange,
+  onRemove,
+  onDragChange,
+}: CanvasProps) {
+  // While resizing, the canvas shows its own copy and saves it when the finger lifts.
+  const [preview, setPreview] = useState<Widget[] | null>(null);
+  const previewRef = useRef<Widget[] | null>(null);
+  // What's being typed into a caption, before it's saved, so the strip grows with each keystroke.
+  const [draft, setDraft] = useState<{ id: string; text: string } | null>(null);
+  const shown = (preview ?? widgets).map((w) => (w.kind === 'caption' && draft?.id === w.id ? { ...w, text: draft.text } : w));
+  const { rects } = layout(shown);
+
+  function enterEdit() {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    onEnterEdit();
+  }
+
+  function moveEnd(id: string, x: number, y: number) {
+    onDragChange(false);
+    onChange(place(widgets, id, x, y));
+  }
+
+  function resizeStart() {
+    previewRef.current = widgets;
+    setPreview(widgets);
+    onDragChange(true);
+  }
+
+  /** Snap to whichever of the widget's sizes is closest to where the corner is. */
+  function resizeMove(id: string, width: number, height: number) {
+    const current = previewRef.current;
+    const widget = current?.find((w) => w.id === id);
+    if (!current || !widget) return;
+    let nearest = widget.size;
+    let best = Infinity;
+    for (const size of sizesFor(widget.kind)) {
+      const s = sizeOf(size);
+      const d = (s.width - width) ** 2 + (s.height - height) ** 2;
+      if (d < best) {
+        best = d;
+        nearest = size;
+      }
+    }
+    if (nearest === widget.size) return;
+    previewRef.current = current.map((w) => (w.id === id ? { ...w, size: nearest } : w));
+    setPreview(previewRef.current);
+    void Haptics.selectionAsync();
+  }
+
+  function resizeEnd() {
+    const final = previewRef.current;
+    previewRef.current = null;
+    setPreview(null);
+    onDragChange(false);
+    const resized = final?.find((w, i) => w.size !== widgets[i]?.size);
+    if (final && resized) onChange(makeRoom(final, resized.id));
+  }
+
+  return (
+    <>
+      {shown.map((w) => (
+        <CanvasItem
+          key={w.id}
+          widget={w}
+          rect={rects[w.id]}
+          editing={editing}
+          noteEditing={
+            w.id === typingId
+              ? {
+                  onSave: (text) => onNoteSave(w.id, text),
+                  onDone: () => {
+                    setDraft(null);
+                    onNoteDone();
+                  },
+                  onDraft: w.kind === 'caption' ? (text) => setDraft({ id: w.id, text }) : undefined,
+                }
+              : undefined
+          }
+          onLongPress={enterEdit}
+          onTap={onOpen}
+          onMoveStart={() => onDragChange(true)}
+          onMoveEnd={moveEnd}
+          onRemove={onRemove}
+          onResizeStart={resizeStart}
+          onResizeMove={resizeMove}
+          onResizeEnd={resizeEnd}
+        />
+      ))}
+    </>
+  );
+}

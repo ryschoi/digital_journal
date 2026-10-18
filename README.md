@@ -19,6 +19,9 @@ An end-to-end encrypted, offline-first journal for iOS, Android and web, built f
    npm run android  # Android emulator or Expo Go
    ```
 
+### Local-only mode (development)
+To use the app without an account, add `EXPO_PUBLIC_LOCAL_ONLY=true` to `.env.local` and restart the dev server. The app opens straight to the journal. Entries are encrypted with a key kept only on this device and never sync. Remove the line to go back to accounts and sync.
+
 ## Checks
 
 ```sh
@@ -61,7 +64,7 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
 | signed out | `(auth)/sign-in`, `(auth)/sign-up` |
 | just signed up | `recovery-phrase` |
 | signed in, key not on this device | `unlock` |
-| ready | `(app)/`: entry list, `entry/[id]` editor, `settings` |
+| ready | `(app)/`: today's widget canvas (`index`), a past day (`day/[date]`), the list of days (`days`), `settings` |
 
 ### Design system: Quiet Ground (`styles/`, `src/theme/`)
 - `styles/tokens.css` is the **single source of truth**. The full reference is `docs/design-system.html`; open it in a browser.
@@ -75,8 +78,16 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
 - **Components** (`src/components/ui.tsx`) follow the design doc: Button (primary / secondary / quiet / accent / danger), TextField, Card, Notice, Tag.
   - Keep **accent** to one action per screen.
 
+### Widgets (`src/widgets/`, `src/components/today/`)
+- Each day is one entry. Its encrypted blob holds `{ day, widgets: [...] }`; each widget stores its size and its grid cell (`row`, `col`) (`src/entries/entries.ts`).
+- A day's entry id is derived from the date with an HMAC keyed by the master key. Two devices editing the same day write to the same entry (last write wins), and the server can't tell which day an id belongs to.
+- Entries from before the widget grid (title + body) show up as a note on their day. They're folded into the day's entry the next time that day is saved.
+- The day is a two-column grid that can have gaps and scrolls vertically. Columns are a small widget wide; each row is as tall as its tallest widget, and empty rows are small-widget height. `layout.ts` holds the sizes, cells and overlap handling, and is unit tested. `WidgetCanvas.tsx` handles the jiggle, moving and corner-drag resizing (Reanimated + Gesture Handler + SVG). Widgets saved without a cell get the old two-column order when loaded. Stamps are the exception: they float over the grid at an `x`/`y`, kept within the grid's two columns (plus 10pt) across, and anywhere below the top.
+- Photos are resized to at most 1200px JPEG and stored base64 inside the entry. That's fine for a prototype, but a day with many photos makes every save re-encrypt them all. Moving photos to separate encrypted attachments is listed below.
+
 ## Not built yet
 - **Screens for "forgot password → recovery phrase" and "change password."** The crypto for both is done and tested (`unwrapWithRecoveryPhrase`, `rewrapForPassword`); they still need UI and a Supabase password-reset flow.
 - **Search.** It has to run on the device, since the server only has ciphertext.
-- **Encrypted photos and attachments.**
+- **Photos as separate encrypted attachments,** instead of inside the day's entry.
+- **iOS Home Screen widgets** (outside the app). These need a small WidgetKit extension written in Swift.
 - **The real features and design,** which will follow the concept write-up and the Figma file.

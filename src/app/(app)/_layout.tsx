@@ -7,8 +7,10 @@ export default function AppLayout() {
   const theme = useTheme();
   return (
     <Stack screenOptions={headerOptions(theme)}>
-      <Stack.Screen name="index" options={{ title: 'Journal' }} />
-      <Stack.Screen name="entry/[id]" options={{ title: '' }} />
+      {/* Day screens and the calendar draw their own Today View-style header. */}
+      <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="day/[date]" options={{ headerShown: false }} />
+      <Stack.Screen name="days" options={{ headerShown: false }} />
       <Stack.Screen name="settings" options={{ title: 'Settings' }} />
     </Stack>
   );

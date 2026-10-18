@@ -134,6 +134,8 @@ export const syncEngine = {
   /** Call after a local write; batches rapid edits (e.g. typing) into one sync. */
   requestSync() {
     void refreshPending();
+    // Only sync while the engine is running (signed in, not local-only mode).
+    if (!teardown) return;
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => void syncEngine.syncNow(), 1_500);
   },

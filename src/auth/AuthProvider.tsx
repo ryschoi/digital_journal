@@ -13,6 +13,7 @@ import {
 import { clearMasterKey, loadMasterKey, saveMasterKey } from '../crypto/keystore';
 import { randomBytes } from '../crypto/random';
 import { localStore } from '../db/localStore';
+import { LOCAL_ONLY } from '../lib/localMode';
 import { supabase } from '../lib/supabase';
 import { syncEngine } from '../sync/syncEngine';
 
@@ -55,6 +56,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    if (LOCAL_ONLY) {
+      // No account: reuse this device's key, or make one the first time.
+      (async () => {
+        const key = (await loadMasterKey()) ?? randomBytes(32);
+        if (cancelled) return;
+        // Marks the local data as not belonging to an account, so a later real
+        // sign-in clears it instead of syncing entries encrypted with this key.
+        await localStore.setMeta('userId', 'local');
+        await activate(key);
+        setInitializing(false);
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
     (async () => {
       const [{ data }, key] = await Promise.all([supabase.auth.getSession(), loadMasterKey()]);
       if (cancelled) return;
@@ -70,20 +86,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       sub.subscription.unsubscribe();
     };
-  }, []);
+  }, [activate]);
 
   const status: AuthStatus = initializing
     ? 'loading'
     : pending
       ? 'recoveryPhrase'
-      : !session
+      : !session && !LOCAL_ONLY
         ? 'signedOut'
         : !unlocked
           ? 'locked'
           : 'ready';
 
   useEffect(() => {
-    if (status !== 'ready') return;
+    if (status !== 'ready' || LOCAL_ONLY) return;
     syncEngine.start();
     return () => syncEngine.stop();
   }, [status]);
