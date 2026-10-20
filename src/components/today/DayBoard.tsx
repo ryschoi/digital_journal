@@ -1,24 +1,25 @@
 import * as Haptics from 'expo-haptics';
-import { router } from 'expo-router';
 import { useRef, useState } from 'react';
 import { Alert, Keyboard, Platform, Text as RNText, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Button, Text } from '@/components/ui';
+import { useHome, useHomeLock } from '@/components/home/Home';
 import { newWidgetId, parseDayKey } from '@/entries/entries';
 import { useDay } from '@/entries/useEntries';
 import { useTheme } from '@/theme/useTheme';
 import { GAP, layout, place } from '@/widgets/layout';
 import { pickPhoto, takePhoto } from '@/widgets/photo';
-import type { Widget } from '@/widgets/types';
+import type { SongInfo } from '@/widgets/song';
+import type { SpotifyWidget, Widget } from '@/widgets/types';
 
 import { AddFan, type AddOption } from './AddFan';
 import { GlassButton } from './Glass';
 import { Icon } from './Icon';
 import { choosePhoto } from './photoActions';
 import { SongSheet } from './SongSheet';
+import { promptForSong } from './songActions';
 import { WidgetEditor, type EditableWidget } from './WidgetEditor';
 import { WidgetCanvas } from './WidgetCanvas';
 
@@ -42,11 +43,11 @@ function confirmRemove(onConfirm: () => void) {
 /**
  * One day's entry: a date header over a grid of widgets that scrolls down. Hold anywhere to edit, as on the iOS Home Screen.
  */
-export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
+export function DayBoard({ day }: { day: string }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const screen = useWindowDimensions();
-  const { widgets, loading, update } = useDay(day);
+  const { widgets, update } = useDay(day);
   // How far the canvas is scrolled, so new widgets land in view.
   const scroll = useRef(0);
 
@@ -57,26 +58,33 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
   const canvasHeight = Math.max(screen.height - headerHeight - PAD, used.height + screen.height * 0.5);
 
   const [editing, setEditing] = useState(false);
-  // The fan of things to add, and the link sheet for a song picked from it.
+  // The fan of things to add, and the link sheet for a song being added (no id) or changed.
   const [fanOpen, setFanOpen] = useState(false);
-  const [songOpen, setSongOpen] = useState(false);
+  const [songSheet, setSongSheet] = useState<{ id?: string } | null>(null);
   // The note whose text is being typed in place.
   const [typingId, setTypingId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // The calendar is a swipe away, except while editing, typing or adding, when a swipe means something else.
+  const { showCalendar } = useHome();
+  useHomeLock(editing || !!typingId || fanOpen || dragging);
 
   const date = parseDayKey(day);
   // Header reads "Wed Oct 14", weekday regular and date semibold (Figma 53:70).
   const shortWeekday = date.toLocaleDateString(undefined, { weekday: 'short' });
   const shortMonthDay = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const editable = widgets.find((w): w is EditableWidget => w.id === editId && w.kind !== 'note' && w.kind !== 'caption') ?? null;
+  const editable = widgets.find((w): w is EditableWidget => w.id === editId && (w.kind === 'photo' || w.kind === 'stamp')) ?? null;
   const typing = widgets.find((w) => w.id === typingId);
+  const changingSong = widgets.find((w): w is SpotifyWidget => w.kind === 'spotify' && w.id === songSheet?.id);
 
   function open(w: Widget) {
     // Tapping a widget opens its options: the text for a note or caption, the link for a song, the photo for a photo or stamp.
     if (w.kind === 'note' || w.kind === 'caption') setTypingId(w.id);
     else if ((w.kind === 'photo' || w.kind === 'stamp') && Platform.OS === 'ios') void changePhoto(w);
-    else setEditId(w.id);
+    else if (w.kind === 'spotify') {
+      if (Platform.OS === 'ios') void changeSong(w);
+      else setSongSheet({ id: w.id });
+    } else setEditId(w.id);
   }
 
   // iOS: the system action sheet, as in Photos and Contacts.
@@ -100,7 +108,7 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
   async function choose(option: AddOption) {
     setFanOpen(false);
     if (option === 'note') return add({ id: newWidgetId(), kind: 'note', size: 'medium', text: '' });
-    if (option === 'song') return setSongOpen(true);
+    if (option === 'song') return Platform.OS === 'ios' ? addSong() : setSongSheet({});
     if (option === 'stamp') return addStamp();
     if (option === 'caption') return add({ id: newWidgetId(), kind: 'caption', size: 'xs', text: '', tone: 'white' });
     try {
@@ -110,6 +118,28 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
       Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));
     }
   }
+
+  // iOS: the system text prompt, as when adding a bookmark in Safari. Elsewhere: the link sheet.
+  async function addSong() {
+    try {
+      const info = await promptForSong();
+      if (info) add({ id: newWidgetId(), kind: 'spotify', size: 'medium', ...info });
+    } catch (e) {
+      Alert.alert("Couldn't add the song", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  // The same prompt as adding, starting from the song's link.
+  async function changeSong(w: SpotifyWidget) {
+    try {
+      const info = await promptForSong(w.url);
+      if (info) setSong(w.id, info);
+    } catch (e) {
+      Alert.alert("Couldn't change the song", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const setSong = (id: string, info: SongInfo) => update((ws) => ws.map((x) => (x.id === id && x.kind === 'spotify' ? { ...x, ...info } : x)));
 
   // A stamp's photo can come from the library or the camera (iOS asks which, as when changing a photo).
   async function addStamp() {
@@ -172,12 +202,6 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
       onPress={() => setFanOpen(true)}
       accessibilityLabel="Add widget"
     />
-  ) : !isToday ? (
-    <GlassButton
-      icon={<Icon ios="chevron.left" material="chevron_left" size={16} color={colors.onBoard} />}
-      onPress={() => router.back()}
-      accessibilityLabel="Back"
-    />
   ) : (
     <View />
   );
@@ -193,7 +217,7 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
   ) : (
     <GlassButton
       icon={<Icon ios="calendar" material="calendar_month" size={16} color={colors.onBoard} />}
-      onPress={() => router.push('/days')}
+      onPress={showCalendar}
       accessibilityLabel="All days"
     />
   );
@@ -222,8 +246,6 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
       if (success) runOnJS(tapBackground)();
     }),
   );
-
-  const empty = !loading && widgets.length === 0;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
@@ -287,22 +309,10 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
         </View>
       </View>
 
-      {empty && !fanOpen ? (
-        <View
-          pointerEvents="box-none"
-          style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center', gap: space[4], padding: PAD }]}
-        >
-          <Text style={{ textAlign: 'center', color: colors.onBoard, opacity: 0.7 }}>
-            Add a song, a photo or a few lines.{'\n'}Together they make a picture of the day.
-          </Text>
-          <Button label="Add Widget" onPress={() => setFanOpen(true)} />
-        </View>
-      ) : null}
-
       <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
 
       {/* Above the fan, so it can close it again. */}
-      {(!empty && !editing) || fanOpen ? (
+      {!editing || fanOpen ? (
         <View
           pointerEvents="box-none"
           style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + space[4], alignItems: 'center' }}
@@ -322,12 +332,14 @@ export function DayBoard({ day, isToday }: { day: string; isToday: boolean }) {
       ) : null}
 
       <SongSheet
-        visible={songOpen}
-        onAdd={(info) => {
-          setSongOpen(false);
-          add({ id: newWidgetId(), kind: 'spotify', size: 'medium', ...info });
+        visible={songSheet !== null}
+        currentLink={changingSong?.url}
+        onSubmit={(info) => {
+          setSongSheet(null);
+          if (changingSong) setSong(changingSong.id, info);
+          else add({ id: newWidgetId(), kind: 'spotify', size: 'medium', ...info });
         }}
-        onClose={() => setSongOpen(false)}
+        onClose={() => setSongSheet(null)}
       />
       <WidgetEditor
         widget={editable}

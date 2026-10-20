@@ -50,7 +50,8 @@ export default function SignUp() {
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {/* The one accent action on this screen. */}
       <Button variant="accent" label={busy ? 'Generating your keys…' : 'Create account'} onPress={submit} loading={busy} disabled={!email || !password} />
-      <Link href="/sign-in">
+      {/* Swaps screens rather than stacking them, so there's nothing to go back to. */}
+      <Link href="/sign-in" replace>
         <Text tone="accent">Already have an account? Sign in</Text>
       </Link>
     </Screen>

@@ -22,7 +22,12 @@ The look and feel copies the iPhone: the day screen is modeled on the iOS **Toda
 
 ## Features
 ### MVP
-- **One canvas per day.** The app opens on today. Past days are listed under the calendar button.
+- **One canvas per day.** The app opens on today. Past days are in the calendar.
+- **Two pages, no history.** The day and the calendar sit side by side; swipe between them (calendar on the right) or use the calendar button. Tapping a day in the calendar slides back to the day page showing it. There are no back buttons: wherever you go is where you are. Months in the calendar page vertically, newest at the bottom. Settings opens as a sheet with Done.
+- **Looking back** (the calendar button), three views, switched from the bottom:
+  - **Month:** a calendar a month per page. Days with an entry show a cover (photo, song artwork or note) with the date on it.
+  - **All boards:** every day's board, newest first, joined into one long board that scrolls. Each keeps its own layout. The date of the board at the top shows in the header.
+  - **Songs:** every song added, newest first, as covers stacked up and to the right. Scroll to bring older ones forward. Tap the front one to open it.
 - **Widget sizes** (iPhone 16 Pro): xs 167×60 (songs only), small 167×167 (square), medium 346×137, large 346×346 (square). xs and small take half a row. 12pt gap, 16pt corners.
 - **Edit mode:** hold to jiggle, drag to rearrange, remove badge, resize handle, "+" and Done.
 - **Add fan:** "+" fans out cards (Note, Song, Photo, Camera, then the stickers: Stamp, Caption) along a curve at the bottom of the screen. Swipe to spin it, tap a card to add. New widgets start at a default size (note medium, song medium, photo small) and can be resized from the corner. Stamps are always small.
@@ -31,7 +36,7 @@ The look and feel copies the iPhone: the day screen is modeled on the iOS **Toda
   - **Photo:** from the photo library, resized on the device and stored encrypted inside the day's entry.
   - **Stamp:** a photo (library or camera) framed as a postage stamp on off-white paper, the height of a small widget. It floats like a sticker: it stays where it's dropped, on top of other widgets, Across, it can't hang more than 10pt past the sides of the grid; down, it can go anywhere, and the day grows to fit.
   - **Caption:** a sticker. One line of Fragment Mono, up to 40 characters, on a square-cornered white or black strip that fits the text (the button next to Done switches the color). It floats like a stamp. An empty caption is removed when the keyboard closes.
-  - **Spotify:** paste a share link to show the title, artist and artwork. Tapping it opens Spotify.
+  - **Song:** paste a Spotify or Apple Music share link to show the title, artist and artwork. Tapping it opens the same link prompt to change it, without the open-app buttons.
 
 ### Later
 _TODO_

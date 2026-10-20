@@ -34,7 +34,8 @@ export default function SignIn() {
       <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" onSubmitEditing={submit} />
       {error ? <Notice tone="danger" title="Couldn't sign in.">{error}</Notice> : null}
       <Button label={busy ? 'Unlocking your journal…' : 'Sign in'} onPress={submit} loading={busy} disabled={!email || !password} />
-      <Link href="/sign-up">
+      {/* Swaps screens rather than stacking them, so there's nothing to go back to. */}
+      <Link href="/sign-up" replace>
         <Text tone="accent">New here? Create an account</Text>
       </Link>
     </Screen>

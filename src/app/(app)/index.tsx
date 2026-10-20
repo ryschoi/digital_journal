@@ -1,6 +1,5 @@
-import { DayBoard } from '@/components/today/DayBoard';
-import { dayKey } from '@/entries/entries';
+import { Home } from '@/components/home/Home';
 
-export default function Today() {
-  return <DayBoard day={dayKey()} isToday />;
+export default function Index() {
+  return <Home />;
 }

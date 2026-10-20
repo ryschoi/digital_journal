@@ -57,6 +57,7 @@ export type CaptionWidget = Floating & {
   tone: 'white' | 'black';
 };
 
+/** A song, album or playlist from Spotify or Apple Music. Kept as `spotify` so saved entries still load. */
 export type SpotifyWidget = Placement & {
   id: string;
   kind: 'spotify';

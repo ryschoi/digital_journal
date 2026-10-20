@@ -1,5 +1,7 @@
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
+import { Pressable } from 'react-native';
 
+import { Text } from '@/components/ui';
 import { headerOptions } from '@/theme/headerOptions';
 import { useTheme } from '@/theme/useTheme';
 
@@ -7,11 +9,23 @@ export default function AppLayout() {
   const theme = useTheme();
   return (
     <Stack screenOptions={headerOptions(theme)}>
-      {/* Day screens and the calendar draw their own Today View-style header. */}
+      {/* The day and the calendar, swiped between. They draw their own Today View-style header. */}
       <Stack.Screen name="index" options={{ headerShown: false }} />
-      <Stack.Screen name="day/[date]" options={{ headerShown: false }} />
-      <Stack.Screen name="days" options={{ headerShown: false }} />
-      <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+      {/* A sheet over the calendar rather than a screen to go back from. */}
+      <Stack.Screen
+        name="settings"
+        options={{
+          title: 'Settings',
+          presentation: 'modal',
+          headerRight: () => (
+            <Pressable onPress={() => router.dismiss()} accessibilityRole="button" hitSlop={10}>
+              <Text variant="label" tone="accent">
+                Done
+              </Text>
+            </Pressable>
+          ),
+        }}
+      />
     </Stack>
   );
 }

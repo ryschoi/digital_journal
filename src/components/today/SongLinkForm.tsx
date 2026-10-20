@@ -4,22 +4,32 @@ import { View } from 'react-native';
 
 import { Button, Notice, Text, TextField } from '@/components/ui';
 import { useTheme } from '@/theme/useTheme';
-import { fetchSpotifyInfo, findSpotifyLink, type SpotifyInfo } from '@/widgets/spotify';
+import { fetchSongInfo, findSongLink, type SongInfo } from '@/widgets/song';
 
-/** Paste a Spotify link and look up the song. Used when adding and when editing a song widget. */
-export function SpotifyLinkForm({ initialLink = '', submitLabel, onSubmit }: { initialLink?: string; submitLabel: string; onSubmit: (info: SpotifyInfo) => void }) {
+/** Paste a Spotify or Apple Music link and look up the song. Used when adding and when editing a song widget. */
+export function SongLinkForm({
+  initialLink = '',
+  submitLabel,
+  showHint = true,
+  onSubmit,
+}: {
+  initialLink?: string;
+  submitLabel: string;
+  showHint?: boolean;
+  onSubmit: (info: SongInfo) => void;
+}) {
   const { space } = useTheme();
   const [link, setLink] = useState(initialLink);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit() {
-    const url = findSpotifyLink(link);
-    if (!url) return setError('Paste a link from Spotify: Share → Copy Link.');
+    const url = findSongLink(link);
+    if (!url) return setError('Paste a link from Spotify or Apple Music: Share → Copy Link.');
     setBusy(true);
     setError(null);
     try {
-      onSubmit(await fetchSpotifyInfo(url));
+      onSubmit(await fetchSongInfo(url));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -29,12 +39,12 @@ export function SpotifyLinkForm({ initialLink = '', submitLabel, onSubmit }: { i
 
   return (
     <View style={{ gap: space[4] }}>
-      <Text tone="muted">In Spotify, tap Share → Copy Link, then paste it here.</Text>
+      {showHint ? <Text tone="muted">In Spotify or Apple Music, tap Share → Copy Link, then paste it here.</Text> : null}
       <TextField
-        label="Spotify link"
+        label="Song link"
         value={link}
         onChangeText={setLink}
-        placeholder="https://open.spotify.com/track/…"
+        placeholder="Spotify or Apple Music link"
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"

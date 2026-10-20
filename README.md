@@ -64,7 +64,7 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
 | signed out | `(auth)/sign-in`, `(auth)/sign-up` |
 | just signed up | `recovery-phrase` |
 | signed in, key not on this device | `unlock` |
-| ready | `(app)/`: today's widget canvas (`index`), a past day (`day/[date]`), the list of days (`days`), `settings` |
+| ready | `(app)/index`: the day and the calendar side by side, swiped between (`src/components/home/Home.tsx`); `settings` as a modal |
 
 ### Design system: Quiet Ground (`styles/`, `src/theme/`)
 - `styles/tokens.css` is the **single source of truth**. The full reference is `docs/design-system.html`; open it in a browser.
