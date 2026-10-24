@@ -6,6 +6,8 @@ import { TopBlur } from './TopBlur';
 
 /** Side margins, matching the iOS Home Screen's. */
 export const PAD = 28;
+/** The feed's side margins, so posts are 361pt wide on an iPhone 16 Pro, as in Figma (92:162). */
+export const FEED_PAD = 16;
 /** Header: buttons and title, 10pt below the status bar (Figma 53:70). */
 export const HEADER_ROW = 36;
 /** Space between posts, and around the header. */

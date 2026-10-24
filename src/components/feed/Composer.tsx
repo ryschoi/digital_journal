@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { Modal, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
+import { Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { HEADER_ROW, PAD } from '@/components/BoardHeader';
+import { FEED_PAD, HEADER_ROW, PAD } from '@/components/BoardHeader';
 import { Text } from '@/components/ui';
-import { textOf, type PostContent } from '@/posts/types';
+import { textOf, type PostContent, type SongSize } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { GlassButton } from './Glass';
-import { PostBody } from './PostView';
+import { Glass, GlassButton } from './Glass';
+import { Icon } from './Icon';
+import { PostMedia } from './PostView';
 
 // A writing surface, not a form field, so no browser focus outline.
 const noOutline: TextStyle = { outlineWidth: 0 };
@@ -16,8 +17,48 @@ const noOutline: TextStyle = { outlineWidth: 0 };
 /** What's being posted, or a post being edited (`id`). */
 export type Draft = { content: PostContent; id?: string };
 
-const withText = (content: PostContent, text: string): PostContent =>
-  content.kind === 'note' ? { ...content, text } : { ...content, note: text.trim() ? text : undefined };
+/** The draft with what was chosen and typed: the note, a song's cover size, and where photos were taken. Blank fields are left out. */
+function withTyped(content: PostContent, text: string, location: string, size: SongSize): PostContent {
+  if (content.kind === 'note') return { ...content, text };
+  const note = text.trim() ? text : undefined;
+  if (content.kind === 'song') return { ...content, note, size: size === 'large' ? 'large' : undefined };
+  return { ...content, note, location: location.trim() || undefined };
+}
+
+const SIZES: { size: SongSize; label: string }[] = [
+  { size: 'default', label: 'Small cover' },
+  { size: 'large', label: 'Large cover' },
+];
+
+/** A frosted pill for a song's cover size, like the calendar's view switcher. */
+function SizeSwitch({ value, onChange }: { value: SongSize; onChange: (size: SongSize) => void }) {
+  const { colors, space, type } = useTheme();
+  return (
+    <Glass style={{ alignSelf: 'center', height: 36, borderRadius: 18, flexDirection: 'row', padding: 2, gap: 2 }}>
+      {SIZES.map((s) => {
+        const selected = s.size === value;
+        return (
+          <Pressable
+            key={s.size}
+            onPress={() => onChange(s.size)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            style={({ pressed }) => ({
+              height: 32,
+              borderRadius: 16,
+              paddingHorizontal: space[4],
+              justifyContent: 'center',
+              backgroundColor: selected ? colors.widgetFill : undefined,
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <Text style={[type.label, { color: selected ? colors.onBoard : colors.onBoardMuted }]}>{s.label}</Text>
+          </Pressable>
+        );
+      })}
+    </Glass>
+  );
+}
 
 /**
  * A sheet for writing a post: the song or photos at the top, as they'll look
@@ -38,11 +79,13 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [text, setText] = useState(textOf(draft.content));
+  const [location, setLocation] = useState(draft.content.kind === 'photo' ? (draft.content.location ?? '') : '');
+  const [size, setSize] = useState<SongSize>(draft.content.kind === 'song' ? (draft.content.size ?? 'default') : 'default');
   const isNote = draft.content.kind === 'note';
   const canPost = !isNote || text.trim().length > 0;
   const editing = draft.id !== undefined;
-  // The song or photos, shown without the note, since that's being written below.
-  const media = draft.content.kind === 'note' ? null : { ...draft.content, note: undefined };
+  // The song or photos as they'll look, without what's being typed below.
+  const media = draft.content.kind === 'note' ? null : { ...draft.content, note: undefined, location: undefined, size };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
@@ -52,7 +95,7 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
           {editing ? 'Edit Post' : 'New Post'}
         </Text>
         <View style={{ opacity: canPost ? 1 : 0.4 }} pointerEvents={canPost ? 'auto' : 'none'}>
-          <GlassButton label={editing ? 'Save' : 'Post'} onPress={() => onPost({ ...draft, content: withText(draft.content, text) })} />
+          <GlassButton label={editing ? 'Save' : 'Post'} onPress={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size) })} />
         </View>
       </View>
 
@@ -60,9 +103,27 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
         // Keeps what's being typed above the keyboard.
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: PAD, paddingBottom: insets.bottom + PAD, gap: space[5] }}
+        // The same side margins as the feed, so the preview is the size it will be.
+        contentContainerStyle={{ paddingHorizontal: FEED_PAD, paddingTop: PAD, paddingBottom: insets.bottom + PAD, gap: space[5] }}
       >
-        {media ? <PostBody post={media} width={width - PAD * 2} /> : null}
+        {media ? <PostMedia post={media} width={width - FEED_PAD * 2} /> : null}
+        {draft.content.kind === 'song' ? <SizeSwitch value={size} onChange={setSize} /> : null}
+        {draft.content.kind === 'photo' ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2] }}>
+            <Icon ios="mappin.and.ellipse" material="location_on" size={16} color={colors.onBoardMuted} />
+            <TextInput
+              value={location}
+              onChangeText={setLocation}
+              placeholder="Add location"
+              placeholderTextColor={colors.onBoardMuted}
+              keyboardAppearance="dark"
+              returnKeyType="done"
+              autoCapitalize="words"
+              maxLength={80}
+              style={[type.body, { flex: 1, color: colors.onBoard, padding: 0 }, noOutline]}
+            />
+          </View>
+        ) : null}
         <TextInput
           value={text}
           onChangeText={setText}
@@ -73,7 +134,8 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
           keyboardAppearance="dark"
           placeholder={isNote ? 'What’s on your mind?' : 'Add a note…'}
           placeholderTextColor={colors.onBoardMuted}
-          style={[isNote ? type.reading : type.body, { color: colors.onBoard, padding: 0, minHeight: isNote ? 160 : 60, textAlignVertical: 'top' }, noOutline]}
+          // A note is written in the type it's shown in.
+          style={[isNote ? type.postCaption : type.body, { color: colors.onBoard, padding: 0, minHeight: isNote ? 160 : 60, textAlignVertical: 'top' }, noOutline]}
         />
       </ScrollView>
     </View>

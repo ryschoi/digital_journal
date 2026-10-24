@@ -14,8 +14,21 @@ export type Photo = {
 };
 
 export type NotePost = { kind: 'note'; text: string };
-export type SongPost = { kind: 'song'; song: SongInfo; note?: string };
-export type PhotoPost = { kind: 'photo'; photos: Photo[]; note?: string };
+export type SongPost = {
+  kind: 'song';
+  song: SongInfo;
+  note?: string;
+  /** A small cover beside the title, or a large one above it. Missing means small. */
+  size?: SongSize;
+};
+export type SongSize = 'default' | 'large';
+export type PhotoPost = {
+  kind: 'photo';
+  photos: Photo[];
+  note?: string;
+  /** Where they were taken, as typed: a place name, not coordinates. */
+  location?: string;
+};
 
 export type PostContent = NotePost | SongPost | PhotoPost;
 export type PostKind = PostContent['kind'];
@@ -33,6 +46,6 @@ export const textOf = (p: PostContent) => (p.kind === 'note' ? p.text : (p.note 
 /** Just what a post says, without its id and times. */
 export function contentOf(p: Post): PostContent {
   if (p.kind === 'note') return { kind: 'note', text: p.text };
-  if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note };
-  return { kind: 'photo', photos: p.photos, note: p.note };
+  if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note, size: p.size };
+  return { kind: 'photo', photos: p.photos, note: p.note, location: p.location };
 }

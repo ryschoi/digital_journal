@@ -44,6 +44,9 @@ export const type = {
   /** Widget text, from Figma (58:280, 63:297, 63:299). */
   widgetText: { ...system, fontWeight: '400', fontSize: 13, lineHeight: 16 },
   widgetCaption: { ...system, fontWeight: '400', fontSize: 12, lineHeight: 14 },
+  /** The words under each post (and a note post's own), and when it was posted, from Figma (92:162): SF Pro Light. */
+  postCaption: { ...system, fontWeight: '300', fontSize: 13, lineHeight: 16 },
+  postTime: { ...system, fontWeight: '300', fontSize: 12, lineHeight: 14 },
   /** The name of the option in the middle of the add fan. */
   fanLabel: { ...font('mono', 400), fontSize: 13, lineHeight: 16, textTransform: 'uppercase', letterSpacing: 0.5 },
 } satisfies Record<string, TextStyle>;

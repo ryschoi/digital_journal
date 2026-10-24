@@ -40,7 +40,7 @@
   /* Shape */
   --radius-s: 4px; --radius-m: 10px; --radius-l: 18px; --radius-pill: 999px;
   /* The feed and calendar (the board). Dark in both themes, like an iPhone wallpaper. */
-  --board: #222222;
+  --board: #141414;
   --on-board: #FFFFFF;
   /* iOS "Vibrant Secondary" label on dark */
   --on-board-muted: #999999;

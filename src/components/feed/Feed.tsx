@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionSheetIOS, Alert, FlatList, Platform, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BoardHeader, BOTTOM_SPACE, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
+import { BoardHeader, BOTTOM_SPACE, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
 import { useHome, useHomeLock } from '@/components/home/Home';
 import { Text } from '@/components/ui';
 import { dayKey, parseDayKey } from '@/posts/days';
@@ -146,7 +146,7 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
       () => confirmDelete(() => void deletePost(p.id)),
     );
 
-  const postWidth = width - PAD * 2;
+  const postWidth = width - FEED_PAD * 2;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
@@ -156,7 +156,7 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
           data={rows}
           keyExtractor={(r) => r.post.id}
           renderItem={({ item, index }) => (
-            <View style={{ paddingHorizontal: PAD, paddingTop: index === 0 ? 0 : item.firstOfDay ? DAY_GAP : GAP * 2 }}>
+            <View style={{ paddingHorizontal: FEED_PAD, paddingTop: index === 0 ? 0 : item.firstOfDay ? DAY_GAP : GAP * 2 }}>
               <PostView post={item.post} width={postWidth} onActions={showActions} />
             </View>
           )}

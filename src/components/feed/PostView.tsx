@@ -1,13 +1,17 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
 
 import { RADIUS } from '@/components/BoardHeader';
-import { useTheme } from '@/theme/useTheme';
-import type { Photo, Post, PostContent } from '@/posts/types';
+import { useHome } from '@/components/home/Home';
 import type { SongInfo } from '@/posts/song';
+import { textOf, type Photo, type Post, type PostContent, type SongSize } from '@/posts/types';
+import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from './Icon';
+
+/** Corners of photos and song covers (Figma 92:172, 92:190). Song cards use RADIUS. */
+const COVER_RADIUS = 12;
 
 /** Photos are shown at their own shape, but no taller than 4:5 or wider than 1.91:1, as on Instagram. */
 const TALLEST = 4 / 5;
@@ -16,34 +20,51 @@ export const photoHeight = (photo: Photo, width: number) => width / Math.min(Mat
 
 const uri = (p: Photo) => `data:image/jpeg;base64,${p.jpeg}`;
 
-/** One photo, or several to swipe through, at the first one's shape, with dots for where you are. */
+/** Room between photos as they're swiped past. */
+const PHOTO_GAP = 8;
+
+/**
+ * One photo, or several to swipe through, each its own rounded card at the
+ * first one's shape, with dots for where you are. While a finger is on them,
+ * the pages stay put, so a sideways swipe moves the photos, not to the calendar.
+ */
 export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
   const { colors } = useTheme();
+  const { setLocked } = useHome();
   const [page, setPage] = useState(0);
   const height = photoHeight(photos[0], width);
-  const frame = { width, height, borderRadius: RADIUS, overflow: 'hidden' as const, borderCurve: 'continuous' as const, backgroundColor: colors.widgetFill };
+  const card = { width, height, borderRadius: COVER_RADIUS, overflow: 'hidden' as const, borderCurve: 'continuous' as const, backgroundColor: colors.widgetFill };
   if (photos.length === 1) {
     return (
-      <View style={frame}>
+      <View style={card}>
         <Image source={{ uri: uri(photos[0]) }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} />
       </View>
     );
   }
+  const step = width + PHOTO_GAP;
   return (
     <View style={{ gap: 8 }}>
-      <View style={frame}>
-        <ScrollView
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          onScroll={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / width))}
-          scrollEventThrottle={64}
-        >
-          {photos.map((p, i) => (
-            <Image key={i} source={{ uri: uri(p) }} contentFit="cover" style={{ width, height }} transition={150} />
-          ))}
-        </ScrollView>
-      </View>
+      <ScrollView
+        horizontal
+        snapToInterval={step}
+        decelerationRate="fast"
+        disableIntervalMomentum
+        showsHorizontalScrollIndicator={false}
+        onTouchStart={() => setLocked(true)}
+        onTouchEnd={() => setLocked(false)}
+        onTouchCancel={() => setLocked(false)}
+        onScrollEndDrag={() => setLocked(false)}
+        onScroll={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / step))}
+        scrollEventThrottle={64}
+        style={{ width }}
+        contentContainerStyle={{ gap: PHOTO_GAP }}
+      >
+        {photos.map((p, i) => (
+          <View key={i} style={card}>
+            <Image source={{ uri: uri(p) }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} />
+          </View>
+        ))}
+      </ScrollView>
       <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 5 }}>
         {photos.map((_, i) => (
           <View key={i} style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: i === page ? colors.onBoard : colors.onBoardMuted, opacity: i === page ? 1 : 0.5 }} />
@@ -53,9 +74,14 @@ export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
   );
 }
 
-/** A song: its artwork, title and artist. Tapping it opens it in its app. */
-export function SongCard({ song, onPress }: { song: SongInfo; onPress?: () => void }) {
+/**
+ * A song: its cover, title and artist (Figma 92:190, 92:192). `default` puts a
+ * small cover beside the words; `large` puts a full-width cover above them.
+ * Tapping it opens it in its app.
+ */
+export function SongCard({ song, size = 'default', onPress }: { song: SongInfo; size?: SongSize; onPress?: () => void }) {
   const { colors, type } = useTheme();
+  const large = size === 'large';
   return (
     <Pressable
       onPress={onPress}
@@ -63,26 +89,31 @@ export function SongCard({ song, onPress }: { song: SongInfo; onPress?: () => vo
       accessibilityRole={onPress ? 'link' : undefined}
       accessibilityLabel={`${song.title}${song.artist ? `, ${song.artist}` : ''}`}
       style={({ pressed }) => ({
-        flexDirection: 'row',
-        alignItems: 'center',
+        flexDirection: large ? 'column' : 'row',
+        alignItems: large ? 'stretch' : 'flex-end',
         gap: 12,
-        padding: 8,
-        paddingRight: 16,
+        padding: 6,
+        paddingRight: large ? 6 : 10,
         borderRadius: RADIUS,
         borderCurve: 'continuous',
         backgroundColor: colors.widgetFill,
         opacity: pressed ? 0.7 : 1,
       })}
     >
-      <View style={{ width: 64, height: 64, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.widgetFill }}>
+      <View
+        style={[
+          large ? { width: '100%', aspectRatio: 1 } : { width: 99, height: 99 },
+          { borderRadius: COVER_RADIUS, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.widgetFill },
+        ]}
+      >
         {song.artworkUrl ? <Image source={{ uri: song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} /> : null}
       </View>
-      <View style={{ flexShrink: 1, gap: 2 }}>
-        <RNText numberOfLines={2} style={[type.label, { color: colors.onBoard }]}>
+      <View style={{ flexShrink: 1, gap: 2, paddingBottom: 8, paddingLeft: large ? 8 : 0 }}>
+        <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
           {song.title}
         </RNText>
         {song.artist ? (
-          <RNText numberOfLines={1} style={[type.small, { color: colors.onBoardMuted }]}>
+          <RNText numberOfLines={1} style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
             {song.artist}
           </RNText>
         ) : null}
@@ -91,50 +122,64 @@ export function SongCard({ song, onPress }: { song: SongInfo; onPress?: () => vo
   );
 }
 
-/** What a post shows, without its time: the note, song or photos, then any note written with them. */
-export function PostBody({ post, width }: { post: PostContent; width: number }) {
+/** What sits above a post's caption: a song, or photos (with where they were taken above). A note has none. */
+export function PostMedia({ post, width }: { post: PostContent; width: number }) {
   const { colors, type } = useTheme();
-  if (post.kind === 'note') {
-    return (
-      <View style={{ padding: 20, borderRadius: RADIUS, borderCurve: 'continuous', backgroundColor: colors.widgetFill }}>
-        <RNText style={[type.reading, { color: colors.onBoard }]}>{post.text}</RNText>
-      </View>
-    );
-  }
+  if (post.kind === 'song') return <SongCard song={post.song} size={post.size} onPress={() => void Linking.openURL(post.song.url)} />;
+  if (post.kind !== 'photo') return null;
   return (
-    <View style={{ gap: 10 }}>
-      {post.kind === 'photo' ? <Photos photos={post.photos} width={width} /> : null}
-      {post.kind === 'song' ? <SongCard song={post.song} onPress={() => void Linking.openURL(post.song.url)} /> : null}
-      {post.note ? <RNText style={[type.body, { color: colors.onBoard, paddingHorizontal: 4 }]}>{post.note}</RNText> : null}
+    <View style={{ gap: 6 }}>
+      {post.location ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4 }}>
+          <Icon ios="mappin.and.ellipse" material="location_on" size={12} color={colors.onBoardMuted} />
+          <RNText numberOfLines={1} style={[type.postTime, { flexShrink: 1, color: colors.onBoardMuted }]}>
+            {post.location}
+          </RNText>
+        </View>
+      ) : null}
+      <Photos photos={post.photos} width={width} />
     </View>
   );
 }
 
+/** "4:50pm", as in the design, where the language uses am/pm; other languages keep their own format. */
+const timeOf = (at: number) =>
+  new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M$/i, (_, m: string) => `${m.toLowerCase()}m`);
+
 /**
- * A post in the feed, with the time it was posted and a menu (⋮) to edit or
- * delete it. Holding the post opens the same menu.
+ * Under every post (Figma 92:162): the note written with it, if any, the time it was posted,
+ * and ⋮ to edit or delete it. It has 16pt of room above it built in, so the
+ * song or photos sit right on top of it. A note post is just this, with its
+ * words in grey rather than white (Figma 92:262).
  */
-export function PostView({ post, width, onActions }: { post: Post; width: number; onActions: (post: Post) => void }) {
+function PostCaption({ text, time, muted, onMore }: { text: string; time: string; muted?: boolean; onMore: () => void }) {
   const { colors, type } = useTheme();
-  const time = new Date(post.createdAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   return (
-    <Pressable onLongPress={() => onActions(post)} delayLongPress={350} style={{ gap: 2 }}>
-      <PostBody post={post} width={width} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 4 }}>
-        <RNText style={[type.small, { color: colors.onBoardMuted }]}>{time}</RNText>
-        <Pressable
-          onPress={() => onActions(post)}
-          accessibilityRole="button"
-          accessibilityLabel="Post options"
-          hitSlop={8}
-          style={({ pressed }) => ({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.5 : 1 })}
-        >
-          {/* SF Symbols' ellipsis lies flat, so it's stood up to match Android's. */}
-          <View style={Platform.OS === 'ios' ? { transform: [{ rotate: '90deg' }] } : null}>
-            <Icon ios="ellipsis" material="more_vert" size={16} color={colors.onBoardMuted} />
-          </View>
-        </Pressable>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 20, paddingTop: 16, paddingHorizontal: 4 }}>
+      <View style={{ flex: 1, gap: 4 }}>
+        {text ? <RNText style={[type.postCaption, { color: muted ? colors.onBoardMuted : colors.onBoard }]}>{text}</RNText> : null}
+        <RNText style={[type.postTime, { color: colors.onBoardMuted }]}>{time}</RNText>
       </View>
+      <Pressable
+        onPress={onMore}
+        accessibilityRole="button"
+        accessibilityLabel="Post options"
+        // The dots are tiny, so the tap area reaches well past them.
+        hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
+        style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+      >
+        <Image source={require('../../../assets/icons/kebab.svg')} style={{ width: 2, height: 10 }} />
+      </Pressable>
+    </View>
+  );
+}
+
+/** A post in the feed: its song or photos, then its caption. Holding it opens the same menu as ⋮. */
+export function PostView({ post, width, onActions }: { post: Post; width: number; onActions: (post: Post) => void }) {
+  return (
+    <Pressable onLongPress={() => onActions(post)} delayLongPress={350}>
+      <PostMedia post={post} width={width} />
+      <PostCaption text={textOf(post)} time={timeOf(post.createdAt)} muted={post.kind === 'note'} onMore={() => onActions(post)} />
     </Pressable>
   );
 }

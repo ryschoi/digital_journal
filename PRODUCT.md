@@ -28,10 +28,10 @@ The look and feel copies the iPhone: a dark board with a date header, frosted gl
 - **Two pages, no history.** The feed and the calendar sit side by side; swipe between them (calendar on the right) or use the calendar button. Tapping a day in the calendar slides back to the feed at that day. There are no back buttons: wherever you go is where you are. Settings opens as a sheet with Done.
 - **Posting:** "+" fans out Note, Song, Photo and Camera. Then a sheet shows what you're posting as it will look, with room to write; Post puts it at the top of the feed.
 - **Posts:**
-  - **Note:** text, in the serif reading style.
-  - **Song:** paste a Spotify or Apple Music share link to show the title, artist and artwork. Tapping it opens the song in its app.
-  - **Photos:** up to 10 from the library, or one from the camera, swiped through at the first one's shape (between 4:5 and 1.91:1, as on Instagram). Resized on the device and stored encrypted inside the post.
-  - Each shows the time it was posted, and a ⋮ menu (or hold the post) to edit its words or delete it.
+  - **Note:** just words: the caption group on its own, with the words in grey (Figma 92:262).
+  - **Song:** paste a Spotify or Apple Music share link to show the title, artist and artwork, with a small cover beside the title or a large one above it (picked when posting). Tapping it opens the song in its app. Lyrics cards are designed (Figma 92:197) but not built.
+  - **Photos:** up to 10 from the library, or one from the camera, swiped through at the first one's shape (between 4:5 and 1.91:1, as on Instagram). Resized on the device and stored encrypted inside the post. A photo post can have a location, typed in (shown above the photos); searching places like Instagram is for later.
+  - Every post ends with a caption (Figma 92:162): its words, the time it was posted, and ⋮ (or hold the post) to edit its words or delete it.
 - **Looking back** (the calendar), two views, switched from the bottom:
   - **Month:** a calendar a month per page. Days with posts show a cover (photo, song artwork or words) with the date on it.
   - **Songs:** every song posted, newest first, as covers stacked up and to the right. Scroll to bring older ones forward. Tap the front one to open it.

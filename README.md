@@ -79,9 +79,9 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
   - Keep **accent** to one action per screen.
 
 ### Posts (`src/posts/`, `src/components/feed/`)
-- Each post is one entry: a note, a song, or up to 10 photos, and songs and photos can have a note written with them. Its encrypted blob holds just that (`src/posts/types.ts`); new kinds need no server changes.
+- Each post is one entry: a note, a song, or up to 10 photos, and songs and photos can have a note written with them. Photo posts can also have a typed location (a place name, no coordinates). Its encrypted blob holds just that (`src/posts/types.ts`); new kinds need no server changes.
 - A post's date is its entry's `created_at`, which the server keeps as first written, so posts can't be moved to another day. The feed groups them by day in the device's time zone.
-- The feed (`Feed.tsx`) is the main page: posts newest first, one after another, scrolling under a blurred header that shows the day at the top. "+" fans out Note / Song / Photo / Camera, then a sheet (`Composer.tsx`) to write the note and post. Each post has a ⋮ menu (or hold it) to edit its words or delete it.
+- The feed (`Feed.tsx`) is the main page: posts newest first, one after another, scrolling under a blurred header that shows the day at the top. "+" fans out Note / Song / Photo / Camera, then a sheet (`Composer.tsx`) to write the note and post. Every post ends with a caption (its words, the time, and ⋮ to edit or delete; holding the post does the same). Song posts pick a small or large cover.
 - Entries from before posts are turned into posts the first time they're read (`src/posts/legacy.ts`, unit tested): each day board's notes, photos and songs become posts on that day, in the order the board read, and title + body entries become a note. Stamps and captions are dropped. The posts' ids are derived from the old entry's id with an HMAC keyed by the master key, so two devices converting the same entry make the same posts.
 - Photos are resized to at most 1200px JPEG and stored base64 inside the post. Moving photos to separate encrypted attachments is listed below.
 
