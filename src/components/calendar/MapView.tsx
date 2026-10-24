@@ -1,6 +1,6 @@
 import { BlurTargetView } from 'expo-blur';
 import { useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, Text as RNText, View } from 'react-native';
+import { FlatList, Pressable, Text as RNText, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useHome } from '@/components/home/Home';
@@ -24,7 +24,7 @@ export function MapView({ days }: { days: EntryContent[] }) {
   const insets = useSafeAreaInsets();
   const headerHeight = useFloatingHeaderHeight();
   // What the header blurs on Android.
-  const blurTarget = useRef<View>(null);
+  const blurTarget = useRef<ViewInstance>(null);
 
   // Each day's layout, and where its board starts down the list.
   const boards = useMemo(() => {

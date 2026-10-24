@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import type { ReactNode, RefObject } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GlassButton } from '@/components/today/Glass';
@@ -32,7 +32,7 @@ export function CalendarHeader({
 }: {
   title: ReactNode;
   floating?: boolean;
-  blurTarget?: RefObject<View | null>;
+  blurTarget?: RefObject<ViewInstance | null>;
 }) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { ScrollView, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 
 import { Calendar } from '@/components/calendar/Calendar';
 import { DayBoard } from '@/components/today/DayBoard';
@@ -39,7 +39,7 @@ const CALENDAR = 1;
 export function Home() {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
-  const pager = useRef<ScrollView>(null);
+  const pager = useRef<ScrollViewInstance>(null);
   const [day, setDay] = useState(dayKey);
   const [locked, setLocked] = useState(false);
   const page = useRef(DAY);

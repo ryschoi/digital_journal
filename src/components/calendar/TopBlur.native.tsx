@@ -1,8 +1,11 @@
-import MaskedView from '@react-native-masked-view/masked-view';
+import MaskedViewClass from '@react-native-masked-view/masked-view';
 import { BlurView } from 'expo-blur';
-import type { RefObject } from 'react';
-import { StyleSheet, View } from 'react-native';
+import type { ComponentType, ReactElement, RefObject } from 'react';
+import { StyleSheet, type ViewInstance, type ViewProps } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+
+// masked-view 0.3.2 ships class typings that RN 0.88's types no longer accept as JSX.
+const MaskedView = MaskedViewClass as unknown as ComponentType<ViewProps & { maskElement: ReactElement }>;
 
 /**
  * Blur that's strongest at the top of the screen and fades out downward, like
@@ -10,7 +13,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
  * under it. One blur, masked by a gradient so it eases off toward the bottom.
  * On Android, pass the `BlurTargetView` wrapping the content underneath.
  */
-export function TopBlur({ height, target }: { height: number; target?: RefObject<View | null> }) {
+export function TopBlur({ height, target }: { height: number; target?: RefObject<ViewInstance | null> }) {
   return (
     <MaskedView
       pointerEvents="none"

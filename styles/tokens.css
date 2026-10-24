@@ -46,8 +46,11 @@
   --on-board-muted: #999999;
   /* iOS "Fills/Primary": widget background on the board */
   --widget-fill: rgba(120,120,120,.2);
-  /* The resize handle on a widget's corner in edit mode */
-  --resize-handle: #DADADA;
+  /* The resize handle on a widget's corner in edit mode: frosted glass, with a
+     bright rim and a faint dark edge so it reads over light photos too */
+  --resize-handle: rgba(255,255,255,.32);
+  --resize-handle-rim: rgba(255,255,255,.6);
+  --resize-handle-edge: rgba(0,0,0,.1);
   /* Caption stickers: a white or a black strip, with the other color for the text */
   --caption-white: #FFFFFF;
   --caption-black: #000000;

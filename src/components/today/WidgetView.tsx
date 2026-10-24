@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text as RNText, TextInput, View, type TextInputProps, type TextStyle } from 'react-native';
+import { StyleSheet, Text as RNText, TextInput, View, type TextInputInstance, type TextInputProps, type TextStyle } from 'react-native';
 import Svg, { Circle, Defs, Mask, Rect } from 'react-native-svg';
 
 import { useTheme } from '@/theme/useTheme';
@@ -38,7 +38,7 @@ function TypingInput({
   const [text, setText] = useState(initial);
   const latest = useRef(initial);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const field = useRef<TextInput>(null);
+  const field = useRef<TextInputInstance>(null);
 
   // Focus after a beat, so a sheet that's still closing (e.g. the add fan) doesn't take the keyboard with it.
   useEffect(() => {

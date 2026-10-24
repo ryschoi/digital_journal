@@ -28,28 +28,41 @@ const BLEED = 10;
 const JIGGLE_DEG = 0.9;
 
 /**
- * The resize handle: a thick rounded arc hugging the bottom-right corner, as on
- * the iOS Home Screen. Its box is big enough to grab, and since it's anchored to
- * the widget's corner it moves only when the widget does.
+ * The resize handle: a frosted-glass bracket sitting on the bottom-right
+ * corner, straddling the widget's rounded edge, with a short leg along each
+ * side. Its box is big enough to grab, and since it's anchored to the widget's
+ * corner it moves only when the widget does.
  */
-const HANDLE_THICKNESS = 9;
-const HANDLE_OUTSET = 3; // between the widget's edge and the arc
-const HANDLE_MARGIN = 14; // room in the box for the arc's rounded ends
-const HANDLE_RADIUS = RADIUS + HANDLE_OUTSET + HANDLE_THICKNESS / 2;
-const HANDLE_BOX = HANDLE_MARGIN + HANDLE_RADIUS + HANDLE_THICKNESS;
-// The box's corner-arc center sits on the widget's corner-arc center.
-const HANDLE_OFFSET = BLEED + RADIUS + HANDLE_MARGIN - HANDLE_BOX;
+const HANDLE_THICKNESS = 11;
+const HANDLE_LEG = 5; // the straight run along each edge past the curve
+const HANDLE_BOX = 40;
+// The box pokes out past the widget's corner by this much, to fit the bracket's outer half.
+const HANDLE_OVERHANG = HANDLE_THICKNESS;
+// The bracket's centerline runs along the widget's edge.
+const HANDLE_RADIUS = RADIUS;
 
-function arcPath() {
-  const c = HANDLE_MARGIN;
-  const point = (deg: number) => {
-    const a = (deg * Math.PI) / 180;
-    return `${c + HANDLE_RADIUS * Math.cos(a)} ${c + HANDLE_RADIUS * Math.sin(a)}`;
-  };
-  // A little past a quarter turn at each end, like the iOS handle.
-  return `M ${point(-8)} A ${HANDLE_RADIUS} ${HANDLE_RADIUS} 0 0 1 ${point(98)}`;
+/** The bracket's outline (a stroke with round ends, as a shape), so it can be filled like glass and given a rim. */
+function bracketPath() {
+  const c = HANDLE_BOX - HANDLE_OVERHANG - RADIUS; // the widget corner's center, in the box
+  const half = HANDLE_THICKNESS / 2;
+  const outer = HANDLE_RADIUS + half;
+  const inner = HANDLE_RADIUS - half;
+  const top = c - HANDLE_LEG;
+  const left = c - HANDLE_LEG;
+  return [
+    `M ${c + outer} ${top}`,
+    `L ${c + outer} ${c}`,
+    `A ${outer} ${outer} 0 0 1 ${c} ${c + outer}`,
+    `L ${left} ${c + outer}`,
+    `A ${half} ${half} 0 0 1 ${left} ${c + inner}`,
+    `L ${c} ${c + inner}`,
+    `A ${inner} ${inner} 0 0 0 ${c + inner} ${c}`,
+    `L ${c + inner} ${top}`,
+    `A ${half} ${half} 0 0 1 ${c + outer} ${top}`,
+    'Z',
+  ].join(' ');
 }
-const ARC = arcPath();
+const BRACKET = bracketPath();
 
 /** The smallest and largest a widget can be stretched to. */
 function sizeBounds(widget: Widget) {
@@ -292,8 +305,8 @@ function CanvasItem({
                 style={[
                   {
                     position: 'absolute',
-                    right: HANDLE_OFFSET,
-                    bottom: HANDLE_OFFSET,
+                    right: BLEED - HANDLE_OVERHANG,
+                    bottom: BLEED - HANDLE_OVERHANG,
                     width: HANDLE_BOX,
                     height: HANDLE_BOX,
                   },
@@ -301,7 +314,8 @@ function CanvasItem({
                 ]}
               >
                 <Svg width={HANDLE_BOX} height={HANDLE_BOX}>
-                  <Path d={ARC} stroke={colors.resizeHandle} strokeWidth={HANDLE_THICKNESS} strokeLinecap="round" fill="none" />
+                  <Path d={BRACKET} fill="none" stroke={colors.resizeHandleEdge} strokeWidth={1.5} />
+                  <Path d={BRACKET} fill={colors.resizeHandle} stroke={colors.resizeHandleRim} strokeWidth={0.75} />
                 </Svg>
               </Animated.View>
             </GestureDetector>

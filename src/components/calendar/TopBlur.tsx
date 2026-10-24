@@ -1,12 +1,12 @@
 import { BlurView } from 'expo-blur';
 import type { RefObject } from 'react';
-import type { View, ViewStyle } from 'react-native';
+import type { ViewInstance, ViewStyle } from 'react-native';
 
 // Web: masked views aren't available, so the blur fades out with a CSS mask instead.
 const fade = { maskImage: 'linear-gradient(to bottom, black 45%, transparent)' } as ViewStyle;
 
 /** Blur that's strongest at the top of the screen and fades out downward (see TopBlur.native.tsx). */
-export function TopBlur({ height }: { height: number; target?: RefObject<View | null> }) {
+export function TopBlur({ height }: { height: number; target?: RefObject<ViewInstance | null> }) {
   return (
     <BlurView
       pointerEvents="none"
