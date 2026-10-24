@@ -39,7 +39,25 @@ The look and feel copies the iPhone: the day screen is modeled on the iOS **Toda
   - **Song:** paste a Spotify or Apple Music share link to show the title, artist and artwork. Tapping it opens the same link prompt to change it, without the open-app buttons.
 
 ### Later
-_TODO_
+The problem today: every day starts as a blank canvas, and building it (adding, sizing and placing each thing) is a design task repeated daily. The canvas should be where you make a day your own, not the cost of recording it.
+
+**Capturing: the app drafts the day, you edit it**
+- **Evening draft.** Pull in today's photos (by date taken), songs played, weather and places into a proposed board; keep or drop each, add a note. Runs on the device, so it fits E2EE.
+- **Auto layout.** Sizes come from the content (photo shape, note length), arranged with a few templates. Dragging and resizing become optional polish.
+- **Capture during the day.** A share extension (send a song from Spotify or a photo from Photos straight into today), adding several photos at once, and a Home or Lock Screen widget for a quick note.
+- **One evening reminder** that opens the draft, so the habit is a 30-second ritual.
+
+**Looking back: by memories, not by data type**
+- **On this day.** Resurface past entries; a reason to open the app daily, and cheap to build.
+- **Monthly recaps.** A generated, shareable recap: the month's soundtrack, a photo collage, weather and notes.
+- **One zoomable timeline** in place of the three tabs: pinch from day to week to month to year, each day as its cover.
+- **Songs as the backbone.** Previews that play while browsing the album stack, or a song of the month.
+
+**Costs:** auto-import needs native modules and a development build (no Expo Go). Spotify's recently played needs Spotify sign-in, and Apple Music's needs MusicKit. Weather sends a location to a weather service, the one place data would leave the device.
+
+**Suggested order:** evening draft (photos + songs) with auto layout, then the share extension, then On this day. Fold the calendar tabs into the timeline later.
+
+**Open:** do people journal in one evening sitting, or add things through the day? The first makes the draft the core; the second makes quick capture the core.
 
 ## Open questions
 - **Password / key recovery.** With E2EE, a forgotten password can mean lost entries. Options: a recovery key shown at signup, or recovery through a trusted device.
