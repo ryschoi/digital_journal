@@ -9,7 +9,7 @@ import { utf8Encode } from '../crypto/encoding';
 import { randomBytes } from '../crypto/random';
 import { localStore } from '../db/localStore';
 import { syncEngine } from '../sync/syncEngine';
-import { withCells } from '../widgets/layout';
+import { withPositions } from '../widgets/layout';
 import type { Widget } from '../widgets/types';
 
 /**
@@ -102,7 +102,7 @@ export async function listDays(): Promise<EntryContent[]> {
 
 /** The day's widgets, including any notes converted from older entries on that day. */
 export async function getDay(day: string): Promise<Widget[]> {
-  return withCells((await listDays()).find((d) => d.day === day)?.widgets ?? []);
+  return withPositions((await listDays()).find((d) => d.day === day)?.widgets ?? []);
 }
 
 export async function saveDay(day: string, widgets: Widget[]): Promise<void> {

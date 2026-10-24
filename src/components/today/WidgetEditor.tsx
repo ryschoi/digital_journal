@@ -3,7 +3,7 @@ import { Modal, Pressable, useWindowDimensions, View } from 'react-native';
 
 import { Button, Notice, Text } from '@/components/ui';
 import { useTheme } from '@/theme/useTheme';
-import { RADIUS, sizeOf } from '@/widgets/layout';
+import { RADIUS, sizeOfWidget } from '@/widgets/layout';
 import { pickPhoto } from '@/widgets/photo';
 import type { PhotoWidget, StampWidget } from '@/widgets/types';
 
@@ -15,7 +15,7 @@ export type EditableWidget = PhotoWidget | StampWidget;
 function Preview({ widget }: { widget: EditableWidget }) {
   const { colors, space } = useTheme();
   const { width } = useWindowDimensions();
-  const slot = sizeOf(widget.size);
+  const slot = sizeOfWidget(widget);
   // Keep large widgets from filling the whole sheet.
   const scale = Math.min(1, 220 / slot.height);
   return (

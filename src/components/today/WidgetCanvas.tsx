@@ -16,8 +16,8 @@ import Animated, {
 import Svg, { Path } from 'react-native-svg';
 
 import { useTheme } from '@/theme/useTheme';
-import { layout, makeRoom, place, RADIUS, sizeOf, type Rect } from '@/widgets/layout';
-import { onGrid, sizesFor, type Widget } from '@/widgets/types';
+import { FREE_HEIGHT, GRID_WIDTH, layout, makeRoom, place, RADIUS, resizeTo, sizeOf, sizeOfWidget, type Rect } from '@/widgets/layout';
+import { hasFreeHeight, onGrid, sizesFor, type Widget } from '@/widgets/types';
 
 import { Glass } from './Glass';
 import { stampInset, WidgetView, type NoteEditing } from './WidgetView';
@@ -67,11 +67,13 @@ const BRACKET = bracketPath();
 /** The smallest and largest a widget can be stretched to. */
 function sizeBounds(widget: Widget) {
   const sizes = sizesFor(widget.kind).map(sizeOf);
+  const heights = sizes.map((s) => s.height);
+  if (hasFreeHeight(widget)) heights.push(FREE_HEIGHT.min, FREE_HEIGHT.max);
   return {
     minWidth: Math.min(...sizes.map((s) => s.width)),
     maxWidth: Math.max(...sizes.map((s) => s.width)),
-    minHeight: Math.min(...sizes.map((s) => s.height)),
-    maxHeight: Math.max(...sizes.map((s) => s.height)),
+    minHeight: Math.min(...heights),
+    maxHeight: Math.max(...heights),
   };
 }
 
@@ -94,7 +96,7 @@ type ItemProps = {
   onMoveStart: () => void;
   onMoveEnd: (id: string, x: number, y: number) => void;
   onRemove: (w: Widget) => void;
-  onResizeStart: () => void;
+  onResizeStart: (id: string) => void;
   onResizeMove: (id: string, width: number, height: number) => void;
   onResizeEnd: () => void;
 };
@@ -193,8 +195,11 @@ function CanvasItem({
       runOnJS(onMoveStart)();
     })
     .onUpdate((e) => {
-      x.set(startX.value + e.translationX);
-      y.set(startY.value + e.translationY);
+      // Widgets stay within the grid across, and below its top; stickers are kept in when dropped.
+      const nextX = startX.value + e.translationX;
+      const nextY = startY.value + e.translationY;
+      x.set(floats ? nextX : Math.min(Math.max(nextX, 0), GRID_WIDTH - w.value));
+      y.set(floats ? nextY : Math.max(0, nextY));
     })
     .onFinalize(() => {
       if (!dragging.value) return;
@@ -223,7 +228,7 @@ function CanvasItem({
       cancelAnimation(h);
       startW.set(w.value);
       startH.set(h.value);
-      runOnJS(onResizeStart)();
+      runOnJS(onResizeStart)(widget.id);
     })
     .onUpdate((e) => {
       const width = startW.value + e.translationX;
@@ -344,7 +349,7 @@ type CanvasProps = {
 
 /**
  * The day's widgets on a grid that can have gaps. Tap to open, hold to edit,
- * drag to move (it drops into the cell under it), drag the corner to resize.
+ * drag to move (it drops into a column, at any height with room), drag the corner to resize.
  */
 export function WidgetCanvas({
   widgets,
@@ -364,7 +369,10 @@ export function WidgetCanvas({
   // What's being typed into a caption, before it's saved, so the strip grows with each keystroke.
   const [draft, setDraft] = useState<{ id: string; text: string } | null>(null);
   const shown = (preview ?? widgets).map((w) => (w.kind === 'caption' && draft?.id === w.id ? { ...w, text: draft.text } : w));
-  const { rects } = layout(shown);
+  // While resizing, that widget keeps its place and the others make way.
+  const [resizingId, setResizingId] = useState<string | null>(null);
+  const resizingRef = useRef<string | null>(null);
+  const { rects } = layout(shown, resizingId ?? undefined);
 
   function enterEdit() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -376,40 +384,46 @@ export function WidgetCanvas({
     onChange(place(widgets, id, x, y));
   }
 
-  function resizeStart() {
+  function resizeStart(id: string) {
+    resizingRef.current = id;
+    setResizingId(id);
     previewRef.current = widgets;
     setPreview(widgets);
     onDragChange(true);
   }
 
-  /** Snap to whichever of the widget's sizes is closest to where the corner is. */
+  /**
+   * Snap to whichever of the widget's sizes is closest to where the corner is,
+   * or for a full-width note or photo, follow the corner's height.
+   */
   function resizeMove(id: string, width: number, height: number) {
     const current = previewRef.current;
     const widget = current?.find((w) => w.id === id);
     if (!current || !widget) return;
-    let nearest = widget.size;
-    let best = Infinity;
-    for (const size of sizesFor(widget.kind)) {
-      const s = sizeOf(size);
-      const d = (s.width - width) ** 2 + (s.height - height) ** 2;
-      if (d < best) {
-        best = d;
-        nearest = size;
-      }
-    }
-    if (nearest === widget.size) return;
-    previewRef.current = current.map((w) => (w.id === id ? { ...w, size: nearest } : w));
+    const next = resizeTo(widget, width, height);
+    const before = sizeOfWidget(widget);
+    const after = sizeOfWidget(next);
+    if (before.width === after.width && before.height === after.height) return;
+    previewRef.current = current.map((w) => (w.id === id ? next : w));
     setPreview(previewRef.current);
-    void Haptics.selectionAsync();
+    // A tick on each snap, not on every point of a free stretch.
+    if (!hasFreeHeight(next) || before.width !== after.width) void Haptics.selectionAsync();
   }
 
   function resizeEnd() {
     const final = previewRef.current;
+    const id = resizingRef.current;
+    resizingRef.current = null;
     previewRef.current = null;
     setPreview(null);
+    setResizingId(null);
     onDragChange(false);
-    const resized = final?.find((w, i) => w.size !== widgets[i]?.size);
-    if (final && resized) onChange(makeRoom(final, resized.id));
+    const before = widgets.find((w) => w.id === id);
+    const after = final?.find((w) => w.id === id);
+    if (!final || !id || !before || !after) return;
+    const was = sizeOfWidget(before);
+    const now = sizeOfWidget(after);
+    if (was.width !== now.width || was.height !== now.height) onChange(makeRoom(final, id));
   }
 
   return (

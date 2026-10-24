@@ -18,7 +18,7 @@
 ## Concept
 Each day is one journal entry, and an entry is a **canvas of widgets** rather than a page of text. A song, a few photos and a short note together make a picture of the day.
 
-The look and feel copies the iPhone: the day screen is modeled on the iOS **Today View** (the widgets-only screen you get by swiping right on the Home Screen). It has a date header over a dark canvas. Unlike iOS, the grid can have gaps: widgets snap into cells, but cells and whole rows can stay empty, and the two-column grid extends down as far as it's used. Editing works like the Home Screen: hold anywhere to make the widgets jiggle, drag to move (it drops into the cell under it), drag the corner handle to resize, use the badge to remove, and use "+" to fan out what can be added: cards on a curve along the bottom of the screen that spin when swiped.
+The look and feel copies the iPhone: the day screen is modeled on the iOS **Today View** (the widgets-only screen you get by swiping right on the Home Screen). It has a date header over a dark canvas. Unlike iOS, widgets can sit at any height: they snap to the two columns across, but go anywhere down (never overlapping, with a little space between), and the board extends down as far as it's used. Editing works like the Home Screen: hold anywhere to make the widgets jiggle, drag to move (it drops into the nearest column, where it's let go or the nearest spot with room), drag the corner handle to resize, use the badge to remove, and use "+" to fan out what can be added: cards on a curve along the bottom of the screen that spin when swiped.
 
 ## Features
 ### MVP

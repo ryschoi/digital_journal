@@ -8,7 +8,7 @@ import { WidgetView } from '@/components/today/WidgetView';
 import { Text } from '@/components/ui';
 import { parseDayKey, type EntryContent } from '@/entries/entries';
 import { useTheme } from '@/theme/useTheme';
-import { GAP, layout, RADIUS, withCells } from '@/widgets/layout';
+import { GAP, layout, RADIUS, withPositions } from '@/widgets/layout';
 import { onGrid } from '@/widgets/types';
 
 import { CalendarHeader, PAD, SWITCHER_SPACE, useFloatingHeaderHeight } from './CalendarHeader';
@@ -29,7 +29,7 @@ export function MapView({ days }: { days: EntryContent[] }) {
   // Each day's layout, and where its board starts down the list.
   const boards = useMemo(() => {
     const laid = days.map((d) => {
-      const widgets = withCells(d.widgets);
+      const widgets = withPositions(d.widgets);
       const { rects, height } = layout(widgets);
       // Stickers float above the grid's widgets, so they're drawn last.
       const ordered = [...widgets.filter(onGrid), ...widgets.filter((w) => !onGrid(w))];

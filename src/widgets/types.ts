@@ -6,10 +6,11 @@
 export type WidgetSize = 'xs' | 'small' | 'medium' | 'large';
 
 /**
- * The grid cell a widget's top-left sits in. Missing on widgets saved before
- * widgets could be placed freely; they're given cells on load.
+ * Where a widget sits: in a column across, and at `top` points down. Missing
+ * `top` means it was saved when widgets sat in rows (`row`) and it's given a
+ * `top` on load; missing `col` means it was saved before even that.
  */
-type Placement = { row?: number; col?: number };
+type Placement = { row?: number; col?: number; top?: number };
 
 export type NoteWidget = Placement & {
   id: string;
@@ -18,6 +19,8 @@ export type NoteWidget = Placement & {
   text: string;
   /** False for text straight on the board, without the card. Missing means boxed. */
   boxed?: boolean;
+  /** See `hasFreeHeight`. */
+  boardHeight?: number;
 };
 
 export type PhotoWidget = Placement & {
@@ -28,6 +31,8 @@ export type PhotoWidget = Placement & {
   jpeg: string;
   width: number;
   height: number;
+  /** See `hasFreeHeight`. */
+  boardHeight?: number;
 };
 
 /**
@@ -74,6 +79,13 @@ export type StickerWidget = StampWidget | CaptionWidget;
 /** Widgets that sit in the grid's cells; stickers float over it. */
 export type GridWidget = Exclude<Widget, StickerWidget>;
 export const onGrid = (w: Widget): w is GridWidget => w.kind !== 'stamp' && w.kind !== 'caption';
+
+/**
+ * Notes and photos can be stretched to any height while they're full width:
+ * `boardHeight` is that height in points. Missing means the size's own height,
+ * and it's ignored at half width, where they keep the small size.
+ */
+export const hasFreeHeight = (w: Widget): w is NoteWidget | PhotoWidget => w.kind === 'note' || w.kind === 'photo';
 
 const ALL_SIZES: WidgetSize[] = ['xs', 'small', 'medium', 'large'];
 

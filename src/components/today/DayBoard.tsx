@@ -1,10 +1,12 @@
+import { BlurTargetView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { useRef, useState } from 'react';
-import { Alert, Keyboard, Platform, Text as RNText, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Alert, Keyboard, Platform, Text as RNText, StyleSheet, useWindowDimensions, View, type ViewInstance } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { TopBlur } from '@/components/calendar/TopBlur';
 import { useHome, useHomeLock } from '@/components/home/Home';
 import { newWidgetId, parseDayKey } from '@/entries/entries';
 import { useDay } from '@/entries/useEntries';
@@ -50,6 +52,8 @@ export function DayBoard({ day }: { day: string }) {
   const { widgets, update } = useDay(day);
   // How far the canvas is scrolled, so new widgets land in view.
   const scroll = useRef(0);
+  // What the header blurs on Android.
+  const blurTarget = useRef<ViewInstance>(null);
 
   const headerHeight = insets.top + 10 + HEADER_ROW + GAP * 2;
   // Two columns across; the canvas reaches past the widgets so there's always room to drag them further down.
@@ -249,37 +253,40 @@ export function DayBoard({ day }: { day: string }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
-      <ScrollView
-        scrollEnabled={!dragging}
-        // Keeps a note being typed into above the keyboard.
-        automaticallyAdjustKeyboardInsets
-        onScroll={(e) => (scroll.current = e.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={64}
-        contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom }}
-      >
-        <View style={{ width: canvasWidth + PAD * 2, height: canvasHeight + PAD }}>
-          <GestureDetector gesture={background}>
-            <View style={StyleSheet.absoluteFill} />
-          </GestureDetector>
-          {/* Widget positions are measured from here, inside the margin. */}
-          <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, top: 0, width: canvasWidth, height: canvasHeight }}>
-            <WidgetCanvas
-              widgets={widgets}
-              editing={editing}
-              typingId={typingId}
-              onNoteSave={saveNote}
-              onNoteDone={doneTyping}
-              onEnterEdit={() => setEditing(true)}
-              onOpen={open}
-              onChange={(next) => update(() => next)}
-              onRemove={remove}
-              onDragChange={setDragging}
-            />
+      <BlurTargetView ref={blurTarget} style={{ flex: 1, backgroundColor: colors.board }}>
+        <ScrollView
+          scrollEnabled={!dragging}
+          // Keeps a note being typed into above the keyboard.
+          automaticallyAdjustKeyboardInsets
+          onScroll={(e) => (scroll.current = e.nativeEvent.contentOffset.y)}
+          scrollEventThrottle={64}
+          contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom }}
+        >
+          <View style={{ width: canvasWidth + PAD * 2, height: canvasHeight + PAD }}>
+            <GestureDetector gesture={background}>
+              <View style={StyleSheet.absoluteFill} />
+            </GestureDetector>
+            {/* Widget positions are measured from here, inside the margin. */}
+            <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, top: 0, width: canvasWidth, height: canvasHeight }}>
+              <WidgetCanvas
+                widgets={widgets}
+                editing={editing}
+                typingId={typingId}
+                onNoteSave={saveNote}
+                onNoteDone={doneTyping}
+                onEnterEdit={() => setEditing(true)}
+                onOpen={open}
+                onChange={(next) => update(() => next)}
+                onRemove={remove}
+                onDragChange={setDragging}
+              />
+            </View>
           </View>
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </BlurTargetView>
 
-      {/* Header stays put while the canvas scrolls under it. */}
+      {/* Header stays put while the canvas scrolls under it, showing through a blur that fades out downward (as on the map). */}
+      <TopBlur height={headerHeight + HEADER_ROW} target={blurTarget} />
       <View
         pointerEvents="box-none"
         style={{
@@ -290,7 +297,6 @@ export function DayBoard({ day }: { day: string }) {
           height: headerHeight,
           paddingTop: insets.top + 10,
           paddingHorizontal: PAD,
-          backgroundColor: colors.board,
         }}
       >
         <View
