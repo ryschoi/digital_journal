@@ -64,7 +64,7 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
 | signed out | `(auth)/sign-in`, `(auth)/sign-up` |
 | just signed up | `recovery-phrase` |
 | signed in, key not on this device | `unlock` |
-| ready | `(app)/index`: the day and the calendar side by side, swiped between (`src/components/home/Home.tsx`); `settings` as a modal |
+| ready | `(app)/index`: the feed and the calendar side by side, swiped between (`src/components/home/Home.tsx`); `settings` as a modal |
 
 ### Design system: Quiet Ground (`styles/`, `src/theme/`)
 - `styles/tokens.css` is the **single source of truth**. The full reference is `docs/design-system.html`; open it in a browser.
@@ -78,16 +78,16 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
 - **Components** (`src/components/ui.tsx`) follow the design doc: Button (primary / secondary / quiet / accent / danger), TextField, Card, Notice, Tag.
   - Keep **accent** to one action per screen.
 
-### Widgets (`src/widgets/`, `src/components/today/`)
-- Each day is one entry. Its encrypted blob holds `{ day, widgets: [...] }`; each widget stores its size, its column (`col`) and how far down it sits (`top`, in points) (`src/entries/entries.ts`). Full-width notes and photos can also store their own height (`boardHeight`).
-- A day's entry id is derived from the date with an HMAC keyed by the master key. Two devices editing the same day write to the same entry (last write wins), and the server can't tell which day an id belongs to.
-- Entries from before the widget grid (title + body) show up as a note on their day. They're folded into the day's entry the next time that day is saved.
-- The day is two columns wide and scrolls vertically. Columns are a small widget wide. Across, widgets snap to a column and stay within the two; down, they sit at any height, at least 12pt apart and never overlapping (one that grows pushes what's below it down). `layout.ts` holds the sizes, placement and overlap handling, and is unit tested. `WidgetCanvas.tsx` handles the jiggle, moving and corner-drag resizing (Reanimated + Gesture Handler + SVG). Widgets saved in rows (`row`) get the `top` those rows gave them when loaded, and ones saved before rows get the old two-column order. Stamps are the exception: they float over the grid at an `x`/`y`, kept within the grid's two columns (plus 10pt) across, and anywhere below the top.
-- Photos are resized to at most 1200px JPEG and stored base64 inside the entry. That's fine for a prototype, but a day with many photos makes every save re-encrypt them all. Moving photos to separate encrypted attachments is listed below.
+### Posts (`src/posts/`, `src/components/feed/`)
+- Each post is one entry: a note, a song, or up to 10 photos, and songs and photos can have a note written with them. Its encrypted blob holds just that (`src/posts/types.ts`); new kinds need no server changes.
+- A post's date is its entry's `created_at`, which the server keeps as first written, so posts can't be moved to another day. The feed groups them by day in the device's time zone.
+- The feed (`Feed.tsx`) is the main page: posts newest first, one after another, scrolling under a blurred header that shows the day at the top. "+" fans out Note / Song / Photo / Camera, then a sheet (`Composer.tsx`) to write the note and post. Each post has a ⋮ menu (or hold it) to edit its words or delete it.
+- Entries from before posts are turned into posts the first time they're read (`src/posts/legacy.ts`, unit tested): each day board's notes, photos and songs become posts on that day, in the order the board read, and title + body entries become a note. Stamps and captions are dropped. The posts' ids are derived from the old entry's id with an HMAC keyed by the master key, so two devices converting the same entry make the same posts.
+- Photos are resized to at most 1200px JPEG and stored base64 inside the post. Moving photos to separate encrypted attachments is listed below.
 
 ## Not built yet
 - **Screens for "forgot password → recovery phrase" and "change password."** The crypto for both is done and tested (`unwrapWithRecoveryPhrase`, `rewrapForPassword`); they still need UI and a Supabase password-reset flow.
 - **Search.** It has to run on the device, since the server only has ciphertext.
-- **Photos as separate encrypted attachments,** instead of inside the day's entry.
+- **Photos as separate encrypted attachments,** instead of inside the post's entry.
 - **iOS Home Screen widgets** (outside the app). These need a small WidgetKit extension written in Swift.
 - **The real features and design,** which will follow the concept write-up and the Figma file.

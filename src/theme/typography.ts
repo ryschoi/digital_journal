@@ -1,7 +1,5 @@
 import { Platform, type TextStyle } from 'react-native';
 
-import { CAPTION } from '@/widgets/caption';
-
 type Family = 'display' | 'ui' | 'board' | 'mono';
 type Weight = 300 | 400 | 500 | 600;
 
@@ -46,8 +44,6 @@ export const type = {
   /** Widget text, from Figma (58:280, 63:297, 63:299). */
   widgetText: { ...system, fontWeight: '400', fontSize: 13, lineHeight: 16 },
   widgetCaption: { ...system, fontWeight: '400', fontSize: 12, lineHeight: 14 },
-  /** The name of the option in the middle of the add-widget fan. */
-  /** Caption stickers. Sized from these numbers (see src/widgets/caption.ts). */
-  caption: { ...font('mono', 400), fontSize: CAPTION.fontSize, lineHeight: CAPTION.lineHeight },
+  /** The name of the option in the middle of the add fan. */
   fanLabel: { ...font('mono', 400), fontSize: 13, lineHeight: 16, textTransform: 'uppercase', letterSpacing: 0.5 },
 } satisfies Record<string, TextStyle>;

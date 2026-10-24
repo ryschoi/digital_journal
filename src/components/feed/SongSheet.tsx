@@ -2,7 +2,7 @@ import { Linking, Modal, Pressable, View } from 'react-native';
 
 import { Button, Text } from '@/components/ui';
 import { useTheme } from '@/theme/useTheme';
-import { SONG_APPS, type SongInfo } from '@/widgets/song';
+import { SONG_APPS, type SongInfo } from '@/posts/song';
 
 import { SongLinkForm } from './SongLinkForm';
 

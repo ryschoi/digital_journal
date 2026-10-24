@@ -1,0 +1,38 @@
+import type { SongInfo } from './song';
+
+/**
+ * A post is one note, song or set of photos, posted whenever. Songs and photos
+ * can have a note written with them. Everything here lives inside the post's
+ * encrypted blob (see posts.ts), so new kinds can be added without any server
+ * changes. A post's date is when it was created, and it never changes.
+ */
+export type Photo = {
+  /** JPEG, base64, resized on the device before it's stored. */
+  jpeg: string;
+  width: number;
+  height: number;
+};
+
+export type NotePost = { kind: 'note'; text: string };
+export type SongPost = { kind: 'song'; song: SongInfo; note?: string };
+export type PhotoPost = { kind: 'photo'; photos: Photo[]; note?: string };
+
+export type PostContent = NotePost | SongPost | PhotoPost;
+export type PostKind = PostContent['kind'];
+
+export type Post = PostContent & {
+  id: string;
+  /** When it was posted (epoch ms). Its day is this, in the device's time zone. */
+  createdAt: number;
+  updatedAt: number;
+};
+
+/** The text a post carries: a note's own text, or the note written with a song or photos. */
+export const textOf = (p: PostContent) => (p.kind === 'note' ? p.text : (p.note ?? ''));
+
+/** Just what a post says, without its id and times. */
+export function contentOf(p: Post): PostContent {
+  if (p.kind === 'note') return { kind: 'note', text: p.text };
+  if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note };
+  return { kind: 'photo', photos: p.photos, note: p.note };
+}

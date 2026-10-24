@@ -1,6 +1,6 @@
 import { Alert, Linking } from 'react-native';
 
-import { fetchSongInfo, findSongLink, SONG_APPS, type SongInfo } from '@/widgets/song';
+import { fetchSongInfo, findSongLink, SONG_APPS, type SongInfo } from '@/posts/song';
 
 /**
  * iOS only: the system text prompt for a Spotify or Apple Music link, then looks up the song.

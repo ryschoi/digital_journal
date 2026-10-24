@@ -22,16 +22,13 @@ import { useTheme } from '@/theme/useTheme';
 import { Glass } from './Glass';
 import { Icon } from './Icon';
 
-export type AddOption = 'note' | 'song' | 'photo' | 'camera' | 'stamp' | 'caption';
+export type AddOption = 'note' | 'song' | 'photo' | 'camera';
 
 const OPTIONS: { key: AddOption; label: string; ios: SFSymbol; material: AndroidSymbol }[] = [
   { key: 'note', label: 'Note', ios: 'text.alignleft', material: 'notes' },
   { key: 'song', label: 'Song', ios: 'music.note', material: 'music_note' },
   { key: 'photo', label: 'Photo', ios: 'photo.fill.on.rectangle.fill', material: 'photo_library' },
   { key: 'camera', label: 'Camera', ios: 'camera.fill', material: 'photo_camera' },
-  // Stickers, after the grid widgets.
-  { key: 'stamp', label: 'Stamp', ios: 'seal.fill', material: 'approval' },
-  { key: 'caption', label: 'Caption', ios: 'textformat', material: 'text_fields' },
 ];
 
 const SLOTS = OPTIONS.length;

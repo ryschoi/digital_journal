@@ -1,18 +1,24 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
-import { launchCameraAsync, launchImageLibraryAsync, requestCameraPermissionsAsync, type ImagePickerResult } from 'expo-image-picker';
+import {
+  launchCameraAsync,
+  launchImageLibraryAsync,
+  requestCameraPermissionsAsync,
+  type ImagePickerAsset,
+  type ImagePickerResult,
+} from 'expo-image-picker';
 
-/** Big enough for a large widget on a 3x screen. */
+import type { Photo } from './types';
+
+/** Big enough for a full-width photo on a 3x screen. */
 const MAX_EDGE = 1200;
-
-export type PickedPhoto = { jpeg: string; width: number; height: number };
+/** The most photos one post holds. */
+export const MAX_PHOTOS = 10;
 
 /**
- * Shrinks the picked photo to a JPEG. The result is stored inside the day's
+ * Shrinks a picked photo to a JPEG. The result is stored inside the post's
  * encrypted entry, so the original never leaves the device.
  */
-async function shrink(picked: ImagePickerResult): Promise<PickedPhoto | null> {
-  if (picked.canceled || !picked.assets?.length) return null;
-  const asset = picked.assets[0];
+async function shrink(asset: ImagePickerAsset): Promise<Photo> {
   const landscape = asset.width >= asset.height;
   const resize = landscape
     ? { width: Math.min(MAX_EDGE, asset.width), height: null }
@@ -23,14 +29,18 @@ async function shrink(picked: ImagePickerResult): Promise<PickedPhoto | null> {
   return { jpeg: saved.base64, width: saved.width, height: saved.height };
 }
 
-/** The system photo picker. */
-export async function pickPhoto(): Promise<PickedPhoto | null> {
-  return shrink(await launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 }));
+const shrinkAll = async (picked: ImagePickerResult) => (picked.canceled ? [] : Promise.all((picked.assets ?? []).map(shrink)));
+
+/** The system photo picker, for up to `limit` photos, in the order they were picked. Empty if cancelled. */
+export async function pickPhotos(limit = MAX_PHOTOS): Promise<Photo[]> {
+  return shrinkAll(
+    await launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1, allowsMultipleSelection: true, selectionLimit: limit, orderedSelection: true }),
+  );
 }
 
-/** The system camera. */
-export async function takePhoto(): Promise<PickedPhoto | null> {
+/** The system camera. Empty if cancelled. */
+export async function takePhoto(): Promise<Photo[]> {
   const { granted } = await requestCameraPermissionsAsync();
   if (!granted) throw new Error('To take a photo, allow camera access in Settings.');
-  return shrink(await launchCameraAsync({ mediaTypes: ['images'], quality: 1 }));
+  return shrinkAll(await launchCameraAsync({ mediaTypes: ['images'], quality: 1 }));
 }

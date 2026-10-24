@@ -2,12 +2,12 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { ScrollView, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 
 import { Calendar } from '@/components/calendar/Calendar';
-import { DayBoard } from '@/components/today/DayBoard';
-import { dayKey } from '@/entries/entries';
+import { Feed } from '@/components/feed/Feed';
+import { usePosts } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
 
 type HomeActions = {
-  /** Shows a day on the day page and slides to it. */
+  /** Slides to the feed, scrolled to a day. */
   openDay: (day: string) => void;
   /** Slides over to the calendar. */
   showCalendar: () => void;
@@ -28,21 +28,23 @@ export function useHomeLock(locked: boolean) {
   }, [locked, setLocked]);
 }
 
-const DAY = 0;
+const FEED = 0;
 const CALENDAR = 1;
 
 /**
- * The app's two pages side by side, swiped between like Instagram's: the day on
- * the left, the calendar on the right. There's no history: wherever you go is
+ * The app's two pages side by side, swiped between like Instagram's: your feed
+ * on the left, the calendar on the right. There's no history: wherever you go is
  * where you are, so there's nothing to go back to.
  */
 export function Home() {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const pager = useRef<ScrollViewInstance>(null);
-  const [day, setDay] = useState(dayKey);
+  const { posts } = usePosts();
+  // The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again.
+  const [focus, setFocus] = useState<{ day: string; n: number } | null>(null);
   const [locked, setLocked] = useState(false);
-  const page = useRef(DAY);
+  const page = useRef(FEED);
 
   // Stays on the same page when the screen changes size (rotation, or a browser window).
   useEffect(() => {
@@ -55,9 +57,9 @@ export function Home() {
       pager.current?.scrollTo({ x: to * width, animated: true });
     };
     return {
-      openDay: (d) => {
-        setDay(d);
-        go(DAY);
+      openDay: (day) => {
+        setFocus((f) => ({ day, n: (f?.n ?? 0) + 1 }));
+        go(FEED);
       },
       showCalendar: () => go(CALENDAR),
       setLocked,
@@ -79,11 +81,10 @@ export function Home() {
         style={{ flex: 1, backgroundColor: colors.board }}
       >
         <View style={{ width }}>
-          {/* Keyed by day, so editing and typing start fresh on each day. */}
-          <DayBoard key={day} day={day} />
+          <Feed posts={posts} focus={focus} />
         </View>
         <View style={{ width }}>
-          <Calendar />
+          <Calendar posts={posts} />
         </View>
       </ScrollView>
     </HomeContext.Provider>

@@ -2,17 +2,18 @@ import { useMemo, useState } from 'react';
 import { FlatList, Text as RNText, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BoardHeader, BOTTOM_SPACE, PAD } from '@/components/BoardHeader';
 import { useHome } from '@/components/home/Home';
 import { Text } from '@/components/ui';
-import { parseDayKey, type EntryContent } from '@/entries/entries';
+import { parseDayKey, type Day } from '@/posts/days';
 import { useTheme } from '@/theme/useTheme';
 
-import { CalendarHeader, PAD, SWITCHER_SPACE } from './CalendarHeader';
 import { MonthGrid } from './MonthGrid';
+import { SettingsButton } from './SettingsButton';
 
 type Month = { year: number; month: number };
 
-/** Every month from the earliest entry up to this one, oldest first. */
+/** Every month from the earliest post up to this one, oldest first. */
 function monthsSince(earliest: string | undefined): Month[] {
   const now = new Date();
   const start = earliest ? parseDayKey(earliest) : now;
@@ -24,7 +25,7 @@ function monthsSince(earliest: string | undefined): Month[] {
 }
 
 /** All days, a month per page, stacked top to bottom. Opens on this month; swipe down to go back. */
-export function MonthView({ days }: { days: EntryContent[] }) {
+export function MonthView({ days }: { days: Day[] }) {
   const { colors, space, type } = useTheme();
   const { openDay } = useHome();
   const insets = useSafeAreaInsets();
@@ -42,7 +43,8 @@ export function MonthView({ days }: { days: EntryContent[] }) {
 
   return (
     <View style={{ flex: 1 }}>
-      <CalendarHeader
+      <BoardHeader
+        right={<SettingsButton />}
         title={
           <>
             <RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>
@@ -53,7 +55,7 @@ export function MonthView({ days }: { days: EntryContent[] }) {
         }
       />
 
-      <View style={{ flex: 1, marginBottom: insets.bottom + SWITCHER_SPACE }} onLayout={(e) => setPageHeight(e.nativeEvent.layout.height)}>
+      <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE }} onLayout={(e) => setPageHeight(e.nativeEvent.layout.height)}>
         {pageHeight > 0 ? (
           <FlatList
             pagingEnabled
@@ -62,7 +64,7 @@ export function MonthView({ days }: { days: EntryContent[] }) {
             keyExtractor={(m) => `${m.year}-${m.month}`}
             getItemLayout={(_, index) => ({ length: pageHeight, offset: pageHeight * index, index })}
             initialScrollIndex={months.length - 1}
-            // Remount when months are added (e.g. the first entry in a new month) or the space changes, so it starts on the newest page.
+            // Remount when months are added (e.g. the first post in a new month) or the space changes, so it starts on the newest page.
             key={`${months.length}-${pageHeight}`}
             onScroll={(e) => {
               const index = Math.round(e.nativeEvent.contentOffset.y / pageHeight);
@@ -79,7 +81,7 @@ export function MonthView({ days }: { days: EntryContent[] }) {
 
         {days.length === 0 ? (
           <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingBottom: space[5] }}>
-            Days you add widgets to will collect here. Only you can see them.
+            Days you post on will collect here. Only you can see them.
           </Text>
         ) : null}
       </View>

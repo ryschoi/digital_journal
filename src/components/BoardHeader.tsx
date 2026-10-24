@@ -1,40 +1,42 @@
-import { router } from 'expo-router';
 import type { ReactNode, RefObject } from 'react';
 import { StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { GlassButton } from '@/components/today/Glass';
-import { Icon } from '@/components/today/Icon';
-import { useTheme } from '@/theme/useTheme';
-import { GAP } from '@/widgets/layout';
-
 import { TopBlur } from './TopBlur';
 
-/** Same margins and header row as the day screen (DayBoard). */
+/** Side margins, matching the iOS Home Screen's. */
 export const PAD = 28;
+/** Header: buttons and title, 10pt below the status bar (Figma 53:70). */
 export const HEADER_ROW = 36;
+/** Space between posts, and around the header. */
+export const GAP = 12;
+/** Corners of posts and covers. */
+export const RADIUS = 16;
 
-/** Room the view switcher takes at the bottom of the screen, above the safe area. */
-export const SWITCHER_SPACE = 36 + 16 * 2;
+/** Room the bottom buttons (view switcher, new post) take, above the safe area. */
+export const BOTTOM_SPACE = 36 + 16 * 2;
 
-/** How tall a header that floats over scrolling content is (as on the day screen). */
+/** How tall a header that floats over scrolling content is. */
 export const useFloatingHeaderHeight = () => useSafeAreaInsets().top + 10 + HEADER_ROW + GAP * 2;
 
 /**
- * A title in the middle, and settings. There's no back: the day is a swipe away. `floating` pins it over content
- * that scrolls under it, which shows through a blur that fades out downward.
- * On Android, `blurTarget` is the `BlurTargetView` around that content.
+ * A title in the middle, with buttons either side. `floating` pins it over
+ * content that scrolls under it, which shows through a blur that fades out
+ * downward. On Android, `blurTarget` is the `BlurTargetView` around that content.
  */
-export function CalendarHeader({
+export function BoardHeader({
   title,
+  left,
+  right,
   floating,
   blurTarget,
 }: {
   title: ReactNode;
+  left?: ReactNode;
+  right?: ReactNode;
   floating?: boolean;
   blurTarget?: RefObject<ViewInstance | null>;
 }) {
-  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const height = useFloatingHeaderHeight();
   return (
@@ -49,12 +51,8 @@ export function CalendarHeader({
         ]}
       >
         <View pointerEvents="box-none" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: HEADER_ROW }}>
-          <View />
-          <GlassButton
-            icon={<Icon ios="gearshape" material="settings" size={16} color={colors.onBoard} />}
-            onPress={() => router.push('/settings')}
-            accessibilityLabel="Settings"
-          />
+          {left ?? <View />}
+          {right ?? <View />}
           <View
             pointerEvents="none"
             style={[StyleSheet.absoluteFill, { flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' }]}

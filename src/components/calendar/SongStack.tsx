@@ -1,6 +1,7 @@
+import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useState } from 'react';
-import { Linking, Pressable, Text as RNText, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -17,17 +18,15 @@ import Animated, {
 import { scheduleOnUI } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { WidgetView } from '@/components/today/WidgetView';
+import { BoardHeader, BOTTOM_SPACE, PAD, RADIUS } from '@/components/BoardHeader';
 import { Text } from '@/components/ui';
-import { parseDayKey, type EntryContent } from '@/entries/entries';
+import type { Post, SongPost } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
-import { RADIUS, sizeOf } from '@/widgets/layout';
-import type { SpotifyWidget } from '@/widgets/types';
 
-import { CalendarHeader, PAD, SWITCHER_SPACE } from './CalendarHeader';
+import { SettingsButton } from './SettingsButton';
 
-/** Each cover is a small song widget: just the album art. */
-const COVER = sizeOf('small').width;
+/** Each cover is the album art. */
+const COVER = 167;
 /** How far to scroll to bring the next song to the front. */
 const STEP = 80;
 /**
@@ -54,7 +53,7 @@ function along(p: number) {
   return Math.sign(p) * (near * GAP + far * PACKED);
 }
 
-type Song = { widget: SpotifyWidget; day: string };
+type Song = SongPost & Post;
 
 function StackedCover({
   song,
@@ -75,7 +74,7 @@ function StackedCover({
   isFront: boolean;
   onPress: () => void;
 }) {
-  const { shadow } = useTheme();
+  const { colors, shadow } = useTheme();
   const style = useAnimatedStyle(() => {
     // How many places back this song is: 0 at the front, negative once it's been scrolled past.
     const p = index - at.value;
@@ -99,31 +98,30 @@ function StackedCover({
       <Pressable
         onPress={onPress}
         accessibilityRole="button"
-        accessibilityLabel={isFront ? `${song.widget.title}${song.widget.artist ? `, ${song.widget.artist}` : ''}` : undefined}
+        accessibilityLabel={isFront ? `${song.song.title}${song.song.artist ? `, ${song.song.artist}` : ''}` : undefined}
       >
-        <WidgetView widget={{ ...song.widget, size: 'small' }} width={COVER} height={COVER} radius={RADIUS} />
+        <View style={{ width: COVER, height: COVER, borderRadius: RADIUS, overflow: 'hidden', borderCurve: 'continuous', backgroundColor: colors.widgetFill }}>
+          {song.song.artworkUrl ? <Image source={{ uri: song.song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} /> : null}
+        </View>
       </Pressable>
     </Animated.View>
   );
 }
 
 /**
- * Every song added to any day, newest first, as covers standing in a row that
+ * Every song posted, newest first, as covers standing in a row that
  * runs from the bottom left to the top right. The front song stands apart in
  * the middle; older ones are packed behind it, toward the top right, and ones
  * already scrolled past pile up toward the bottom left. Scroll to bring older
  * songs forward; tap the front one to open it in its app, or any other to bring it forward.
  */
-export function SongStack({ days }: { days: EntryContent[] }) {
+export function SongStack({ posts }: { posts: Post[] }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 
-  // `days` is newest first.
-  const songs = useMemo<Song[]>(
-    () => days.flatMap((d) => d.widgets.filter((w): w is SpotifyWidget => w.kind === 'spotify').map((widget) => ({ widget, day: d.day }))),
-    [days],
-  );
+  // `posts` is newest first.
+  const songs = useMemo(() => posts.filter((p): p is Song => p.kind === 'song'), [posts]);
 
   const ref = useAnimatedRef<Animated.ScrollView>();
   const scroll = useSharedValue(0);
@@ -161,9 +159,9 @@ export function SongStack({ days }: { days: EntryContent[] }) {
   if (songs.length === 0) {
     return (
       <View style={{ flex: 1 }}>
-        <CalendarHeader title={<RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>Songs</RNText>} />
+        <BoardHeader right={<SettingsButton />} title={<RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>Songs</RNText>} />
         <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingTop: space[6] }}>
-          Songs you add to your days will stack up here.
+          Songs you post will stack up here.
         </Text>
       </View>
     );
@@ -175,9 +173,9 @@ export function SongStack({ days }: { days: EntryContent[] }) {
 
   return (
     <View style={{ flex: 1 }}>
-      <CalendarHeader title={<RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>Songs</RNText>} />
+      <BoardHeader right={<SettingsButton />} title={<RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>Songs</RNText>} />
 
-      <View style={{ flex: 1, marginBottom: insets.bottom + SWITCHER_SPACE }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
+      <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
         {size ? (
           <Animated.ScrollView
             ref={ref}
@@ -197,14 +195,14 @@ export function SongStack({ days }: { days: EntryContent[] }) {
               .reverse()
               .map(({ song, index }) => (
                 <StackedCover
-                  key={`${song.day}-${song.widget.id}`}
+                  key={song.id}
                   song={song}
                   index={index}
                   scroll={scroll}
                   at={at}
                   front={front}
                   isFront={index === frontIndex}
-                  onPress={() => (index === frontIndex ? void Linking.openURL(song.widget.url) : bringForward(index))}
+                  onPress={() => (index === frontIndex ? void Linking.openURL(song.song.url) : bringForward(index))}
                 />
               ))}
           </Animated.ScrollView>
@@ -213,15 +211,15 @@ export function SongStack({ days }: { days: EntryContent[] }) {
         {/* The front song's details, in the empty corner above the stack. */}
         <View pointerEvents="none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[5], gap: 2 }}>
           <RNText numberOfLines={2} style={[type.widgetText, { color: colors.onBoard }]}>
-            {current.widget.title}
+            {current.song.title}
           </RNText>
-          {current.widget.artist ? (
+          {current.song.artist ? (
             <RNText numberOfLines={1} style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
-              {current.widget.artist}
+              {current.song.artist}
             </RNText>
           ) : null}
           <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
-            {parseDayKey(current.day).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+            {new Date(current.createdAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
           </RNText>
         </View>
       </View>

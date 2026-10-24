@@ -1,18 +1,17 @@
 import { Pressable, View } from 'react-native';
 
-import { Glass } from '@/components/today/Glass';
-import { Icon } from '@/components/today/Icon';
+import { Glass } from '@/components/feed/Glass';
+import { Icon } from '@/components/feed/Icon';
 import { useTheme } from '@/theme/useTheme';
 
-export type CalendarView = 'month' | 'map' | 'songs';
+export type CalendarView = 'month' | 'songs';
 
 const VIEWS = [
   { view: 'month', label: 'Month', ios: 'calendar', material: 'calendar_month' },
-  { view: 'map', label: 'All boards', ios: 'square.grid.2x2', material: 'grid_view' },
   { view: 'songs', label: 'Songs', ios: 'music.note', material: 'music_note' },
 ] as const;
 
-/** A frosted pill of icons along the bottom, one per way of looking back over the days. */
+/** A frosted pill of icons along the bottom, one per way of looking back over your posts. */
 export function ViewSwitcher({ value, onChange }: { value: CalendarView; onChange: (view: CalendarView) => void }) {
   const { colors } = useTheme();
   return (

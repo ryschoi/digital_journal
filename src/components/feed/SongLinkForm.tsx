@@ -4,9 +4,9 @@ import { View } from 'react-native';
 
 import { Button, Notice, Text, TextField } from '@/components/ui';
 import { useTheme } from '@/theme/useTheme';
-import { fetchSongInfo, findSongLink, type SongInfo } from '@/widgets/song';
+import { fetchSongInfo, findSongLink, type SongInfo } from '@/posts/song';
 
-/** Paste a Spotify or Apple Music link and look up the song. Used when adding and when editing a song widget. */
+/** Paste a Spotify or Apple Music link and look up the song. Used when posting a song on platforms without the system prompt. */
 export function SongLinkForm({
   initialLink = '',
   submitLabel,
