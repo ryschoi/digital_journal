@@ -1,30 +1,43 @@
-import { Host, Image, Picker } from '@expo/ui/swift-ui';
-import { accessibilityLabel, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
+import { Host, Image, Label, Menu, Picker } from '@expo/ui/swift-ui';
+import { accessibilityLabel, font, foregroundStyle, frame, glassEffect, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 
-import { Glass } from '@/components/feed/Glass';
+import { useTheme } from '@/theme/useTheme';
 
 import { VIEWS, type CalendarView } from './views';
 
 export type { CalendarView };
 
-/** Room for each icon in the control. */
-const SEGMENT = 60;
+const SIZE = 44;
 
 /**
- * The system's segmented control, with an icon per way of looking back over
- * your posts, on a frosted pill so it reads over whatever's under it. Always
- * dark, to sit on the board.
+ * A small round glass button showing the view you're on. Tapping it opens the
+ * system menu of views, with a check by the current one.
  */
 export function ViewSwitcher({ value, onChange }: { value: CalendarView; onChange: (view: CalendarView) => void }) {
+  const { colors } = useTheme();
+  const current = VIEWS.find((v) => v.view === value) ?? VIEWS[0];
   return (
-    <Glass style={{ borderRadius: 18, padding: 2 }}>
-      <Host colorScheme="dark" alignment="center" style={{ width: SEGMENT * VIEWS.length, height: 32 }}>
-        <Picker modifiers={[pickerStyle('segmented')]} label="View" selection={value} onSelectionChange={onChange}>
+    <Host colorScheme="dark" style={{ width: SIZE, height: SIZE }}>
+      <Menu
+        label={
+          <Image
+            systemName={current.ios}
+            modifiers={[
+              font({ size: 17, weight: 'semibold' }),
+              foregroundStyle(colors.onBoard),
+              frame({ width: SIZE, height: SIZE }),
+              glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'circle' }),
+            ]}
+          />
+        }
+        modifiers={[accessibilityLabel(`View: ${current.label}`)]}
+      >
+        <Picker modifiers={[pickerStyle('inline')]} label="View" selection={value} onSelectionChange={onChange}>
           {VIEWS.map((v) => (
-            <Image key={v.view} systemName={v.ios} modifiers={[tag(v.view), accessibilityLabel(v.label)]} />
+            <Label key={v.view} title={v.label} systemImage={v.ios} modifiers={[tag(v.view)]} />
           ))}
         </Picker>
-      </Host>
-    </Glass>
+      </Menu>
+    </Host>
   );
 }

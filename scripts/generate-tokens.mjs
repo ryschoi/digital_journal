@@ -35,7 +35,7 @@ const camel = (s) => s.replace(/-(\w)/g, (_, c) => c.toUpperCase());
 const ROLES = [
   'bg', 'surface', 'surface-sunk', 'line', 'text', 'text-muted', 'primary', 'on-primary',
   'secondary', 'on-secondary', 'accent', 'accent-text', 'success-bg', 'success-fg',
-  'warning-bg', 'warning-fg', 'danger-bg', 'danger-fg', 'focus', 'board', 'on-board', 'on-board-muted', 'widget-fill', 'board-scrim',
+  'warning-bg', 'warning-fg', 'danger-bg', 'danger-fg', 'focus', 'board', 'on-board', 'on-board-muted', 'widget-fill', 'cover-outline', 'board-scrim',
 ];
 const PALETTE = Object.keys(light).filter((k) => /^#/.test(light[k]) && !ROLES.includes(k));
 

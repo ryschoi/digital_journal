@@ -1,9 +1,12 @@
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
+import { BlurTargetView, BlurView } from 'expo-blur';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Linking, Pressable, StyleSheet, Text as RNText, View, type ViewInstance } from 'react-native';
 import Animated, {
   Extrapolation,
+  FadeIn,
+  FadeOut,
   interpolate,
   runOnJS,
   scrollTo,
@@ -27,6 +30,8 @@ import { SettingsButton } from './SettingsButton';
 
 /** Each cover is the album art. */
 const COVER = 167;
+/** The faint edge drawn just inside each cover. */
+const OUTLINE = 5;
 /** How far to scroll to bring the next song to the front. */
 const STEP = 80;
 /**
@@ -102,6 +107,7 @@ function StackedCover({
       >
         <View style={{ width: COVER, height: COVER, borderRadius: RADIUS, overflow: 'hidden', borderCurve: 'continuous', backgroundColor: colors.widgetFill }}>
           {song.song.artworkUrl ? <Image source={{ uri: song.song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} /> : null}
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: RADIUS, borderCurve: 'continuous', borderWidth: OUTLINE, borderColor: colors.coverOutline }]} />
         </View>
       </Pressable>
     </Animated.View>
@@ -138,8 +144,14 @@ export function SongStack({ posts }: { posts: Post[] }) {
 
   // The song at the front, for its caption and so the covers already scrolled past don't take taps.
   const [frontIndex, setFrontIndex] = useState(0);
+  // The front song's note shows two lines; if it's longer, tapping it shows all of it, with the covers blurred below it.
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteLong, setNoteLong] = useState(false);
+  // On Android, what the blur blurs.
+  const blurTarget = useRef<ViewInstance>(null);
   function frontChanged(i: number) {
     setFrontIndex(i);
+    setNoteOpen(false);
     void Haptics.selectionAsync();
   }
   useAnimatedReaction(
@@ -177,39 +189,50 @@ export function SongStack({ posts }: { posts: Post[] }) {
 
       <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
         {size ? (
-          <Animated.ScrollView
-            ref={ref}
-            // Remount when songs are added or removed, so it starts at the bottom again.
-            key={songs.length}
-            contentOffset={{ x: 0, y: end }}
-            onScroll={onScroll}
-            scrollEventThrottle={16}
-            showsVerticalScrollIndicator={false}
-            snapToInterval={STEP}
-            decelerationRate="fast"
-            contentContainerStyle={{ height: size.height + (songs.length - 1) * STEP }}
-          >
-            {/* Oldest first, so newer covers are drawn over the ones behind them. */}
-            {songs
-              .map((song, index) => ({ song, index }))
-              .reverse()
-              .map(({ song, index }) => (
-                <StackedCover
-                  key={song.id}
-                  song={song}
-                  index={index}
-                  scroll={scroll}
-                  at={at}
-                  front={front}
-                  isFront={index === frontIndex}
-                  onPress={() => (index === frontIndex ? void Linking.openURL(song.song.url) : bringForward(index))}
-                />
-              ))}
-          </Animated.ScrollView>
+          // On Android, the note's blur needs to know what's under it.
+          <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
+            <Animated.ScrollView
+              ref={ref}
+              // Remount when songs are added or removed, so it starts at the bottom again.
+              key={songs.length}
+              contentOffset={{ x: 0, y: end }}
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              showsVerticalScrollIndicator={false}
+              snapToInterval={STEP}
+              decelerationRate="fast"
+              contentContainerStyle={{ height: size.height + (songs.length - 1) * STEP }}
+            >
+              {/* Oldest first, so newer covers are drawn over the ones behind them. */}
+              {songs
+                .map((song, index) => ({ song, index }))
+                .reverse()
+                .map(({ song, index }) => (
+                  <StackedCover
+                    key={song.id}
+                    song={song}
+                    index={index}
+                    scroll={scroll}
+                    at={at}
+                    front={front}
+                    isFront={index === frontIndex}
+                    onPress={() => (index === frontIndex ? void Linking.openURL(song.song.url) : bringForward(index))}
+                  />
+                ))}
+            </Animated.ScrollView>
+          </BlurTargetView>
         ) : null}
 
-        {/* The front song's details, in the empty corner above the stack. */}
-        <View pointerEvents="none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[5], gap: 2 }}>
+        {/* While the note's open, the covers blur, and a tap anywhere else closes it rather than reaching them. */}
+        {noteOpen ? (
+          <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(200)} style={StyleSheet.absoluteFill}>
+            <BlurView intensity={40} tint="dark" blurTarget={blurTarget} blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
+            <Pressable onPress={() => setNoteOpen(false)} accessibilityRole="button" accessibilityLabel="Close note" style={StyleSheet.absoluteFill} />
+          </Animated.View>
+        ) : null}
+
+        {/* The front song's details and note, in the empty corner above the stack. */}
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[5], gap: 2 }}>
           <RNText numberOfLines={2} style={[type.widgetText, { color: colors.onBoard }]}>
             {current.song.title}
           </RNText>
@@ -221,6 +244,29 @@ export function SongStack({ posts }: { posts: Post[] }) {
           <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
             {new Date(current.createdAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
           </RNText>
+          {current.note?.trim() ? (
+            // The note written with it, as under a post in the feed.
+            <Pressable
+              disabled={!noteLong}
+              onPress={() => setNoteOpen((open) => !open)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: noteOpen }}
+              style={{ marginTop: space[2] }}
+            >
+              <RNText numberOfLines={noteOpen ? undefined : 2} style={[type.postCaption, { color: colors.onBoard }]}>
+                {current.note.trim()}
+              </RNText>
+              {/* The whole note, unseen, to tell whether it's longer than two lines. */}
+              <RNText
+                aria-hidden
+                onTextLayout={(e) => setNoteLong(e.nativeEvent.lines.length > 2)}
+                style={[type.postCaption, { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 }]}
+                pointerEvents="none"
+              >
+                {current.note.trim()}
+              </RNText>
+            </Pressable>
+          ) : null}
         </View>
       </View>
     </View>

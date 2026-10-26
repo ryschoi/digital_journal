@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PAD } from '@/components/BoardHeader';
 import { byDay } from '@/posts/days';
 import type { Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
@@ -24,7 +25,7 @@ export function Calendar({ posts }: { posts: Post[] }) {
       {view === 'songs' ? <SongStack posts={posts} /> : null}
       {view === 'photos' ? <PhotoMap posts={posts} /> : null}
 
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + space[4], alignItems: 'center' }}>
+      <View pointerEvents="box-none" style={{ position: 'absolute', right: PAD, bottom: insets.bottom + space[4] }}>
         <ViewSwitcher value={view} onChange={setView} />
       </View>
     </View>

@@ -1,3 +1,4 @@
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text as RNText, View } from 'react-native';
@@ -9,8 +10,11 @@ import Animated, {
   runOnJS,
   useAnimatedReaction,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withDecay,
+  withDelay,
+  withSequence,
   withTiming,
   FadeIn,
   FadeOut,
@@ -43,16 +47,20 @@ const DAY_STEP = 48;
 /** How far above or below the middle a photo aims for, and the furthest it can go; a busy day spreads sideways instead. */
 const SPREAD = 70;
 const BAND = 130;
+/** How often a photo starts a stack with the next one from the same day: one right above the other. */
+const STACK = 0.6;
 /** On screen, the space kept above the highest photo and below the lowest (with room for a caption above the date, which already has room); the map can't be dragged up or down any further. */
 const TOP_SPACE = 40;
 const BOTTOM_SPACE_BELOW = 40 + 3 * 16 + 4;
 /** How far the map zooms in; it zooms out until every photo fits. */
 const MAX_ZOOM = 2.5;
-/** The scroll bar along the bottom, above the view switcher: the room it takes, how thick its line is, and its handle's size. */
-const SCRUB_ROOM = 36;
+/** The scroll bar along the bottom, above the view switcher: the room its line takes, and the date above it; how thick its line is; and its handle's size. */
+const SCRUB_BAR = 36;
+const SCRUB_LABEL = 20;
+const SCRUB_ROOM = SCRUB_BAR + SCRUB_LABEL;
 const SCRUB_LINE = 2;
 const SCRUB_HANDLE = 16;
-const SCRUB_HANDLE_WIDTH = 4;
+const SCRUB_HANDLE_WIDTH = 6;
 /** A photo drawn more than this much bigger than its map size is kept at full size, so it isn't blurry. */
 const SHARP_FROM = 1.15;
 /**
@@ -112,23 +120,22 @@ function hash(text: string) {
  * day, however long before; days without photos take no room. How high it sits is random, but kept close to the middle: it aims a
  * little above or below and takes the nearest free spot. When there's no room
  * that close, it moves further left until there is, so a day with more photos
- * takes up more of the map's width. Spots are kept free for each photo at its
+ * takes up more of the map's width. Some photos from the same day stack, one
+ * right above the other at the same spot along. Spots are kept free for each photo at its
  * biggest size, and for its date below it, so photos never overlap wherever
  * they're dragged. Every photo gets its own size, breathing room and height
  * from its id, so each looks placed by hand.
  */
 function scatter(photos: MapItem[]): Placed[] {
   const placed: (Placed & { room: number })[] = [];
-  for (const photo of photos) {
+  // Whether the last photo kept a spot free for the next, right across the middle from it.
+  let partnerSpot: { x: number; y: number } | null = null;
+  photos.forEach((photo, i) => {
     const own = random(hash(photo.key));
     const long = SMALLEST + own() * (LARGEST - SMALLEST);
     const width = photo.aspect >= 1 ? long : long * photo.aspect;
     const height = photo.aspect >= 1 ? long / photo.aspect : long;
     const room = GAP + own() * ROOMY;
-
-    // `photos` is newest first, so each one goes to the left of the one before it.
-    const prev = placed.at(-1);
-    const start = prev ? prev.x - SAME_DAY_STEP - (prev.day === photo.day ? 0 : DAY_STEP) : 0;
 
     const free = (x: number, y: number) =>
       placed.every(
@@ -137,21 +144,44 @@ function scatter(photos: MapItem[]): Placed[] {
           // Each photo's date hangs below it, unscaled.
           Math.abs(y - q.y) >= ((height + q.height) * MIDDLE_SCALE) / 2 + DATE_ROOM + Math.max(room, q.room),
       );
-    // Look a little further up and down from where it aims, within the band; if it's full there, step left and look again.
-    const aim = prev ? (own() * 2 - 1) * SPREAD : 0;
-    let spot: { x: number; y: number } | null = null;
-    for (let x = start; !spot; x -= 4) {
-      for (let off = 0; !spot && off <= BAND * 2; off += 4) {
-        for (const y of [aim + off, aim - off]) {
-          if (Math.abs(y) <= BAND && free(x, y)) {
-            spot = { x, y };
-            break;
+    // From `x`, the first free spot within the band, looking a little further up and down from `aim` each try; if it's full
+    // there, step left and look again. `alsoFree` asks for another spot to be free too.
+    const find = (start: number, aim: number, alsoFree?: (x: number, y: number) => boolean) => {
+      for (let x = start; ; x -= 4) {
+        for (let off = 0; off <= BAND * 2; off += 4) {
+          for (const y of [aim + off, aim - off]) {
+            if (Math.abs(y) <= BAND && free(x, y) && (!alsoFree || alsoFree(x, y))) return { x, y };
           }
         }
       }
+    };
+
+    // `photos` is newest first, so each one goes to the left of the one before it.
+    const prev = placed.at(-1);
+    const sameDay = prev?.day === photo.day;
+    let spot: { x: number; y: number };
+    if (!prev) {
+      spot = { x: 0, y: 0 };
+    } else if (sameDay && partnerSpot) {
+      // Stacked right above or below the last one, in the spot it kept free.
+      spot = find(partnerSpot.x, partnerSpot.y);
+    } else {
+      const start = prev.x - SAME_DAY_STEP - (sameDay ? 0 : DAY_STEP);
+      // Some photos start a stack with the next one from the same day: one above the middle, one below, at the same spot
+      // along. It goes where there's room for both, keeping the other spot for the next one.
+      if (photos[i + 1]?.day === photo.day && own() < STACK) {
+        const side = own() < 0.5 ? -1 : 1;
+        const apart = height * MIDDLE_SCALE + DATE_ROOM + room;
+        spot = find(start, (side * apart) / 2, (x, y) => free(x, y - side * apart));
+        partnerSpot = { x: spot.x, y: spot.y - side * apart };
+        placed.push({ ...photo, ...spot, width, height, room });
+        return;
+      }
+      spot = find(start, (own() * 2 - 1) * SPREAD);
     }
+    partnerSpot = null;
     placed.push({ ...photo, ...spot, width, height, room });
-  }
+  });
   return placed;
 }
 
@@ -184,7 +214,8 @@ function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed
   });
   return (
     <Animated.View pointerEvents="none" entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={[style, { position: 'absolute', left: 0, top: 0 }]}>
-      <PostCaption text={withCaption ? (photo.note?.trim() ?? '') : ''} time={dateOf(photo.createdAt)} lines={CAPTION_LINES} />
+      {/* Just the date sits tighter, close under the photo and flush with its left edge. */}
+      <PostCaption text={withCaption ? (photo.note?.trim() ?? '') : ''} time={dateOf(photo.createdAt)} lines={CAPTION_LINES} compact={!withCaption} />
     </Animated.View>
   );
 }
@@ -243,17 +274,23 @@ function MapPhoto({ photo, view, middle, reach }: { photo: Placed; view: Camera;
 
 /**
  * A thin line along the bottom, with a handle for where the
- * map is between its oldest photo (left) and newest (right). Drag along it, or
- * tap it, to move the map there. Hidden while the whole map fits on screen.
+ * map is between its oldest photo (left) and newest (right), and above it the
+ * date of the photo nearest the middle of the screen, while it's moving. Drag along it, or
+ * tap it, to move the map there. Hidden while the whole map fits on screen, or a photo's been tapped to look at.
  */
 function ScrubBar({
   view,
+  photos,
   ends,
   fits,
+  focused,
   width,
   onScrub,
 }: {
   view: Camera;
+  photos: Placed[];
+  /** Whether a tap has zoomed in on a photo; the bar steps aside meanwhile. */
+  focused: { readonly value: unknown };
   /** The map's sideways position with the oldest photo in the middle, and with the newest. */
   ends: { oldest: number; newest: number };
   /** Whether the whole map fits on screen at a zoom, so there's nowhere to move. */
@@ -261,7 +298,7 @@ function ScrubBar({
   width: number;
   onScrub: () => void;
 }) {
-  const { colors } = useTheme();
+  const { colors, type } = useTheme();
   const { pagerGesture } = useHome();
   const span = ends.oldest - ends.newest;
   // How far along the line the map is, 0 (oldest) to 1 (newest).
@@ -274,12 +311,16 @@ function ScrubBar({
     cancelAnimation(view.x);
     view.x.set(ends.oldest - Math.min(1, Math.max(0, at / width)) * span);
   };
+  // While the bar's being dragged, a tick each time another photo reaches the middle, as the song covers do.
+  const scrubbing = useSharedValue(false);
+  const tick = () => void Haptics.selectionAsync();
   const scrub = usePanGesture({
     block: pagerGesture ?? undefined,
     hitSlop: { top: 8, bottom: 8, left: 12, right: 12 },
     // Straight to where it's touched, then follows the finger.
     onBegin: (e) => {
       'worklet';
+      scrubbing.set(true);
       scrubTo(e.x);
       onScrub();
     },
@@ -287,16 +328,85 @@ function ScrubBar({
       'worklet';
       scrubTo(e.x);
     },
+    onFinalize: () => {
+      'worklet';
+      scrubbing.set(false);
+    },
   });
-  const barStyle = useAnimatedStyle(() => ({ opacity: withTiming(fits(view.zoom.value) ? 0 : 1, { duration: 150 }) }));
+  // Out of the way while there's nowhere to move, or a photo's been tapped to look at, and not catching touches meanwhile.
+  const [hidden, setHidden] = useState(false);
+  useAnimatedReaction(
+    () => fits(view.zoom.value) || focused.value !== null,
+    (now, before) => {
+      if (now !== before) runOnJS(setHidden)(now);
+    },
+  );
+  const barStyle = useAnimatedStyle(() => ({ opacity: withTiming(fits(view.zoom.value) || focused.value !== null ? 0 : 1, { duration: 150 }) }));
   const handleStyle = useAnimatedStyle(() => ({ transform: [{ translateX: along(view.x.value) * width - SCRUB_HANDLE_WIDTH / 2 }] }));
+
+  // Above the handle, the date of the photo nearest the middle of the screen.
+  const [middlemost, setMiddlemost] = useState(0);
+  const nearest = useSharedValue(0);
+  useAnimatedReaction(
+    () => {
+      let nearest = 0;
+      let distance = Infinity;
+      photos.forEach((p, i) => {
+        const d = Math.hypot(p.x + view.x.value, p.y + view.y.value);
+        if (d < distance) {
+          nearest = i;
+          distance = d;
+        }
+      });
+      return nearest;
+    },
+    (now, before) => {
+      if (now === before) return;
+      nearest.set(now);
+      runOnJS(setMiddlemost)(now);
+      if (before !== null && scrubbing.value) runOnJS(tick)();
+    },
+  );
+  // It shows while the handle moves, and fades 2 seconds after it stops.
+  const labelShown = useSharedValue(0);
+  useAnimatedReaction(
+    () => along(view.x.value),
+    (now, before) => {
+      if (before === null || now === before) return;
+      labelShown.set(withSequence(withTiming(1, { duration: 120 }), withDelay(2000, withTiming(0, { duration: 300 }))));
+    },
+  );
+  // Centred over the handle, but kept within the line's ends.
+  const labelWidth = useSharedValue(0);
+  // Not while the photo in the middle is big enough to show its own caption and date.
+  const captioned = useDerivedValue(() => withTiming((photos[nearest.value]?.width ?? 0) * MIDDLE_SCALE * view.zoom.value >= CAPTION_FROM ? 0 : 1, { duration: 150 }));
+  const labelStyle = useAnimatedStyle(() => ({
+    opacity: labelShown.value * captioned.value,
+    transform: [{ translateX: Math.min(width - labelWidth.value, Math.max(0, along(view.x.value) * width - labelWidth.value / 2)) }],
+  }));
+  const shown = photos[middlemost] ?? photos[0];
+
   return (
     <GestureDetector gesture={scrub}>
       {/* Taller than it looks, so it's easy to catch. */}
-      <Animated.View style={[barStyle, { width, height: SCRUB_ROOM, justifyContent: 'center' }]}>
-        {/* Dimmer than the handle, so it stands out on it. */}
-        <View style={{ height: SCRUB_LINE, borderRadius: SCRUB_LINE / 2, backgroundColor: colors.onBoardMuted, opacity: 0.6 }} />
-        <Animated.View style={[handleStyle, { position: 'absolute', left: 0, top: (SCRUB_ROOM - SCRUB_HANDLE) / 2, width: SCRUB_HANDLE_WIDTH, height: SCRUB_HANDLE, borderRadius: SCRUB_HANDLE_WIDTH / 2, backgroundColor: colors.onBoardMuted }]} />
+      <Animated.View pointerEvents={hidden ? 'none' : 'auto'} style={[barStyle, { width, height: SCRUB_ROOM }]}>
+        <Animated.Text
+          numberOfLines={1}
+          onLayout={(e) => labelWidth.set(e.nativeEvent.layout.width)}
+          style={[labelStyle, type.fanLabel, { position: 'absolute', left: 0, top: 0, color: colors.onBoardMuted }]}
+        >
+          {shown ? dateOf(shown.createdAt) : ''}
+        </Animated.Text>
+        <View style={{ marginTop: SCRUB_LABEL, height: SCRUB_BAR, justifyContent: 'center' }}>
+          {/* Dimmer than the handle, so it stands out on it. */}
+          <View style={{ height: SCRUB_LINE, borderRadius: SCRUB_LINE / 2, backgroundColor: colors.onBoardMuted, opacity: 0.6 }} />
+          <Animated.View
+            style={[
+              handleStyle,
+              { position: 'absolute', left: 0, top: (SCRUB_BAR - SCRUB_HANDLE) / 2, width: SCRUB_HANDLE_WIDTH, height: SCRUB_HANDLE, borderRadius: SCRUB_HANDLE_WIDTH / 2, backgroundColor: colors.onBoardMuted },
+            ]}
+          />
+        </View>
       </Animated.View>
     </GestureDetector>
   );
@@ -539,7 +649,7 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
 
         {size && placed.length > 1 ? (
           <View style={{ position: 'absolute', left: PAD, right: PAD, bottom: insets.bottom + BOTTOM_SPACE }}>
-            <ScrubBar view={view} ends={{ oldest: -oldest, newest: -newest }} fits={fits} width={size.width - PAD * 2} onScrub={scrubbed} />
+            <ScrubBar view={view} photos={placed} ends={{ oldest: -oldest, newest: -newest }} fits={fits} focused={beforeTap} width={size.width - PAD * 2} onScrub={scrubbed} />
           </View>
         ) : null}
       </View>

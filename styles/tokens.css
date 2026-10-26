@@ -46,6 +46,8 @@
   --on-board-muted: #999999;
   /* iOS "Fills/Primary": a post's card on the board */
   --widget-fill: rgba(120,120,120,.2);
+  /* A faint edge around album covers, so dark covers don't sink into the board */
+  --cover-outline: rgba(255,255,255,.18);
   /* Dims the board behind the add fan */
   --board-scrim: rgba(0,0,0,.55);
   --shadow-low: 0 1px 2px rgba(35,36,40,.06), 0 2px 8px rgba(75,88,92,.06);
