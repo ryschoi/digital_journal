@@ -47,6 +47,9 @@ export const type = {
   /** The words under each post (and a note post's own), and when it was posted, from Figma (92:162): SF Pro Light. */
   postCaption: { ...system, fontWeight: '300', fontSize: 13, lineHeight: 16 },
   postTime: { ...system, fontWeight: '300', fontSize: 12, lineHeight: 14 },
+  /** A sheet's title and what's typed in it, in iOS's own sizes (Headline, Body). */
+  sheetTitle: { ...system, fontWeight: '600', fontSize: 17, lineHeight: 22 },
+  sheetBody: { ...system, fontWeight: '400', fontSize: 17, lineHeight: 22 },
   /** The person's name, above the calendar. */
   profileName: { ...font('mono', 400), fontSize: 15, lineHeight: 20, textTransform: 'uppercase', letterSpacing: 1 },
   /** The name of the option in the middle of the add fan. */

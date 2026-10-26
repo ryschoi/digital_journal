@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
-import { BlurTargetView, BlurView } from 'expo-blur';
+import { BlurTargetView } from 'expo-blur';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text as RNText, View, type ViewInstance } from 'react-native';
 import Animated, {
@@ -25,6 +25,8 @@ import { BOTTOM_SPACE, PAD, RADIUS } from '@/components/BoardHeader';
 import { Text } from '@/components/ui';
 import type { Post, SongPost } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
+
+import { NoteBlur } from './NoteBlur';
 
 
 /** Each cover is the album art. */
@@ -225,7 +227,7 @@ export function SongStack({ posts }: { posts: Post[] }) {
         {/* While the note's open, the covers blur, and a tap anywhere else closes it rather than reaching them. */}
         {noteOpen ? (
           <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(200)} style={StyleSheet.absoluteFill}>
-            <BlurView intensity={40} tint="dark" blurTarget={blurTarget} blurMethod="dimezisBlurViewSdk31Plus" style={StyleSheet.absoluteFill} />
+            <NoteBlur target={blurTarget} />
             <Pressable onPress={() => setNoteOpen(false)} accessibilityRole="button" accessibilityLabel="Close note" style={StyleSheet.absoluteFill} />
           </Animated.View>
         ) : null}

@@ -100,7 +100,7 @@ export function SongCard({ song, size = 'default', onPress }: { song: SongInfo; 
     >
       <View
         style={[
-          large ? { width: '100%', aspectRatio: 1 } : { width: 99, height: 99 },
+          large ? { width: '100%', aspectRatio: 1 } : { width: 108, height: 108 },
           { borderRadius: COVER_RADIUS, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.widgetFill },
         ]}
       >
