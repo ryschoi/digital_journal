@@ -9,8 +9,8 @@ export default function AppLayout() {
   const theme = useTheme();
   return (
     <Stack screenOptions={headerOptions(theme)}>
-      {/* The day and the calendar, swiped between. They draw their own Today View-style header. */}
-      <Stack.Screen name="index" options={{ headerShown: false }} />
+      {/* The feed and the calendar, in tabs. They draw their own Today View-style headers. */}
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       {/* A sheet over the calendar rather than a screen to go back from. */}
       <Stack.Screen
         name="settings"

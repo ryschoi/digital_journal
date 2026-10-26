@@ -1,17 +1,22 @@
-import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Text as RNText, useWindowDimensions, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { FlatList, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BoardHeader, BOTTOM_SPACE, PAD } from '@/components/BoardHeader';
+import { PAD, TAB_BAR_HEIGHT } from '@/components/BoardHeader';
 import { useHome } from '@/components/home/Home';
 import { Text } from '@/components/ui';
 import { parseDayKey, type Day } from '@/posts/days';
 import { useTheme } from '@/theme/useTheme';
 
-import { MonthGrid, Weekdays } from './MonthGrid';
-import { SettingsButton } from './SettingsButton';
+import { COLUMNS, MonthGrid, Weekdays } from './MonthGrid';
 
 type Month = { year: number; month: number };
+
+/** Weeks of a month that always show at once, without scrolling. */
+const WEEKS = 5;
+/** The room a month's name once took above the calendar, and the weekdays' line height. */
+const LABEL_HEIGHT = 24;
+const WEEKDAYS_HEIGHT = 14;
 
 /** Every month from the earliest post up to this one, newest first. */
 function monthsSince(earliest: string | undefined): Month[] {
@@ -25,69 +30,61 @@ function monthsSince(earliest: string | undefined): Month[] {
   return months.reverse();
 }
 
-/** All days, months stacked top to bottom and scrolling freely. Opens on this month; scroll up to go back. */
+/**
+ * All days, months stacked top to bottom and scrolling freely in a window
+ * right under the header, with room below for the footer. Opens on this
+ * month; scroll up to go back.
+ */
 export function MonthView({ days }: { days: Day[] }) {
-  const { colors, space, type } = useTheme();
+  const { colors, space } = useTheme();
   const { openDay } = useHome();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const gridWidth = width - (PAD - space[2]) * 2;
+  // The window is as tall as two-thirds of the page, less the weekdays above it, the tab bar's room, and the room a month's name
+  // once took above it (so it stays the size it was), and never shorter than a whole five-week month (its days are square). The
+  // footer gets what's left.
+  const [page, setPage] = useState(0);
+  const monthHeight = WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[6];
+  const above = LABEL_HEIGHT + space[5] + WEEKDAYS_HEIGHT + space[2];
+  const windowHeight = Math.max(monthHeight, (page * 2) / 3 - above - insets.bottom - TAB_BAR_HEIGHT);
 
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
   // `days` is newest first.
   const months = useMemo(() => monthsSince(days.at(-1)?.day), [days]);
-  // The month at the top of the screen, named in the header.
-  const [top, setTop] = useState<string | null>(null);
-  const shownMonth = months.find((m) => `${m.year}-${m.month}` === top) ?? months[0];
-  const shown = new Date(shownMonth.year, shownMonth.month, 1);
-  // The list is inverted (newest at the bottom), so the top of the screen is the highest index in view.
-  // Stable, as FlatList doesn't allow it to change.
-  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { key: string; index?: number | null }[] }) => {
-    const highest = viewableItems.reduce<(typeof viewableItems)[number] | null>((a, v) => (!a || (v.index ?? 0) > (a.index ?? 0) ? v : a), null);
-    if (highest) setTop(highest.key);
-  }, []);
 
   return (
-    <View style={{ flex: 1 }}>
-      <BoardHeader
-        right={<SettingsButton />}
-        title={
-          <>
-            <RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>
-              {shown.toLocaleDateString(undefined, { month: 'short' })}
-            </RNText>
-            <RNText style={[type.boardDate, { color: colors.onBoardMuted }]}>{shown.getFullYear()}</RNText>
-          </>
-        }
-      />
+    <View style={{ flex: 1 }} onLayout={(e) => setPage(e.nativeEvent.layout.height)}>
+      <View style={{ paddingTop: space[5] }}>
+        {/* Shown once, above every month. */}
+        <View style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[2] }}>
+          <Weekdays width={gridWidth} />
+        </View>
 
-      {/* Shown once, above every month. */}
-      <View style={{ paddingHorizontal: PAD - space[2], paddingTop: space[6], paddingBottom: space[2] }}>
-        <Weekdays width={gridWidth} />
+        <View style={{ height: windowHeight }}>
+          <FlatList
+            // Inverted, so it opens on this month at the bottom without measuring every month first.
+            inverted
+            showsVerticalScrollIndicator={false}
+            data={months}
+            keyExtractor={(m) => `${m.year}-${m.month}`}
+            renderItem={({ item }) => (
+              <View style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[6] }}>
+                <MonthGrid year={item.year} month={item.month} width={gridWidth} days={byDay} onOpen={openDay} />
+              </View>
+            )}
+          />
+
+          {days.length === 0 ? (
+            <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingBottom: space[5] }}>
+              Days you post on will collect here. Only you can see them.
+            </Text>
+          ) : null}
+        </View>
       </View>
 
-      <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE }}>
-        <FlatList
-          // Inverted, so it opens on this month at the bottom without measuring every month first.
-          inverted
-          showsVerticalScrollIndicator={false}
-          data={months}
-          keyExtractor={(m) => `${m.year}-${m.month}`}
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={{ itemVisiblePercentThreshold: 50 }}
-          renderItem={({ item }) => (
-            <View style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[6] }}>
-              <MonthGrid year={item.year} month={item.month} width={gridWidth} days={byDay} onOpen={openDay} />
-            </View>
-          )}
-        />
-
-        {days.length === 0 ? (
-          <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingBottom: space[5] }}>
-            Days you post on will collect here. Only you can see them.
-          </Text>
-        ) : null}
-      </View>
+      {/* The footer, for your name and account details, above the tab bar. */}
+      <View style={{ flex: 1, marginBottom: insets.bottom + TAB_BAR_HEIGHT }} />
     </View>
   );
 }

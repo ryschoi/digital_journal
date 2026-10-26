@@ -15,8 +15,10 @@ export const GAP = 12;
 /** Corners of posts and covers. */
 export const RADIUS = 16;
 
-/** Room the bottom buttons (view switcher, new post) take, above the safe area. */
-export const BOTTOM_SPACE = 36 + 16 * 2;
+/** The tab bar's height above the safe area. It can't be measured, so this is the system's. */
+export const TAB_BAR_HEIGHT = 49;
+/** Room the tab bar takes above the safe area, and a gap above it. */
+export const BOTTOM_SPACE = TAB_BAR_HEIGHT + 16;
 
 /** How tall a header that floats over scrolling content is. */
 export const useFloatingHeaderHeight = () => useSafeAreaInsets().top + 10 + HEADER_ROW + GAP * 2;

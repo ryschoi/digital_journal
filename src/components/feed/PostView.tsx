@@ -1,10 +1,8 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
-import { ScrollView } from 'react-native-gesture-handler';
+import { Linking, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
 
 import { RADIUS } from '@/components/BoardHeader';
-import { useHome } from '@/components/home/Home';
 import type { SongInfo } from '@/posts/song';
 import { textOf, type Photo, type Post, type PostContent, type SongSize } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
@@ -26,12 +24,10 @@ const PHOTO_GAP = 8;
 
 /**
  * One photo, or several to swipe through, each its own rounded card at the
- * first one's shape, with dots for where you are. Their swipe blocks the pages',
- * so a sideways swipe moves the photos, not to the calendar.
+ * first one's shape, with dots for where you are.
  */
 export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
   const { colors } = useTheme();
-  const { pagerGesture } = useHome();
   const [page, setPage] = useState(0);
   const height = photoHeight(photos[0], width);
   const card = { width, height, borderRadius: COVER_RADIUS, overflow: 'hidden' as const, borderCurve: 'continuous' as const, backgroundColor: colors.widgetFill };
@@ -51,7 +47,6 @@ export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
         decelerationRate="fast"
         disableIntervalMomentum
         showsHorizontalScrollIndicator={false}
-        block={pagerGesture ?? undefined}
         onScroll={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / step))}
         scrollEventThrottle={64}
         style={{ width }}

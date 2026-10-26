@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text as RNText, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { GestureDetector, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -22,16 +22,20 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BoardHeader, BOTTOM_SPACE, PAD } from '@/components/BoardHeader';
-import { useHome } from '@/components/home/Home';
+import { BOTTOM_SPACE, PAD } from '@/components/BoardHeader';
 import { PostCaption } from '@/components/feed/PostView';
 import { Text } from '@/components/ui';
 import { dayKey } from '@/posts/days';
 import type { Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { SettingsButton } from './SettingsButton';
+import { PageSwipe, usePagerGesture } from './pager';
 
+/** How far in from either side, and down from the top, a swipe turns the page rather than moving the map, as with the iOS back swipe. */
+const EDGE = 24;
+const TOP_EDGE = 44;
+/** How far above the usual bottom room the scroll bar sits (here, a little into it). Below it, above the tab bar, a swipe turns the page. */
+const SWIPE_ROOM = -8;
 /** A photo's longer side, before it grows or shrinks with its distance from the middle. */
 const SMALLEST = 60;
 const LARGEST = 100;
@@ -54,7 +58,7 @@ const TOP_SPACE = 40;
 const BOTTOM_SPACE_BELOW = 40 + 3 * 16 + 4;
 /** How far the map zooms in; it zooms out until every photo fits. */
 const MAX_ZOOM = 2.5;
-/** The scroll bar along the bottom, above the view switcher: the room its line takes, and the date above it; how thick its line is; and its handle's size. */
+/** The scroll bar along the bottom, above the tab bar: the room its line takes, and the date above it; how thick its line is; and its handle's size. */
 const SCRUB_BAR = 36;
 const SCRUB_LABEL = 20;
 const SCRUB_ROOM = SCRUB_BAR + SCRUB_LABEL;
@@ -299,7 +303,7 @@ function ScrubBar({
   onScrub: () => void;
 }) {
   const { colors, type } = useTheme();
-  const { pagerGesture } = useHome();
+  const pagerGesture = usePagerGesture();
   const span = ends.oldest - ends.newest;
   // How far along the line the map is, 0 (oldest) to 1 (newest).
   const along = (x: number) => {
@@ -421,8 +425,8 @@ function ScrubBar({
  * scroll bar along the bottom moves through it from oldest to newest.
  */
 export function PhotoMap({ posts }: { posts: Post[] }) {
-  const { colors, space, type } = useTheme();
-  const { pagerGesture } = useHome();
+  const { colors, space } = useTheme();
+  const pagerGesture = usePagerGesture();
   const insets = useSafeAreaInsets();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 
@@ -464,8 +468,8 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
   const beforeTap = useSharedValue<{ x: number; y: number; zoom: number; moved: boolean; on: string } | null>(null);
   const view = { x, y, zoom };
 
-  // The middle of the screen, above the view switcher, which the map runs under.
-  const middle = size ? { x: size.width / 2, y: (size.height - insets.bottom - BOTTOM_SPACE - SCRUB_ROOM) / 2 } : { x: 0, y: 0 };
+  // The middle of the screen, above the tab bar, which the map runs under.
+  const middle = size ? { x: size.width / 2, y: (size.height - insets.bottom - BOTTOM_SPACE - SWIPE_ROOM - SCRUB_ROOM) / 2 } : { x: 0, y: 0 };
   // Photos shrink back to their smallest by about a screen's width from the middle.
   const reach = size ? size.width * 0.8 : 1;
   // Zoomed all the way out, the whole map fits on screen, centred.
@@ -519,7 +523,7 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
   }, [lowestX, highestX, lowestY, highestY, x, y]);
 
   const pan = usePanGesture({
-    // Sideways drags move the map, not to the feed.
+    // Sideways drags move the map, not to the next page.
     block: pagerGesture ?? undefined,
     onBegin: () => {
       'worklet';
@@ -623,7 +627,6 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
 
   return (
     <View style={{ flex: 1 }}>
-      <BoardHeader right={<SettingsButton />} title={<RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>Photos</RNText>} />
 
       <View style={{ flex: 1, overflow: 'hidden' }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
         {placed.length === 0 ? (
@@ -647,8 +650,18 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
           </GestureDetector>
         ) : null}
 
+        {/* Out of the map's reach, so a sideways swipe that starts at either side, along the top, or below the scroll bar turns the page. */}
+        {size && placed.length > 0 ? (
+          <>
+            <PageSwipe style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: EDGE }} />
+            <PageSwipe style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: EDGE }} />
+            <PageSwipe style={{ position: 'absolute', left: 0, right: 0, top: 0, height: TOP_EDGE }} />
+            <PageSwipe style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: insets.bottom + BOTTOM_SPACE + SWIPE_ROOM }} />
+          </>
+        ) : null}
+
         {size && placed.length > 1 ? (
-          <View style={{ position: 'absolute', left: PAD, right: PAD, bottom: insets.bottom + BOTTOM_SPACE }}>
+          <View style={{ position: 'absolute', left: PAD, right: PAD, bottom: insets.bottom + BOTTOM_SPACE + SWIPE_ROOM }}>
             <ScrubBar view={view} photos={placed} ends={{ oldest: -oldest, newest: -newest }} fits={fits} focused={beforeTap} width={size.width - PAD * 2} onScrub={scrubbed} />
           </View>
         ) : null}

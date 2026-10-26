@@ -4,7 +4,7 @@ import { ActionSheetIOS, Alert, FlatList, Platform, Text as RNText, useWindowDim
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
-import { useHome, useHomeLock } from '@/components/home/Home';
+import { useTabBarHidden } from '@/components/home/Home';
 import { Text } from '@/components/ui';
 import { dayKey, parseDayKey } from '@/posts/days';
 import { pickPhotos, takePhoto } from '@/posts/photo';
@@ -23,6 +23,8 @@ import { promptForSong } from './songActions';
 
 /** Extra room above the first post of each day, so days read as groups. */
 const DAY_GAP = 40;
+/** The "+" button's height, above the tab bar. */
+const NEW_POST = 36;
 /** A post counts as at the top once a little of it shows under the header. */
 const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
 
@@ -64,7 +66,6 @@ type Row = { post: Post; day: string; firstOfDay: boolean };
  */
 export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n: number } | null }) {
   const { colors, space, type } = useTheme();
-  const { showCalendar } = useHome();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const headerHeight = useFloatingHeaderHeight();
@@ -76,8 +77,8 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
   const [draft, setDraft] = useState<Draft | null>(null);
   // Android and web ask for a song link in a sheet; iOS uses the system prompt.
   const [songSheet, setSongSheet] = useState(false);
-  // The fan spins with a sideways swipe, so the pages stay put while it's open.
-  useHomeLock(fanOpen);
+  // The fan takes the bottom of the screen, so the tab bar steps aside while it's open.
+  useTabBarHidden(fanOpen);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -167,7 +168,7 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
             setTimeout(() => list.current?.scrollToIndex({ index, viewOffset: headerHeight, animated: false }), 100);
           }}
-          contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom + BOTTOM_SPACE + space[5] }}
+          contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom + BOTTOM_SPACE + NEW_POST + space[5] }}
           // Photo posts are heavy, so only a few screens' worth are kept drawn.
           windowSize={7}
           initialNumToRender={4}
@@ -190,15 +191,12 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
             </RNText>
           </>
         }
-        right={
-          <GlassButton icon={<Icon ios="calendar" material="calendar_month" size={16} color={colors.onBoard} />} onPress={showCalendar} accessibilityLabel="Calendar" />
-        }
       />
 
       <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
 
       {/* Above the fan, so it can close it again. */}
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + space[4], alignItems: 'center' }}>
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + BOTTOM_SPACE, alignItems: 'center' }}>
         <GlassButton
           icon={
             fanOpen ? (

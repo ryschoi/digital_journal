@@ -21,17 +21,18 @@ import Animated, {
 import { scheduleOnUI } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BoardHeader, BOTTOM_SPACE, PAD, RADIUS } from '@/components/BoardHeader';
+import { BOTTOM_SPACE, PAD, RADIUS } from '@/components/BoardHeader';
 import { Text } from '@/components/ui';
 import type { Post, SongPost } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { SettingsButton } from './SettingsButton';
 
 /** Each cover is the album art. */
-const COVER = 167;
+const COVER = 160;
 /** The faint edge drawn just inside each cover. */
 const OUTLINE = 5;
+/** How much further down the front cover (and the stacks with it) sits, past just below the middle. */
+const COVERS_LOWER = 36;
 /** How far to scroll to bring the next song to the front. */
 const STEP = 80;
 /**
@@ -171,7 +172,6 @@ export function SongStack({ posts }: { posts: Post[] }) {
   if (songs.length === 0) {
     return (
       <View style={{ flex: 1 }}>
-        <BoardHeader right={<SettingsButton />} title={<RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>Songs</RNText>} />
         <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingTop: space[6] }}>
           Songs you post will stack up here.
         </Text>
@@ -180,12 +180,11 @@ export function SongStack({ posts }: { posts: Post[] }) {
   }
 
   // The front cover sits in the middle, with the stacks running off toward the corners on either side.
-  const front = size ? { x: size.width / 2 - COVER / 2, y: size.height * 0.55 - COVER / 2 } : { x: 0, y: 0 };
+  const front = size ? { x: size.width / 2 - COVER / 2, y: size.height * 0.55 - COVER / 2 + COVERS_LOWER } : { x: 0, y: 0 };
   const current = songs[Math.min(frontIndex, songs.length - 1)];
 
   return (
     <View style={{ flex: 1 }}>
-      <BoardHeader right={<SettingsButton />} title={<RNText style={[type.boardDateStrong, { color: colors.onBoardMuted }]}>Songs</RNText>} />
 
       <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
         {size ? (

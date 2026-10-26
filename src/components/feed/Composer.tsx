@@ -30,7 +30,7 @@ const SIZES: { size: SongSize; label: string }[] = [
   { size: 'large', label: 'Large cover' },
 ];
 
-/** A frosted pill for a song's cover size, like the calendar's view switcher. */
+/** A frosted pill for a song's cover size, like the board's other glass controls. */
 function SizeSwitch({ value, onChange }: { value: SongSize; onChange: (size: SongSize) => void }) {
   const { colors, space, type } = useTheme();
   return (

@@ -16,6 +16,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 
+import { TAB_BAR_HEIGHT } from '@/components/BoardHeader';
 import { type } from '@/theme/typography';
 import { useTheme } from '@/theme/useTheme';
 
@@ -131,7 +132,8 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
 
   // A big circle whose top peeks up from the bottom of the screen.
   const r = Math.max(screen.width * 1.1, 420);
-  const top = screen.height - insets.bottom - ABOVE_BUTTON - CARD_H / 2;
+  // The + button sits just above where the tab bar is (it steps aside while the fan's open).
+  const top = screen.height - insets.bottom - TAB_BAR_HEIGHT - ABOVE_BUTTON - CARD_H / 2;
   const step = SPACING / r;
   const g: Geometry = { cx: screen.width / 2, cy: top + r, r, step };
   // The wheel stops with the first card in the middle at one end, the last at the other.
