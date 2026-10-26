@@ -5,7 +5,7 @@ import Animated, { runOnJS, useAnimatedRef, useAnimatedScrollHandler, useSharedV
 
 import { useHeaderHeight } from '@/components/BoardHeader';
 import { CalendarHeader } from '@/components/calendar/CalendarHeader';
-import { MonthView } from '@/components/calendar/MonthView';
+import { MonthView, type Month } from '@/components/calendar/MonthView';
 import { PhotoMap } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
 import { Feed } from '@/components/feed/Feed';
@@ -36,6 +36,7 @@ export function useHomeLock(locked: boolean) {
 }
 
 const FEED = 0;
+const CALENDAR = 1;
 /** The calendar's pages, after the feed: the calendar, every song, every photo. */
 const CALENDAR_PAGES = 3;
 
@@ -54,6 +55,8 @@ export function Home() {
   // The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again.
   const [focus, setFocus] = useState<{ day: string; n: number } | null>(null);
   const [locked, setLocked] = useState(false);
+  // The month the calendar's scrolled to, for its header; this one when it's not been scrolled, or once you've left it.
+  const [month, setMonth] = useState<Month | null>(null);
 
   const pager = useAnimatedRef<Animated.ScrollView>();
   const x = useSharedValue(0);
@@ -109,7 +112,7 @@ export function Home() {
               </View>
               {/* The calendar's pages start under their header. */}
               <View style={{ width, paddingTop: headerHeight }}>
-                <MonthView days={days} />
+                <MonthView days={days} active={page === CALENDAR} onMonth={setMonth} />
               </View>
               <View style={{ width, paddingTop: headerHeight }}>
                 <SongStack posts={posts} />
@@ -120,7 +123,7 @@ export function Home() {
             </Animated.ScrollView>
           </GestureDetector>
 
-          <CalendarHeader page={page - 1} />
+          <CalendarHeader page={page - CALENDAR} month={month} />
         </View>
       </PagerContext.Provider>
     </HomeContext.Provider>

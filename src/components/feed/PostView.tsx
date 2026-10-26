@@ -149,7 +149,7 @@ const timeOf = (at: number) =>
  * and ⋮ to edit or delete it (left out without `onMore`). It has 16pt of room above it built in, so the
  * song or photos sit right on top of it. A note post is just this, with its
  * words in grey rather than white (Figma 92:262). `lines` cuts the words off after that many lines;
- * `compact` sits it a little closer under what's above it, and flush with its left edge, without the usual inset.
+ * `compact` sits it a little closer under what's above it; `flush` lines it up with its left edge, without the usual inset.
  */
 export function PostCaption({
   text,
@@ -157,6 +157,7 @@ export function PostCaption({
   muted,
   lines,
   compact,
+  flush,
   onMore,
 }: {
   text: string;
@@ -164,11 +165,12 @@ export function PostCaption({
   muted?: boolean;
   lines?: number;
   compact?: boolean;
+  flush?: boolean;
   onMore?: () => void;
 }) {
   const { colors, type } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 20, paddingTop: compact ? 12 : 16, paddingLeft: compact ? 0 : 4, paddingRight: 4 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 20, paddingTop: compact ? 12 : 16, paddingLeft: flush ? 0 : 4, paddingRight: 4 }}>
       <View style={{ flex: 1, gap: 4 }}>
         {text ? (
           <RNText numberOfLines={lines} style={[type.postCaption, { color: muted ? colors.onBoardMuted : colors.onBoard }]}>

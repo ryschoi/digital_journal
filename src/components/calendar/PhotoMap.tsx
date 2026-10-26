@@ -31,9 +31,11 @@ import { dateOf, SCRUB_ROOM, Scrubber } from './Scrubber';
 
 import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
-/** How far in from either side, and down from the top, a swipe turns the page rather than moving the map, as with the iOS back swipe. */
+/** How far in from either side (while zoomed in), and down from the top, a swipe turns the page rather than moving the map, as with the iOS back swipe. */
 const EDGE = 24;
 const TOP_EDGE = 44;
+/** How far past where it opens the map is zoomed before it drags sideways too. */
+const ZOOMED_IN = 1.05;
 /** How far above the usual bottom room the scroll bar sits (here, a little into it). Below it, a swipe turns the page. */
 const SWIPE_ROOM = -8;
 /** A photo's longer side, before it grows or shrinks with its distance from the middle. */
@@ -45,16 +47,17 @@ const EDGE_SCALE = 0.8;
 /** The least space between two photos, even both at their biggest; each photo adds up to `ROOMY` more of its own. */
 const GAP = 12;
 const ROOMY = 40;
-/** Left to right, oldest to newest: how far each photo sits from the one before it on the same day, and how much further when it's from an earlier day (however many days earlier: days without photos take no room). */
+/** Top to bottom, oldest to newest: how far each photo sits from the one before it on the same day, and how much further when it's from an earlier day (however many days earlier: days without photos take no room). */
 const SAME_DAY_STEP = 36;
 const DAY_STEP = 48;
-/** How far above or below the middle a photo aims for, and the furthest it can go; a busy day spreads sideways instead. */
+/** How far left or right of the middle a photo aims for, and the furthest it can go; a busy day spreads up and down instead. */
 const SPREAD = 70;
 const BAND = 130;
-/** How often a photo starts a stack with the next one from the same day: one right above the other. */
+/** How often a photo starts a pair with the next one from the same day: side by side. */
 const STACK = 0.6;
-/** On screen, the space kept above the highest photo and below the lowest (with room for a caption above the date, which already has room); the map can't be dragged up or down any further. */
-const TOP_SPACE = 40;
+/** On screen, the space kept beside the leftmost and rightmost photos; the map can't be dragged sideways any further. */
+const SIDE_SPACE = 24;
+/** Room kept on screen below a photo zoomed in on, for a caption above its date (which already has room). */
 const BOTTOM_SPACE_BELOW = 40 + 3 * 16 + 4;
 /** How far the map zooms in; it zooms out until every photo fits. */
 const MAX_ZOOM = 2.5;
@@ -103,16 +106,16 @@ function hash(text: string) {
 }
 
 /**
- * Lays the photos out in date order, left to right, the newest at the middle
- * and older ones to its left. How far along each one sits starts from its
+ * Lays the photos out in date order, top to bottom, the newest at the middle
+ * and older ones above it. How far down each one sits starts from its
  * date: close to the one before it on the same day, a little further on another
- * day, however long before; days without photos take no room. How high it sits is random, but kept close to the middle: it aims a
- * little above or below and takes the nearest free spot. When there's no room
- * that close, it moves further left until there is, so a day with more photos
- * takes up more of the map's width. Some photos from the same day stack, one
- * right above the other at the same spot along. Spots are kept free for each photo at its
+ * day, however long before; days without photos take no room. How far across it sits is random, but kept close to the middle: it aims a
+ * little left or right and takes the nearest free spot. When there's no room
+ * that close, it moves further up until there is, so a day with more photos
+ * takes up more of the map's height. Some photos from the same day pair up,
+ * side by side at the same height. Spots are kept free for each photo at its
  * biggest size, and for its date below it, so photos never overlap wherever
- * they're dragged. Every photo gets its own size, breathing room and height
+ * they're dragged. Every photo gets its own size, breathing room and spot across
  * from its id, so each looks placed by hand.
  */
 function scatter(photos: MapItem[]): Placed[] {
@@ -133,36 +136,36 @@ function scatter(photos: MapItem[]): Placed[] {
           // Each photo's date hangs below it, unscaled.
           Math.abs(y - q.y) >= ((height + q.height) * MIDDLE_SCALE) / 2 + DATE_ROOM + Math.max(room, q.room),
       );
-    // From `x`, the first free spot within the band, looking a little further up and down from `aim` each try; if it's full
-    // there, step left and look again. `alsoFree` asks for another spot to be free too.
+    // From `y`, the first free spot within the band, looking a little further left and right of `aim` each try; if it's full
+    // there, step up and look again. `alsoFree` asks for another spot to be free too.
     const find = (start: number, aim: number, alsoFree?: (x: number, y: number) => boolean) => {
-      for (let x = start; ; x -= 4) {
+      for (let y = start; ; y -= 4) {
         for (let off = 0; off <= BAND * 2; off += 4) {
-          for (const y of [aim + off, aim - off]) {
-            if (Math.abs(y) <= BAND && free(x, y) && (!alsoFree || alsoFree(x, y))) return { x, y };
+          for (const x of [aim + off, aim - off]) {
+            if (Math.abs(x) <= BAND && free(x, y) && (!alsoFree || alsoFree(x, y))) return { x, y };
           }
         }
       }
     };
 
-    // `photos` is newest first, so each one goes to the left of the one before it.
+    // `photos` is newest first, so each one goes above the one before it.
     const prev = placed.at(-1);
     const sameDay = prev?.day === photo.day;
     let spot: { x: number; y: number };
     if (!prev) {
       spot = { x: 0, y: 0 };
     } else if (sameDay && partnerSpot) {
-      // Stacked right above or below the last one, in the spot it kept free.
-      spot = find(partnerSpot.x, partnerSpot.y);
+      // Right beside the last one, in the spot it kept free.
+      spot = find(partnerSpot.y, partnerSpot.x);
     } else {
-      const start = prev.x - SAME_DAY_STEP - (sameDay ? 0 : DAY_STEP);
-      // Some photos start a stack with the next one from the same day: one above the middle, one below, at the same spot
-      // along. It goes where there's room for both, keeping the other spot for the next one.
+      const start = prev.y - SAME_DAY_STEP - (sameDay ? 0 : DAY_STEP);
+      // Some photos start a pair with the next one from the same day: one left of the middle, one right, at the same
+      // height. It goes where there's room for both, keeping the other spot for the next one.
       if (photos[i + 1]?.day === photo.day && own() < STACK) {
         const side = own() < 0.5 ? -1 : 1;
-        const apart = height * MIDDLE_SCALE + DATE_ROOM + room;
-        spot = find(start, (side * apart) / 2, (x, y) => free(x, y - side * apart));
-        partnerSpot = { x: spot.x, y: spot.y - side * apart };
+        const apart = width * MIDDLE_SCALE + room;
+        spot = find(start, (side * apart) / 2, (x, y) => free(x - side * apart, y));
+        partnerSpot = { x: spot.x - side * apart, y: spot.y };
         placed.push({ ...photo, ...spot, width, height, room });
         return;
       }
@@ -203,8 +206,8 @@ function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed
   });
   return (
     <Animated.View pointerEvents="none" entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={[style, { position: 'absolute', left: 0, top: 0 }]}>
-      {/* Just the date sits tighter, close under the photo and flush with its left edge. */}
-      <PostCaption text={withCaption ? (photo.note?.trim() ?? '') : ''} time={dateOf(photo.createdAt)} lines={CAPTION_LINES} compact={!withCaption} />
+      {/* Flush with the photo's left edge; just the date sits tighter, close under it. */}
+      <PostCaption text={withCaption ? (photo.note?.trim() ?? '') : ''} time={dateOf(photo.createdAt)} lines={CAPTION_LINES} compact={!withCaption} flush />
     </Animated.View>
   );
 }
@@ -263,7 +266,7 @@ function MapPhoto({ photo, view, middle, reach }: { photo: Placed; view: Camera;
 
 /**
  * The scroll bar along the bottom, for where the map is between its oldest
- * photo (left) and newest (right), with the date of the photo nearest the
+ * photo (left; the top of the map) and newest (right; the bottom), with the date of the photo nearest the
  * middle of the screen above it while it's moving. Hidden while the whole map
  * fits on screen, or a photo's been tapped to look at.
  */
@@ -280,9 +283,9 @@ function ScrubBar({
   photos: Placed[];
   /** Whether a tap has zoomed in on a photo; the bar steps aside meanwhile. */
   focused: { readonly value: unknown };
-  /** The map's sideways position with the oldest photo in the middle, and with the newest. */
+  /** The map's up-and-down position with the oldest photo in the middle, and with the newest. */
   ends: { oldest: number; newest: number };
-  /** Whether the whole map fits on screen at a zoom, so there's nowhere to move. */
+  /** Whether the whole map fits on screen at a zoom, top to bottom, so there's nowhere to move. */
   fits: (zoom: number) => boolean;
   width: number;
   /** As a drag on the bar starts. A worklet. */
@@ -290,11 +293,11 @@ function ScrubBar({
 }) {
   const span = ends.oldest - ends.newest;
   // How far along the line the map is, 0 (oldest) to 1 (newest).
-  const along = useDerivedValue(() => (span > 0 ? Math.min(1, Math.max(0, (ends.oldest - view.x.value) / span)) : 1));
+  const along = useDerivedValue(() => (span > 0 ? Math.min(1, Math.max(0, (ends.oldest - view.y.value) / span)) : 1));
   const scrubTo = (at: number) => {
     'worklet';
-    cancelAnimation(view.x);
-    view.x.set(ends.oldest - at * span);
+    cancelAnimation(view.y);
+    view.y.set(ends.oldest - at * span);
   };
   // While the bar's being dragged, a tick each time another photo reaches the middle, as the song covers do.
   const scrubbing = useSharedValue(false);
@@ -350,8 +353,8 @@ function ScrubBar({
 }
 
 /**
- * Every photo posted, scattered across a map that drags in any direction, in
- * date order left to right, opening on the newest in the middle. Photos grow as
+ * Every photo posted, scattered down a map that drags up and down (and, zoomed in, sideways too), in
+ * date order top to bottom, opening on the newest in the middle. Photos grow as
  * they near the middle of the screen. Pinch to zoom in, or out as far as the
  * whole map; the further in, the more each photo shows beneath it: the date it
  * was posted, then its caption. Tap a photo to zoom in on it, and tap it again or off it to zoom back out. The
@@ -408,25 +411,25 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
   // Zoomed all the way out, the whole map fits on screen, centred.
   const minZoom = size ? Math.min(1, (size.width - PAD * 2) / (extent.right - extent.left), (middle.y * 2 - PAD * 2) / (extent.bottom - extent.top)) : 1;
   const whole = { x: -(extent.left + extent.right) / 2, y: -(extent.top + extent.bottom) / 2 };
-  // Whether the whole map fits across the screen at a zoom, so there's nowhere to move it sideways.
+  // Whether the whole map fits on screen top to bottom at a zoom, so there's nowhere to move it up or down.
   const fits = (z: number) => {
     'worklet';
-    return (extent.right - extent.left) * z <= middle.x * 2;
+    return (extent.bottom - extent.top) * z <= middle.y * 2;
   };
-  // The photos at either end, newest on the right.
-  const newest = placed[0]?.x ?? 0;
-  const oldest = placed.at(-1)?.x ?? 0;
-  // How far the map can be dragged, at a zoom; it stops dead there. Sideways: until the oldest or newest photo is in the middle
-  // of the screen. Up and down: only until the screen's edges reach a little past the highest and lowest photos, so there's never
-  // just empty board on screen. Either way, if it all fits, it stays centred.
+  // The photos at either end, newest at the bottom.
+  const newest = placed[0]?.y ?? 0;
+  const oldest = placed.at(-1)?.y ?? 0;
+  // How far the map can be dragged, at a zoom; it stops dead there. Up and down: until the oldest or newest photo is in the
+  // middle of the screen. Sideways: only until the screen's edges reach a little past the leftmost and rightmost photos, so
+  // there's never just empty board on screen. Either way, if it all fits, it stays centred.
   const boundsAt = (z: number) => {
     'worklet';
-    const lowest = -extent.bottom - BOTTOM_SPACE_BELOW / z + middle.y / z;
-    const highest = -extent.top + TOP_SPACE / z - middle.y / z;
+    const leftmost = -extent.right - SIDE_SPACE / z + middle.x / z;
+    const rightmost = -extent.left + SIDE_SPACE / z - middle.x / z;
     const centred = (min: number, max: number) => [(min + max) / 2, (min + max) / 2] as [number, number];
     return {
-      x: fits(z) ? centred(-extent.right, -extent.left) : ([-newest, -oldest] as [number, number]),
-      y: lowest <= highest ? ([lowest, highest] as [number, number]) : centred(lowest, highest),
+      x: leftmost <= rightmost ? ([leftmost, rightmost] as [number, number]) : centred(leftmost, rightmost),
+      y: fits(z) ? centred(-extent.bottom, -extent.top) : ([-newest, -oldest] as [number, number]),
     };
   };
   const clamp = (v: number, [min, max]: [number, number]) => {
@@ -455,28 +458,53 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
     y.set((v) => Math.min(highestY, Math.max(lowestY, v)));
   }, [lowestX, highestX, lowestY, highestY, x, y]);
 
-  const pan = usePanGesture({
-    // Sideways drags move the map, not to the next page.
+  // Zoomed in past where it opens, with room to move sideways, the map drags in any direction, and a page turns only from a
+  // swipe that starts at either side. Otherwise it drags only up and down, and a sideways swipe anywhere turns the page.
+  const [sideways, setSideways] = useState(false);
+  useAnimatedReaction(
+    () => {
+      const [min, max] = boundsAt(zoom.value).x;
+      return zoom.value > ZOOMED_IN && max - min > 1;
+    },
+    (now, before) => {
+      if (now !== before) runOnJS(setSideways)(now);
+    },
+  );
+  const dragBegin = () => {
+    'worklet';
+    // Catch the map mid-glide.
+    cancelAnimation(x);
+    cancelAnimation(y);
+  };
+  const dragUpdate = (e: { changeX: number; changeY: number }) => {
+    'worklet';
+    // Step by step, so a pinch can move the map at the same time; it stops dead at the edges.
+    x.set(clampX(x.value + e.changeX / zoom.value, zoom.value));
+    if (beforeTap.value && !beforeTap.value.moved) beforeTap.set({ ...beforeTap.value, moved: true });
+    y.set(clampY(y.value + e.changeY / zoom.value, zoom.value));
+  };
+  const dragEnd = (e: { velocityX: number; velocityY: number }) => {
+    'worklet';
+    const b = boundsAt(zoom.value);
+    x.set(withDecay({ velocity: e.velocityX / zoom.value, clamp: b.x }));
+    y.set(withDecay({ velocity: e.velocityY / zoom.value, clamp: b.y }));
+  };
+  // Only up and down: a sideways swipe gives way, and turns the page instead. Sideways, it can't move the map anyway.
+  const upAndDown = usePanGesture({
+    enabled: !sideways,
+    activeOffsetY: [-10, 10],
+    failOffsetX: [-10, 10],
+    onBegin: dragBegin,
+    onUpdate: dragUpdate,
+    onDeactivate: dragEnd,
+  });
+  // Any direction, and sideways drags move the map, not to the next page.
+  const anyWay = usePanGesture({
+    enabled: sideways,
     block: pagerGesture ?? undefined,
-    onBegin: () => {
-      'worklet';
-      // Catch the map mid-glide.
-      cancelAnimation(x);
-      cancelAnimation(y);
-    },
-    onUpdate: (e) => {
-      'worklet';
-      // Step by step, so a pinch can move the map at the same time; it stops dead at the edges.
-      x.set(clampX(x.value + e.changeX / zoom.value, zoom.value));
-      if (beforeTap.value && !beforeTap.value.moved) beforeTap.set({ ...beforeTap.value, moved: true });
-      y.set(clampY(y.value + e.changeY / zoom.value, zoom.value));
-    },
-    onDeactivate: (e) => {
-      'worklet';
-      const b = boundsAt(zoom.value);
-      x.set(withDecay({ velocity: e.velocityX / zoom.value, clamp: b.x }));
-      y.set(withDecay({ velocity: e.velocityY / zoom.value, clamp: b.y }));
-    },
+    onBegin: dragBegin,
+    onUpdate: dragUpdate,
+    onDeactivate: dragEnd,
   });
 
   const pinch = usePinchGesture({
@@ -555,7 +583,7 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
     },
   });
 
-  const move = useSimultaneousGestures(pan, pinch);
+  const move = useSimultaneousGestures(upAndDown, anyWay, pinch);
   const gesture = useExclusiveGestures(move, tap);
 
   return (
@@ -583,13 +611,18 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
           </GestureDetector>
         ) : null}
 
-        {/* Out of the map's reach, so a sideways swipe that starts at either side, along the top, or below the scroll bar turns the page. */}
+        {/* Out of the map's reach, so a sideways swipe that starts along the top, below the scroll bar, or (while zoomed in, when
+            the map drags sideways too) at either side turns the page. */}
         {size && placed.length > 0 ? (
           <>
-            <PageSwipe style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: EDGE }} />
-            <PageSwipe style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: EDGE }} />
             <PageSwipe style={{ position: 'absolute', left: 0, right: 0, top: 0, height: TOP_EDGE }} />
             <PageSwipe style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: insets.bottom + BOTTOM_SPACE + SWIPE_ROOM }} />
+            {sideways ? (
+              <>
+                <PageSwipe style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: EDGE }} />
+                <PageSwipe style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: EDGE }} />
+              </>
+            ) : null}
           </>
         ) : null}
 

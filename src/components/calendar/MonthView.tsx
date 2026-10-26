@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Text as RNText, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -11,7 +11,7 @@ import { useTheme } from '@/theme/useTheme';
 import { FooterBackdrop } from './FooterBackdrop';
 import { COLUMNS, MonthGrid, Weekdays } from './MonthGrid';
 
-type Month = { year: number; month: number };
+export type Month = { year: number; month: number };
 
 /** Weeks of a month that always show at once, without scrolling. */
 const WEEKS = 5;
@@ -36,13 +36,16 @@ const NAME = 'Rebecca Choi';
 /** Hidden for now. */
 const SHOW_NAME = false;
 const SHOW_BACKDROP = false;
+/** A month counts as in the window once it covers half of it. */
+const VIEWABILITY = { viewAreaCoveragePercentThreshold: 50 };
 
 /**
  * All days, months stacked top to bottom and scrolling freely in a window
  * right under the header, with room below for the footer. Opens on this
- * month; scroll up to go back.
+ * month; scroll up to go back. `onMonth` hears which month fills the window as
+ * it scrolls. Once it's no longer `active` (another page is showing), it goes back to this month.
  */
-export function MonthView({ days }: { days: Day[] }) {
+export function MonthView({ days, active, onMonth }: { days: Day[]; active: boolean; onMonth: (month: Month | null) => void }) {
   const { colors, space, type } = useTheme();
   const { openDay } = useHome();
   const insets = useSafeAreaInsets();
@@ -60,6 +63,21 @@ export function MonthView({ days }: { days: Day[] }) {
   // `days` is newest first.
   const months = useMemo(() => monthsSince(days.at(-1)?.day), [days]);
 
+  // The month that fills most of the window, for the header. Between two, the earlier one, as it's the one being scrolled to.
+  const list = useRef<FlatList<Month>>(null);
+  const viewable = useCallback(
+    ({ viewableItems }: { viewableItems: { item: Month; index?: number | null }[] }) => {
+      const top = viewableItems.reduce<{ item: Month; index?: number | null } | null>((a, b) => ((b.index ?? -1) > (a?.index ?? -1) ? b : a), null);
+      if (top) onMonth(top.item);
+    },
+    [onMonth],
+  );
+  useEffect(() => {
+    if (active) return;
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+    onMonth(null);
+  }, [active, onMonth]);
+
   return (
     <View style={{ flex: 1 }} onLayout={(e) => setPage(e.nativeEvent.layout.height)}>
       <View style={{ paddingTop: space[5] }}>
@@ -70,6 +88,9 @@ export function MonthView({ days }: { days: Day[] }) {
 
         <View style={{ height: windowHeight }}>
           <FlatList
+            ref={list}
+            onViewableItemsChanged={viewable}
+            viewabilityConfig={VIEWABILITY}
             // Inverted, so it opens on this month at the bottom without measuring every month first.
             inverted
             showsVerticalScrollIndicator={false}
