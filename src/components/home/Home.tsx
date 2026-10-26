@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
+import { ScrollView, type NativeGesture } from 'react-native-gesture-handler';
 
 import { Calendar } from '@/components/calendar/Calendar';
 import { Feed } from '@/components/feed/Feed';
@@ -13,9 +14,11 @@ type HomeActions = {
   showCalendar: () => void;
   /** Stops the pages from swiping, while a swipe or drag means something else. */
   setLocked: (locked: boolean) => void;
+  /** The pages' swipe, for things that swipe sideways inside them to `block`, so they win it. Null until it's made. */
+  pagerGesture: NativeGesture | null;
 };
 
-const HomeContext = createContext<HomeActions>({ openDay: () => {}, showCalendar: () => {}, setLocked: () => {} });
+const HomeContext = createContext<HomeActions>({ openDay: () => {}, showCalendar: () => {}, setLocked: () => {}, pagerGesture: null });
 
 export const useHome = () => useContext(HomeContext);
 
@@ -44,6 +47,7 @@ export function Home() {
   // The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again.
   const [focus, setFocus] = useState<{ day: string; n: number } | null>(null);
   const [locked, setLocked] = useState(false);
+  const [pagerGesture, setPagerGesture] = useState<NativeGesture | null>(null);
   const page = useRef(FEED);
 
   // Stays on the same page when the screen changes size (rotation, or a browser window).
@@ -63,13 +67,15 @@ export function Home() {
       },
       showCalendar: () => go(CALENDAR),
       setLocked,
+      pagerGesture,
     };
-  }, [width]);
+  }, [width, pagerGesture]);
 
   return (
     <HomeContext.Provider value={home}>
       <ScrollView
         ref={pager}
+        onGestureUpdate_CAN_CAUSE_INFINITE_RERENDER={setPagerGesture}
         horizontal
         pagingEnabled
         bounces={false}

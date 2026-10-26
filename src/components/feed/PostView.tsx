@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text as RNText, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
+import { ScrollView } from 'react-native-gesture-handler';
 
 import { RADIUS } from '@/components/BoardHeader';
 import { useHome } from '@/components/home/Home';
@@ -25,12 +26,12 @@ const PHOTO_GAP = 8;
 
 /**
  * One photo, or several to swipe through, each its own rounded card at the
- * first one's shape, with dots for where you are. While a finger is on them,
- * the pages stay put, so a sideways swipe moves the photos, not to the calendar.
+ * first one's shape, with dots for where you are. Their swipe blocks the pages',
+ * so a sideways swipe moves the photos, not to the calendar.
  */
 export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
   const { colors } = useTheme();
-  const { setLocked } = useHome();
+  const { pagerGesture } = useHome();
   const [page, setPage] = useState(0);
   const height = photoHeight(photos[0], width);
   const card = { width, height, borderRadius: COVER_RADIUS, overflow: 'hidden' as const, borderCurve: 'continuous' as const, backgroundColor: colors.widgetFill };
@@ -50,10 +51,7 @@ export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
         decelerationRate="fast"
         disableIntervalMomentum
         showsHorizontalScrollIndicator={false}
-        onTouchStart={() => setLocked(true)}
-        onTouchEnd={() => setLocked(false)}
-        onTouchCancel={() => setLocked(false)}
-        onScrollEndDrag={() => setLocked(false)}
+        block={pagerGesture ?? undefined}
         onScroll={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / step))}
         scrollEventThrottle={64}
         style={{ width }}
@@ -148,28 +146,36 @@ const timeOf = (at: number) =>
 
 /**
  * Under every post (Figma 92:162): the note written with it, if any, the time it was posted,
- * and ⋮ to edit or delete it. It has 16pt of room above it built in, so the
+ * and ⋮ to edit or delete it (left out without `onMore`). It has 16pt of room above it built in, so the
  * song or photos sit right on top of it. A note post is just this, with its
- * words in grey rather than white (Figma 92:262).
+ * words in grey rather than white (Figma 92:262). `lines` cuts the words off after that many lines.
  */
-function PostCaption({ text, time, muted, onMore }: { text: string; time: string; muted?: boolean; onMore: () => void }) {
+export function PostCaption({ text, time, muted, lines, onMore }: { text: string; time: string; muted?: boolean; lines?: number; onMore?: () => void }) {
   const { colors, type } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 20, paddingTop: 16, paddingHorizontal: 4 }}>
       <View style={{ flex: 1, gap: 4 }}>
-        {text ? <RNText style={[type.postCaption, { color: muted ? colors.onBoardMuted : colors.onBoard }]}>{text}</RNText> : null}
-        <RNText style={[type.postTime, { color: colors.onBoardMuted }]}>{time}</RNText>
+        {text ? (
+          <RNText numberOfLines={lines} style={[type.postCaption, { color: muted ? colors.onBoardMuted : colors.onBoard }]}>
+            {text}
+          </RNText>
+        ) : null}
+        <RNText numberOfLines={1} style={[type.postTime, { color: colors.onBoardMuted }]}>
+          {time}
+        </RNText>
       </View>
-      <Pressable
-        onPress={onMore}
-        accessibilityRole="button"
-        accessibilityLabel="Post options"
-        // The dots are tiny, so the tap area reaches well past them.
-        hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
-        style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
-      >
-        <Image source={require('../../../assets/icons/kebab.svg')} style={{ width: 2, height: 10 }} />
-      </Pressable>
+      {onMore ? (
+        <Pressable
+          onPress={onMore}
+          accessibilityRole="button"
+          accessibilityLabel="Post options"
+          // The dots are tiny, so the tap area reaches well past them.
+          hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
+          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+        >
+          <Image source={require('../../../assets/icons/kebab.svg')} style={{ width: 2, height: 10 }} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }

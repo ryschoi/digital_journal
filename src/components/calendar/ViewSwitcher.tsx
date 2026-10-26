@@ -4,14 +4,11 @@ import { Glass } from '@/components/feed/Glass';
 import { Icon } from '@/components/feed/Icon';
 import { useTheme } from '@/theme/useTheme';
 
-export type CalendarView = 'month' | 'songs';
+import { VIEWS, type CalendarView } from './views';
 
-const VIEWS = [
-  { view: 'month', label: 'Month', ios: 'calendar', material: 'calendar_month' },
-  { view: 'songs', label: 'Songs', ios: 'music.note', material: 'music_note' },
-] as const;
+export type { CalendarView };
 
-/** A frosted pill of icons along the bottom, one per way of looking back over your posts. */
+/** A frosted pill of icons along the bottom, one per way of looking back over your posts. iOS uses the system's segmented control instead (ViewSwitcher.ios.tsx). */
 export function ViewSwitcher({ value, onChange }: { value: CalendarView; onChange: (view: CalendarView) => void }) {
   const { colors } = useTheme();
   return (

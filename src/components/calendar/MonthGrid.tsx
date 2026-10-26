@@ -27,8 +27,22 @@ const NUMBER = { fontSize: 16, lineHeight: 20 };
 /** Weekday initials, Sunday first, in the device's language. */
 const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(2026, 0, 4 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
 
+/** The weekday initials, Sunday first, to sit over the months' columns. */
+export function Weekdays({ width }: { width: number }) {
+  const { colors, type } = useTheme();
+  return (
+    <View style={{ width, flexDirection: 'row' }}>
+      {WEEKDAYS.map((d, i) => (
+        <RNText key={i} style={[type.widgetCaption, { flex: 1, textAlign: 'center', color: colors.onBoardMuted }]}>
+          {d}
+        </RNText>
+      ))}
+    </View>
+  );
+}
+
 /**
- * One month as a calendar, a week per row, Sunday first. Days with posts
+ * One month as a calendar, a week per row, Sunday first (see `Weekdays`). Days with posts
  * show a cover with the date on top; the rest are dots, fading out past today.
  */
 export function MonthGrid({
@@ -62,13 +76,6 @@ export function MonthGrid({
 
   return (
     <View style={{ width, gap: space[2] }}>
-      <View style={{ flexDirection: 'row' }}>
-        {WEEKDAYS.map((d, i) => (
-          <RNText key={i} style={[type.widgetCaption, { flex: 1, textAlign: 'center', color: colors.onBoardMuted }]}>
-            {d}
-          </RNText>
-        ))}
-      </View>
       {weeks.map((week, w) => (
         <View key={w} style={{ flexDirection: 'row' }}>
           {week.map((date, i) => {

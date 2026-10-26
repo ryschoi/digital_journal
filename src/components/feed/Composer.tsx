@@ -92,7 +92,7 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: HEADER_ROW, marginTop: space[4], paddingHorizontal: PAD }}>
         <GlassButton label="Cancel" onPress={onClose} />
         <Text variant="label" style={{ color: colors.onBoard }}>
-          {editing ? 'Edit Post' : 'New Post'}
+          {editing ? (isNote ? 'Edit note' : 'Edit Post') : 'New Post'}
         </Text>
         <View style={{ opacity: canPost ? 1 : 0.4 }} pointerEvents={canPost ? 'auto' : 'none'}>
           <GlassButton label={editing ? 'Save' : 'Post'} onPress={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size) })} />

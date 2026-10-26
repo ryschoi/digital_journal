@@ -7,10 +7,11 @@ import type { Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { MonthView } from './MonthView';
+import { PhotoMap } from './PhotoMap';
 import { SongStack } from './SongStack';
 import { ViewSwitcher, type CalendarView } from './ViewSwitcher';
 
-/** Looking back over your posts: a month at a time, or every song. */
+/** Looking back over your posts: a month at a time, every song, or every photo. */
 export function Calendar({ posts }: { posts: Post[] }) {
   const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
@@ -21,6 +22,7 @@ export function Calendar({ posts }: { posts: Post[] }) {
     <View style={{ flex: 1, backgroundColor: colors.board }}>
       {view === 'month' ? <MonthView days={days} /> : null}
       {view === 'songs' ? <SongStack posts={posts} /> : null}
+      {view === 'photos' ? <PhotoMap posts={posts} /> : null}
 
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + space[4], alignItems: 'center' }}>
         <ViewSwitcher value={view} onChange={setView} />
