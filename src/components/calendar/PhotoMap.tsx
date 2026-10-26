@@ -13,8 +13,6 @@ import Animated, {
   useDerivedValue,
   useSharedValue,
   withDecay,
-  withDelay,
-  withSequence,
   withTiming,
   FadeIn,
   FadeOut,
@@ -28,6 +26,8 @@ import { Text } from '@/components/ui';
 import { dayKey } from '@/posts/days';
 import type { Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
+
+import { dateOf, SCRUB_ROOM, Scrubber } from './Scrubber';
 
 import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
@@ -58,13 +58,6 @@ const TOP_SPACE = 40;
 const BOTTOM_SPACE_BELOW = 40 + 3 * 16 + 4;
 /** How far the map zooms in; it zooms out until every photo fits. */
 const MAX_ZOOM = 2.5;
-/** The scroll bar along the bottom: the room its line takes, and the date above it; how thick its line is; and its handle's size. */
-const SCRUB_BAR = 36;
-const SCRUB_LABEL = 20;
-const SCRUB_ROOM = SCRUB_BAR + SCRUB_LABEL;
-const SCRUB_LINE = 2;
-const SCRUB_HANDLE = 16;
-const SCRUB_HANDLE_WIDTH = 6;
 /** A photo drawn more than this much bigger than its map size is kept at full size, so it isn't blurry. */
 const SHARP_FROM = 1.15;
 /**
@@ -90,14 +83,6 @@ type MapItem = {
 };
 /** A photo on the map: its centre (the map's middle is 0, 0) and size. */
 type Placed = MapItem & { x: number; y: number; width: number; height: number };
-
-/** "Oct 14", with the year if it isn't this one. */
-const dateOf = (at: number) =>
-  new Date(at).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: new Date(at).getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
-  });
 
 /** Repeatable random numbers in [0, 1), the same for the same seed. */
 function random(seed: number) {
@@ -277,10 +262,10 @@ function MapPhoto({ photo, view, middle, reach }: { photo: Placed; view: Camera;
 }
 
 /**
- * A thin line along the bottom, with a handle for where the
- * map is between its oldest photo (left) and newest (right), and above it the
- * date of the photo nearest the middle of the screen, while it's moving. Drag along it, or
- * tap it, to move the map there. Hidden while the whole map fits on screen, or a photo's been tapped to look at.
+ * The scroll bar along the bottom, for where the map is between its oldest
+ * photo (left) and newest (right), with the date of the photo nearest the
+ * middle of the screen above it while it's moving. Hidden while the whole map
+ * fits on screen, or a photo's been tapped to look at.
  */
 function ScrubBar({
   view,
@@ -300,53 +285,21 @@ function ScrubBar({
   /** Whether the whole map fits on screen at a zoom, so there's nowhere to move. */
   fits: (zoom: number) => boolean;
   width: number;
+  /** As a drag on the bar starts. A worklet. */
   onScrub: () => void;
 }) {
-  const { colors, type } = useTheme();
-  const pagerGesture = usePagerGesture();
   const span = ends.oldest - ends.newest;
   // How far along the line the map is, 0 (oldest) to 1 (newest).
-  const along = (x: number) => {
-    'worklet';
-    return span > 0 ? Math.min(1, Math.max(0, (ends.oldest - x) / span)) : 1;
-  };
+  const along = useDerivedValue(() => (span > 0 ? Math.min(1, Math.max(0, (ends.oldest - view.x.value) / span)) : 1));
   const scrubTo = (at: number) => {
     'worklet';
     cancelAnimation(view.x);
-    view.x.set(ends.oldest - Math.min(1, Math.max(0, at / width)) * span);
+    view.x.set(ends.oldest - at * span);
   };
   // While the bar's being dragged, a tick each time another photo reaches the middle, as the song covers do.
   const scrubbing = useSharedValue(false);
   const tick = () => void Haptics.selectionAsync();
-  const scrub = usePanGesture({
-    block: pagerGesture ?? undefined,
-    hitSlop: { top: 8, bottom: 8, left: 12, right: 12 },
-    // Straight to where it's touched, then follows the finger.
-    onBegin: (e) => {
-      'worklet';
-      scrubbing.set(true);
-      scrubTo(e.x);
-      onScrub();
-    },
-    onUpdate: (e) => {
-      'worklet';
-      scrubTo(e.x);
-    },
-    onFinalize: () => {
-      'worklet';
-      scrubbing.set(false);
-    },
-  });
-  // Out of the way while there's nowhere to move, or a photo's been tapped to look at, and not catching touches meanwhile.
-  const [hidden, setHidden] = useState(false);
-  useAnimatedReaction(
-    () => fits(view.zoom.value) || focused.value !== null,
-    (now, before) => {
-      if (now !== before) runOnJS(setHidden)(now);
-    },
-  );
-  const barStyle = useAnimatedStyle(() => ({ opacity: withTiming(fits(view.zoom.value) || focused.value !== null ? 0 : 1, { duration: 150 }) }));
-  const handleStyle = useAnimatedStyle(() => ({ transform: [{ translateX: along(view.x.value) * width - SCRUB_HANDLE_WIDTH / 2 }] }));
+  const hidden = useDerivedValue(() => fits(view.zoom.value) || focused.value !== null);
 
   // Above the handle, the date of the photo nearest the middle of the screen.
   const [middlemost, setMiddlemost] = useState(0);
@@ -371,48 +324,28 @@ function ScrubBar({
       if (before !== null && scrubbing.value) runOnJS(tick)();
     },
   );
-  // It shows while the handle moves, and fades 2 seconds after it stops.
-  const labelShown = useSharedValue(0);
-  useAnimatedReaction(
-    () => along(view.x.value),
-    (now, before) => {
-      if (before === null || now === before) return;
-      labelShown.set(withSequence(withTiming(1, { duration: 120 }), withDelay(2000, withTiming(0, { duration: 300 }))));
-    },
-  );
-  // Centred over the handle, but kept within the line's ends.
-  const labelWidth = useSharedValue(0);
   // Not while the photo in the middle is big enough to show its own caption and date.
   const captioned = useDerivedValue(() => withTiming((photos[nearest.value]?.width ?? 0) * MIDDLE_SCALE * view.zoom.value >= CAPTION_FROM ? 0 : 1, { duration: 150 }));
-  const labelStyle = useAnimatedStyle(() => ({
-    opacity: labelShown.value * captioned.value,
-    transform: [{ translateX: Math.min(width - labelWidth.value, Math.max(0, along(view.x.value) * width - labelWidth.value / 2)) }],
-  }));
   const shown = photos[middlemost] ?? photos[0];
 
   return (
-    <GestureDetector gesture={scrub}>
-      {/* Taller than it looks, so it's easy to catch. */}
-      <Animated.View pointerEvents={hidden ? 'none' : 'auto'} style={[barStyle, { width, height: SCRUB_ROOM }]}>
-        <Animated.Text
-          numberOfLines={1}
-          onLayout={(e) => labelWidth.set(e.nativeEvent.layout.width)}
-          style={[labelStyle, type.fanLabel, { position: 'absolute', left: 0, top: 0, color: colors.onBoardMuted }]}
-        >
-          {shown ? dateOf(shown.createdAt) : ''}
-        </Animated.Text>
-        <View style={{ marginTop: SCRUB_LABEL, height: SCRUB_BAR, justifyContent: 'center' }}>
-          {/* Dimmer than the handle, so it stands out on it. */}
-          <View style={{ height: SCRUB_LINE, borderRadius: SCRUB_LINE / 2, backgroundColor: colors.onBoardMuted, opacity: 0.6 }} />
-          <Animated.View
-            style={[
-              handleStyle,
-              { position: 'absolute', left: 0, top: (SCRUB_BAR - SCRUB_HANDLE) / 2, width: SCRUB_HANDLE_WIDTH, height: SCRUB_HANDLE, borderRadius: SCRUB_HANDLE_WIDTH / 2, backgroundColor: colors.onBoardMuted },
-            ]}
-          />
-        </View>
-      </Animated.View>
-    </GestureDetector>
+    <Scrubber
+      along={along}
+      scrubTo={scrubTo}
+      label={shown ? dateOf(shown.createdAt) : ''}
+      width={width}
+      hidden={hidden}
+      labelShows={captioned}
+      onBegin={() => {
+        'worklet';
+        scrubbing.set(true);
+        onScrub();
+      }}
+      onFinalize={() => {
+        'worklet';
+        scrubbing.set(false);
+      }}
+    />
   );
 }
 

@@ -27,6 +27,7 @@ import type { Post, SongPost } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { NoteBlur } from './NoteBlur';
+import { dateOf, SCRUB_ROOM, Scrubber } from './Scrubber';
 
 
 /** Each cover is the album art. */
@@ -37,6 +38,8 @@ const OUTLINE = 5;
 const COVERS_LOWER = 36;
 /** How far to scroll to bring the next song to the front. */
 const STEP = 80;
+/** How far into the usual bottom room the scroll bar sits, as on the photo map. */
+const SCRUB_LOWER = 8;
 /**
  * Drawn like an isometric picture, without perspective: each cover stands
  * upright, turned to face the bottom-left corner (its top and bottom edges slope
@@ -171,6 +174,19 @@ export function SongStack({ posts }: { posts: Post[] }) {
     });
   }
 
+  // The scroll bar along the bottom, from the oldest song (left) to the newest (right). Dragging it moves the covers along, and
+  // they settle on the nearest song once it's let go. Out of the way while a note's open.
+  const along = useDerivedValue(() => (songs.length > 1 ? 1 - Math.min(1, Math.max(0, at.value / (songs.length - 1))) : 1));
+  const scrubTo = (a: number) => {
+    'worklet';
+    scrollTo(ref, 0, end - (1 - a) * end, false);
+  };
+  const settle = () => {
+    'worklet';
+    scrollTo(ref, 0, end - Math.round(at.value) * STEP, true);
+  };
+  const scrubHidden = useDerivedValue(() => noteOpen);
+
   if (songs.length === 0) {
     return (
       <View style={{ flex: 1 }}>
@@ -188,7 +204,7 @@ export function SongStack({ posts }: { posts: Post[] }) {
   return (
     <View style={{ flex: 1 }}>
 
-      <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
+      <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE + (songs.length > 1 ? SCRUB_ROOM + SCRUB_LOWER : 0) }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
         {size ? (
           // On Android, the note's blur needs to know what's under it.
           <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
@@ -270,6 +286,12 @@ export function SongStack({ posts }: { posts: Post[] }) {
           ) : null}
         </View>
       </View>
+
+      {size && songs.length > 1 ? (
+        <View style={{ position: 'absolute', left: PAD, right: PAD, bottom: insets.bottom + BOTTOM_SPACE - SCRUB_LOWER }}>
+          <Scrubber along={along} scrubTo={scrubTo} label={dateOf(current.createdAt)} width={size.width - PAD * 2} hidden={scrubHidden} onFinalize={settle} />
+        </View>
+      ) : null}
     </View>
   );
 }
