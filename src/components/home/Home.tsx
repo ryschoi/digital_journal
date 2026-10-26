@@ -1,52 +1,128 @@
-import { router } from 'expo-router';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { useWindowDimensions, View } from 'react-native';
+import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler';
+import Animated, { runOnJS, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 
+import { useHeaderHeight } from '@/components/BoardHeader';
+import { CalendarHeader } from '@/components/calendar/CalendarHeader';
+import { MonthView } from '@/components/calendar/MonthView';
+import { PhotoMap } from '@/components/calendar/PhotoMap';
+import { SongStack } from '@/components/calendar/SongStack';
+import { Feed } from '@/components/feed/Feed';
+import { byDay } from '@/posts/days';
 import { usePosts } from '@/posts/usePosts';
-import type { Post } from '@/posts/types';
+import { useTheme } from '@/theme/useTheme';
 
-type Home = {
-  /** Every post, newest first, shared by both tabs. */
-  posts: Post[];
-  /** The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again. */
-  focus: { day: string; n: number } | null;
-  /** Goes to the feed, scrolled to a day. */
+import { PagerContext } from './pager';
+
+type HomeActions = {
+  /** Slides to the feed, scrolled to a day. */
   openDay: (day: string) => void;
-  /** Hides the tab bar, while something else takes the bottom of the screen. */
-  setTabBarHidden: (hidden: boolean) => void;
+  /** Stops the pages from swiping, while a swipe or drag means something else. */
+  setLocked: (locked: boolean) => void;
 };
 
-const HomeContext = createContext<Home>({ posts: [], focus: null, openDay: () => {}, setTabBarHidden: () => {} });
+const HomeContext = createContext<HomeActions>({ openDay: () => {}, setLocked: () => {} });
 
 export const useHome = () => useContext(HomeContext);
 
-/** Keeps the tab bar hidden while `hidden` is true. */
-export function useTabBarHidden(hidden: boolean) {
-  const { setTabBarHidden } = useHome();
+/** Keeps the pages from swiping while `locked` is true. */
+export function useHomeLock(locked: boolean) {
+  const { setLocked } = useHome();
   useEffect(() => {
-    setTabBarHidden(hidden);
-    return () => setTabBarHidden(false);
-  }, [hidden, setTabBarHidden]);
+    setLocked(locked);
+    return () => setLocked(false);
+  }, [locked, setLocked]);
 }
 
+const FEED = 0;
+/** The calendar's pages, after the feed: the calendar, every song, every photo. */
+const CALENDAR_PAGES = 3;
+
 /**
- * What the feed and calendar tabs share: the posts, and a way from a day on
- * the calendar to that day in the feed. There's no history: wherever you go is
- * where you are, so there's nothing to go back to.
+ * The app's pages side by side, swiped between: your feed on the left, then
+ * the calendar, every song, and every photo. The calendar's pages share a
+ * header naming them, which slides in with them. There's no history: wherever
+ * you go is where you are, so there's nothing to go back to.
  */
-export function HomeProvider({ setTabBarHidden, children }: { setTabBarHidden: (hidden: boolean) => void; children: ReactNode }) {
+export function Home() {
+  const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const headerHeight = useHeaderHeight();
   const { posts } = usePosts();
+  const days = useMemo(() => byDay(posts), [posts]);
+  // The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again.
   const [focus, setFocus] = useState<{ day: string; n: number } | null>(null);
-  const home = useMemo<Home>(
+  const [locked, setLocked] = useState(false);
+
+  const pager = useAnimatedRef<Animated.ScrollView>();
+  const x = useSharedValue(0);
+  const [page, setPage] = useState(FEED);
+  const shown = useSharedValue(FEED);
+  const onScroll = useAnimatedScrollHandler((e) => {
+    x.set(e.contentOffset.x);
+    const p = Math.round(e.contentOffset.x / width);
+    if (p !== shown.value) {
+      shown.set(p);
+      runOnJS(setPage)(p);
+    }
+  });
+  const pagerGesture = useNativeGesture({ disallowInterruption: true, shouldCancelWhenOutside: false, disableReanimated: true });
+  const pages = 1 + CALENDAR_PAGES;
+  const pagerContext = useMemo(() => ({ gesture: pagerGesture, ref: pager, x, width, pages }), [pagerGesture, pager, x, width, pages]);
+
+  // Stays on the same page when the screen changes size (rotation, or a browser window).
+  useEffect(() => {
+    pager.current?.scrollTo({ x: shown.value * width, animated: false });
+  }, [width, pager, shown]);
+
+  const home = useMemo<HomeActions>(
     () => ({
-      posts,
-      focus,
       openDay: (day) => {
         setFocus((f) => ({ day, n: (f?.n ?? 0) + 1 }));
-        router.navigate('/');
+        pager.current?.scrollTo({ x: FEED, animated: true });
       },
-      setTabBarHidden,
+      setLocked,
     }),
-    [posts, focus, setTabBarHidden],
+    [pager],
   );
-  return <HomeContext.Provider value={home}>{children}</HomeContext.Provider>;
+
+  return (
+    <HomeContext.Provider value={home}>
+      <PagerContext.Provider value={pagerContext}>
+        <View style={{ flex: 1, backgroundColor: colors.board }}>
+          <GestureDetector gesture={pagerGesture}>
+            <Animated.ScrollView
+              ref={pager}
+              horizontal
+              pagingEnabled
+              bounces={false}
+              scrollEnabled={!locked}
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              style={{ flex: 1 }}
+            >
+              <View style={{ width }}>
+                <Feed posts={posts} focus={focus} />
+              </View>
+              {/* The calendar's pages start under their header. */}
+              <View style={{ width, paddingTop: headerHeight }}>
+                <MonthView days={days} />
+              </View>
+              <View style={{ width, paddingTop: headerHeight }}>
+                <SongStack posts={posts} />
+              </View>
+              <View style={{ width, paddingTop: headerHeight }}>
+                <PhotoMap posts={posts} />
+              </View>
+            </Animated.ScrollView>
+          </GestureDetector>
+
+          <CalendarHeader page={page - 1} />
+        </View>
+      </PagerContext.Provider>
+    </HomeContext.Provider>
+  );
 }

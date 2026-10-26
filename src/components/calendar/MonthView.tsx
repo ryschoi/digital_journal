@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
-import { FlatList, useWindowDimensions, View } from 'react-native';
+import { FlatList, Text as RNText, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PAD, TAB_BAR_HEIGHT } from '@/components/BoardHeader';
+import { BOTTOM_SPACE, PAD } from '@/components/BoardHeader';
 import { useHome } from '@/components/home/Home';
 import { Text } from '@/components/ui';
 import { parseDayKey, type Day } from '@/posts/days';
 import { useTheme } from '@/theme/useTheme';
 
+import { FooterBackdrop } from './FooterBackdrop';
 import { COLUMNS, MonthGrid, Weekdays } from './MonthGrid';
 
 type Month = { year: number; month: number };
@@ -30,24 +31,30 @@ function monthsSince(earliest: string | undefined): Month[] {
   return months.reverse();
 }
 
+/** For now; later, the person's own. */
+const NAME = 'Rebecca Choi';
+/** Hidden for now. */
+const SHOW_NAME = false;
+const SHOW_BACKDROP = false;
+
 /**
  * All days, months stacked top to bottom and scrolling freely in a window
  * right under the header, with room below for the footer. Opens on this
  * month; scroll up to go back.
  */
 export function MonthView({ days }: { days: Day[] }) {
-  const { colors, space } = useTheme();
+  const { colors, space, type } = useTheme();
   const { openDay } = useHome();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const gridWidth = width - (PAD - space[2]) * 2;
-  // The window is as tall as two-thirds of the page, less the weekdays above it, the tab bar's room, and the room a month's name
+  // The window is as tall as two-thirds of the page, less the weekdays above it, the room at the bottom, and the room a month's name
   // once took above it (so it stays the size it was), and never shorter than a whole five-week month (its days are square). The
   // footer gets what's left.
   const [page, setPage] = useState(0);
   const monthHeight = WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[6];
   const above = LABEL_HEIGHT + space[5] + WEEKDAYS_HEIGHT + space[2];
-  const windowHeight = Math.max(monthHeight, (page * 2) / 3 - above - insets.bottom - TAB_BAR_HEIGHT);
+  const windowHeight = Math.max(monthHeight, (page * 2) / 3 - above - insets.bottom - BOTTOM_SPACE);
 
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
   // `days` is newest first.
@@ -83,8 +90,13 @@ export function MonthView({ days }: { days: Day[] }) {
         </View>
       </View>
 
-      {/* The footer, for your name and account details, above the tab bar. */}
-      <View style={{ flex: 1, marginBottom: insets.bottom + TAB_BAR_HEIGHT }} />
+      {/* The footer, for your name and account details, down to the bottom of the screen. */}
+      <View style={{ flex: 1 }}>
+        {SHOW_BACKDROP ? <FooterBackdrop /> : null}
+        <View style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: PAD, paddingBottom: space[4], marginBottom: insets.bottom }}>
+          {SHOW_NAME ? <RNText style={[type.profileName, { color: colors.onBoard }]}>{NAME}</RNText> : null}
+        </View>
+      </View>
     </View>
   );
 }

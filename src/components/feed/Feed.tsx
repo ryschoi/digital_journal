@@ -4,7 +4,7 @@ import { ActionSheetIOS, Alert, FlatList, Platform, Text as RNText, useWindowDim
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
-import { useTabBarHidden } from '@/components/home/Home';
+import { useHomeLock } from '@/components/home/Home';
 import { Text } from '@/components/ui';
 import { dayKey, parseDayKey } from '@/posts/days';
 import { pickPhotos, takePhoto } from '@/posts/photo';
@@ -13,7 +13,7 @@ import type { SongInfo } from '@/posts/song';
 import { contentOf, type Post, type PostContent } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { AddFan, type AddOption } from './AddFan';
+import { AddFan, NEW_POST_GAP, type AddOption } from './AddFan';
 import { Composer, type Draft } from './Composer';
 import { GlassButton } from './Glass';
 import { Icon } from './Icon';
@@ -23,8 +23,6 @@ import { promptForSong } from './songActions';
 
 /** Extra room above the first post of each day, so days read as groups. */
 const DAY_GAP = 40;
-/** The "+" button's height, above the tab bar. */
-const NEW_POST = 36;
 /** A post counts as at the top once a little of it shows under the header. */
 const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
 
@@ -77,8 +75,8 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
   const [draft, setDraft] = useState<Draft | null>(null);
   // Android and web ask for a song link in a sheet; iOS uses the system prompt.
   const [songSheet, setSongSheet] = useState(false);
-  // The fan takes the bottom of the screen, so the tab bar steps aside while it's open.
-  useTabBarHidden(fanOpen);
+  // The fan spins with a sideways swipe, so the pages stay put while it's open.
+  useHomeLock(fanOpen);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -168,7 +166,7 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
             setTimeout(() => list.current?.scrollToIndex({ index, viewOffset: headerHeight, animated: false }), 100);
           }}
-          contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom + BOTTOM_SPACE + NEW_POST + space[5] }}
+          contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom + BOTTOM_SPACE + space[5] }}
           // Photo posts are heavy, so only a few screens' worth are kept drawn.
           windowSize={7}
           initialNumToRender={4}
@@ -183,6 +181,8 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
       <BoardHeader
         floating
         blurTarget={blurTarget}
+        // Back up to the newest post, as tapping the status bar does.
+        onTitlePress={() => list.current?.scrollToOffset({ offset: 0, animated: true })}
         title={
           <>
             <RNText style={[type.boardDate, { color: colors.onBoardMuted }]}>{date.toLocaleDateString(undefined, { weekday: 'short' })}</RNText>
@@ -196,7 +196,7 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
       <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
 
       {/* Above the fan, so it can close it again. */}
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + BOTTOM_SPACE, alignItems: 'center' }}>
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }}>
         <GlassButton
           icon={
             fanOpen ? (

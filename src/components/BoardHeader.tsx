@@ -1,5 +1,5 @@
 import type { ReactNode, RefObject } from 'react';
-import { StyleSheet, View, type ViewInstance } from 'react-native';
+import { Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TopBlur } from './TopBlur';
@@ -15,11 +15,11 @@ export const GAP = 12;
 /** Corners of posts and covers. */
 export const RADIUS = 16;
 
-/** The tab bar's height above the safe area. It can't be measured, so this is the system's. */
-export const TAB_BAR_HEIGHT = 49;
-/** Room the tab bar takes above the safe area, and a gap above it. */
-export const BOTTOM_SPACE = TAB_BAR_HEIGHT + 16;
+/** Room the bottom button (new post) takes, above the safe area. */
+export const BOTTOM_SPACE = 36 + 16 * 2;
 
+/** How tall a header is, from the top of the screen. */
+export const useHeaderHeight = () => useSafeAreaInsets().top + 10 + HEADER_ROW;
 /** How tall a header that floats over scrolling content is. */
 export const useFloatingHeaderHeight = () => useSafeAreaInsets().top + 10 + HEADER_ROW + GAP * 2;
 
@@ -27,6 +27,7 @@ export const useFloatingHeaderHeight = () => useSafeAreaInsets().top + 10 + HEAD
  * A title in the middle, with buttons either side. `floating` pins it over
  * content that scrolls under it, which shows through a blur that fades out
  * downward. On Android, `blurTarget` is the `BlurTargetView` around that content.
+ * `onTitlePress` makes the title tappable.
  */
 export function BoardHeader({
   title,
@@ -34,12 +35,14 @@ export function BoardHeader({
   right,
   floating,
   blurTarget,
+  onTitlePress,
 }: {
   title: ReactNode;
   left?: ReactNode;
   right?: ReactNode;
   floating?: boolean;
   blurTarget?: RefObject<ViewInstance | null>;
+  onTitlePress?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const height = useFloatingHeaderHeight();
@@ -58,10 +61,21 @@ export function BoardHeader({
           {left ?? <View />}
           {right ?? <View />}
           <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' }]}
+            pointerEvents={onTitlePress ? 'box-none' : 'none'}
+            style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
           >
-            {title}
+            {onTitlePress ? (
+              <Pressable
+                onPress={onTitlePress}
+                accessibilityRole="button"
+                hitSlop={8}
+                style={({ pressed }) => ({ flexDirection: 'row', gap: 4, alignItems: 'center', opacity: pressed ? 0.6 : 1 })}
+              >
+                {title}
+              </Pressable>
+            ) : (
+              <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>{title}</View>
+            )}
           </View>
         </View>
       </View>

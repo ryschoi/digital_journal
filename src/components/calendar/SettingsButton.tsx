@@ -4,7 +4,7 @@ import { GlassButton } from '@/components/feed/Glass';
 import { Icon } from '@/components/feed/Icon';
 import { useTheme } from '@/theme/useTheme';
 
-/** Opens settings as a sheet. On the calendar's header; there's no back, since the feed is in the tab bar. */
+/** Opens settings as a sheet. On the calendar's header; there's no back, since the feed is a swipe away. */
 export function SettingsButton() {
   const { colors } = useTheme();
   return (

@@ -16,7 +16,6 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 
-import { TAB_BAR_HEIGHT } from '@/components/BoardHeader';
 import { type } from '@/theme/typography';
 import { useTheme } from '@/theme/useTheme';
 
@@ -42,8 +41,10 @@ const CARD_H = CIRCLE;
 const LABEL_GAP = 12;
 /** Distance along the arc between card centers. */
 const SPACING = 100;
-/** Room between the top card and the + button. */
-const ABOVE_BUTTON = 72;
+/** How far the + button sits above the bottom of the safe area. */
+export const NEW_POST_GAP = 16;
+/** From the bottom of the + button up to the bottom of the top card. */
+const ABOVE_BUTTON = 56;
 /** Real Liquid Glass on iOS 26+; the board's frosted Glass everywhere else. */
 const liquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 /** The most speed (radians/s) a flick keeps when it runs into either end of the wheel. */
@@ -132,8 +133,7 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
 
   // A big circle whose top peeks up from the bottom of the screen.
   const r = Math.max(screen.width * 1.1, 420);
-  // The + button sits just above where the tab bar is (it steps aside while the fan's open).
-  const top = screen.height - insets.bottom - TAB_BAR_HEIGHT - ABOVE_BUTTON - CARD_H / 2;
+  const top = screen.height - insets.bottom - NEW_POST_GAP - ABOVE_BUTTON - CARD_H / 2;
   const step = SPACING / r;
   const g: Geometry = { cx: screen.width / 2, cy: top + r, r, step };
   // The wheel stops with the first card in the middle at one end, the last at the other.

@@ -29,12 +29,12 @@ import { dayKey } from '@/posts/days';
 import type { Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { PageSwipe, usePagerGesture } from './pager';
+import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
 /** How far in from either side, and down from the top, a swipe turns the page rather than moving the map, as with the iOS back swipe. */
 const EDGE = 24;
 const TOP_EDGE = 44;
-/** How far above the usual bottom room the scroll bar sits (here, a little into it). Below it, above the tab bar, a swipe turns the page. */
+/** How far above the usual bottom room the scroll bar sits (here, a little into it). Below it, a swipe turns the page. */
 const SWIPE_ROOM = -8;
 /** A photo's longer side, before it grows or shrinks with its distance from the middle. */
 const SMALLEST = 60;
@@ -58,7 +58,7 @@ const TOP_SPACE = 40;
 const BOTTOM_SPACE_BELOW = 40 + 3 * 16 + 4;
 /** How far the map zooms in; it zooms out until every photo fits. */
 const MAX_ZOOM = 2.5;
-/** The scroll bar along the bottom, above the tab bar: the room its line takes, and the date above it; how thick its line is; and its handle's size. */
+/** The scroll bar along the bottom: the room its line takes, and the date above it; how thick its line is; and its handle's size. */
 const SCRUB_BAR = 36;
 const SCRUB_LABEL = 20;
 const SCRUB_ROOM = SCRUB_BAR + SCRUB_LABEL;
@@ -468,7 +468,7 @@ export function PhotoMap({ posts }: { posts: Post[] }) {
   const beforeTap = useSharedValue<{ x: number; y: number; zoom: number; moved: boolean; on: string } | null>(null);
   const view = { x, y, zoom };
 
-  // The middle of the screen, above the tab bar, which the map runs under.
+  // The middle of the screen, above the scroll bar, which the map runs under.
   const middle = size ? { x: size.width / 2, y: (size.height - insets.bottom - BOTTOM_SPACE - SWIPE_ROOM - SCRUB_ROOM) / 2 } : { x: 0, y: 0 };
   // Photos shrink back to their smallest by about a screen's width from the middle.
   const reach = size ? size.width * 0.8 : 1;

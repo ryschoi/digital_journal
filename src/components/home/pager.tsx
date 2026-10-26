@@ -21,10 +21,9 @@ export const usePagerGesture = () => useContext(PagerContext)?.gesture ?? null;
 const FLING = 500;
 
 /**
- * Turns the calendar's pages with a sideways swipe that starts anywhere on
- * it, wherever the pages' own swipe can't be had (the header, which isn't on
- * them, and the edges of the photo map, which keeps sideways drags for
- * itself). The pages follow the finger, then settle on the nearest, or the
+ * Turns the pages with a sideways swipe that starts anywhere on it, wherever
+ * the pages' own swipe can't be had (the calendar's header, which floats over
+ * them, and the edges of the photo map, which keeps sideways drags for itself). The pages follow the finger, then settle on the nearest, or the
  * next one along if the swipe was quick.
  */
 export function PageSwipe({ style, children }: { style?: StyleProp<ViewStyle>; children?: ReactNode }) {
