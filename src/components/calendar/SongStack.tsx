@@ -1,8 +1,15 @@
-import { Image } from 'expo-image';
-import * as Haptics from 'expo-haptics';
-import { BlurTargetView } from 'expo-blur';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text as RNText, View, type ViewInstance } from 'react-native';
+import { Image } from "expo-image";
+import * as Haptics from "expo-haptics";
+import { BlurTargetView } from "expo-blur";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text as RNText,
+  View,
+  type ViewInstance,
+} from "react-native";
 import Animated, {
   Extrapolation,
   FadeIn,
@@ -17,18 +24,17 @@ import Animated, {
   useDerivedValue,
   useSharedValue,
   type SharedValue,
-} from 'react-native-reanimated';
-import { scheduleOnUI } from 'react-native-worklets';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+} from "react-native-reanimated";
+import { scheduleOnUI } from "react-native-worklets";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { BOTTOM_SPACE, PAD, RADIUS } from '@/components/BoardHeader';
-import { Text } from '@/components/ui';
-import type { Post, SongPost } from '@/posts/types';
-import { useTheme } from '@/theme/useTheme';
+import { BOTTOM_SPACE, PAD, RADIUS } from "@/components/BoardHeader";
+import { Text } from "@/components/ui";
+import type { Post, SongPost } from "@/posts/types";
+import { useTheme } from "@/theme/useTheme";
 
-import { NoteBlur } from './NoteBlur';
-import { dateOf, SCRUB_ROOM, Scrubber } from './Scrubber';
-
+import { NoteBlur } from "./NoteBlur";
+import { dateOf, SCRUB_ROOM, Scrubber } from "./Scrubber";
 
 /** Each cover is the album art. */
 const COVER = 160;
@@ -48,7 +54,10 @@ const SCRUB_LOWER = 8;
  */
 const ANGLE = 30;
 const TURN = Math.cos((ANGLE * Math.PI) / 180);
-const AXIS = { x: Math.cos((ANGLE * Math.PI) / 180), y: -Math.sin((ANGLE * Math.PI) / 180) };
+const AXIS = {
+  x: Math.cos((ANGLE * Math.PI) / 180),
+  y: -Math.sin((ANGLE * Math.PI) / 180),
+};
 /** The front song stands apart, this far along the axis from its neighbours; the rest are packed tight. */
 const GAP = COVER * 0.75;
 const PACKED = 14;
@@ -58,7 +67,7 @@ const BEFORE = 8;
 
 /** How far along the axis a cover sits, `p` places from the front (negative: scrolled past, toward the bottom left). */
 function along(p: number) {
-  'worklet';
+  "worklet";
   const near = Math.min(Math.abs(p), 1);
   const far = Math.max(Math.abs(p) - 1, 0);
   return Math.sign(p) * (near * GAP + far * PACKED);
@@ -91,10 +100,15 @@ function StackedCover({
     const p = index - at.value;
     const d = along(p);
     return {
-      position: 'absolute',
+      position: "absolute",
       left: 0,
       top: 0,
-      opacity: interpolate(p, [-BEFORE - 2, -BEFORE, BEHIND, BEHIND + 2], [0, 1, 1, 0], Extrapolation.CLAMP),
+      opacity: interpolate(
+        p,
+        [-BEFORE - 2, -BEFORE, BEHIND, BEHIND + 2],
+        [0, 1, 1, 0],
+        Extrapolation.CLAMP,
+      ),
       transform: [
         // The covers live inside the scroll view, so they're held still against it.
         { translateY: scroll.value + front.y + d * AXIS.y },
@@ -105,15 +119,48 @@ function StackedCover({
     };
   });
   return (
-    <Animated.View style={[style, { boxShadow: shadow.high, borderRadius: RADIUS }]} >
+    <Animated.View
+      style={[style, { boxShadow: shadow.high, borderRadius: RADIUS }]}
+    >
       <Pressable
         onPress={onPress}
         accessibilityRole="button"
-        accessibilityLabel={isFront ? `${song.song.title}${song.song.artist ? `, ${song.song.artist}` : ''}` : undefined}
+        accessibilityLabel={
+          isFront
+            ? `${song.song.title}${song.song.artist ? `, ${song.song.artist}` : ""}`
+            : undefined
+        }
       >
-        <View style={{ width: COVER, height: COVER, borderRadius: RADIUS, overflow: 'hidden', borderCurve: 'continuous', backgroundColor: colors.widgetFill }}>
-          {song.song.artworkUrl ? <Image source={{ uri: song.song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} /> : null}
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: RADIUS, borderCurve: 'continuous', borderWidth: OUTLINE, borderColor: colors.coverOutline }]} />
+        <View
+          style={{
+            width: COVER,
+            height: COVER,
+            borderRadius: RADIUS,
+            overflow: "hidden",
+            borderCurve: "continuous",
+            backgroundColor: colors.widgetFill,
+          }}
+        >
+          {song.song.artworkUrl ? (
+            <Image
+              source={{ uri: song.song.artworkUrl }}
+              contentFit="cover"
+              style={StyleSheet.absoluteFill}
+              transition={150}
+            />
+          ) : null}
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderRadius: RADIUS,
+                borderCurve: "continuous",
+                borderWidth: OUTLINE,
+                borderColor: colors.coverOutline,
+              },
+            ]}
+          />
         </View>
       </Pressable>
     </Animated.View>
@@ -130,10 +177,15 @@ function StackedCover({
 export function SongStack({ posts }: { posts: Post[] }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(
+    null,
+  );
 
   // `posts` is newest first.
-  const songs = useMemo(() => posts.filter((p): p is Song => p.kind === 'song'), [posts]);
+  const songs = useMemo(
+    () => posts.filter((p): p is Song => p.kind === "song"),
+    [posts],
+  );
 
   const ref = useAnimatedRef<Animated.ScrollView>();
   const scroll = useSharedValue(0);
@@ -161,7 +213,11 @@ export function SongStack({ posts }: { posts: Post[] }) {
     void Haptics.selectionAsync();
   }
   useAnimatedReaction(
-    () => Math.min(Math.max(Math.round(at.value), 0), Math.max(songs.length - 1, 0)),
+    () =>
+      Math.min(
+        Math.max(Math.round(at.value), 0),
+        Math.max(songs.length - 1, 0),
+      ),
     (i, prev) => {
       if (prev !== null && i !== prev) runOnJS(frontChanged)(i);
     },
@@ -169,20 +225,24 @@ export function SongStack({ posts }: { posts: Post[] }) {
 
   function bringForward(i: number) {
     scheduleOnUI(() => {
-      'worklet';
+      "worklet";
       scrollTo(ref, 0, end - i * STEP, true);
     });
   }
 
   // The scroll bar along the bottom, from the oldest song (left) to the newest (right). Dragging it moves the covers along, and
   // they settle on the nearest song once it's let go. Out of the way while a note's open.
-  const along = useDerivedValue(() => (songs.length > 1 ? 1 - Math.min(1, Math.max(0, at.value / (songs.length - 1))) : 1));
+  const along = useDerivedValue(() =>
+    songs.length > 1
+      ? 1 - Math.min(1, Math.max(0, at.value / (songs.length - 1)))
+      : 1,
+  );
   const scrubTo = (a: number) => {
-    'worklet';
+    "worklet";
     scrollTo(ref, 0, end - (1 - a) * end, false);
   };
   const settle = () => {
-    'worklet';
+    "worklet";
     scrollTo(ref, 0, end - Math.round(at.value) * STEP, true);
   };
   const scrubHidden = useDerivedValue(() => noteOpen);
@@ -190,7 +250,14 @@ export function SongStack({ posts }: { posts: Post[] }) {
   if (songs.length === 0) {
     return (
       <View style={{ flex: 1 }}>
-        <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingTop: space[6] }}>
+        <Text
+          style={{
+            color: colors.onBoardMuted,
+            textAlign: "center",
+            paddingHorizontal: PAD,
+            paddingTop: space[6],
+          }}
+        >
           Songs you post will stack up here.
         </Text>
       </View>
@@ -198,13 +265,26 @@ export function SongStack({ posts }: { posts: Post[] }) {
   }
 
   // The front cover sits in the middle, with the stacks running off toward the corners on either side.
-  const front = size ? { x: size.width / 2 - COVER / 2, y: size.height * 0.55 - COVER / 2 + COVERS_LOWER } : { x: 0, y: 0 };
+  const front = size
+    ? {
+        x: size.width / 2 - COVER / 2,
+        y: size.height * 0.55 - COVER / 2 + COVERS_LOWER,
+      }
+    : { x: 0, y: 0 };
   const current = songs[Math.min(frontIndex, songs.length - 1)];
 
   return (
     <View style={{ flex: 1 }}>
-
-      <View style={{ flex: 1, marginBottom: insets.bottom + BOTTOM_SPACE + (songs.length > 1 ? SCRUB_ROOM + SCRUB_LOWER : 0) }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
+      <View
+        style={{
+          flex: 1,
+          marginBottom:
+            insets.bottom +
+            BOTTOM_SPACE +
+            (songs.length > 1 ? SCRUB_ROOM + SCRUB_LOWER : 0),
+        }}
+        onLayout={(e) => setSize(e.nativeEvent.layout)}
+      >
         {size ? (
           // On Android, the note's blur needs to know what's under it.
           <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
@@ -218,7 +298,9 @@ export function SongStack({ posts }: { posts: Post[] }) {
               showsVerticalScrollIndicator={false}
               snapToInterval={STEP}
               decelerationRate="fast"
-              contentContainerStyle={{ height: size.height + (songs.length - 1) * STEP }}
+              contentContainerStyle={{
+                height: size.height + (songs.length - 1) * STEP,
+              }}
             >
               {/* Oldest first, so newer covers are drawn over the ones behind them. */}
               {songs
@@ -233,7 +315,11 @@ export function SongStack({ posts }: { posts: Post[] }) {
                     at={at}
                     front={front}
                     isFront={index === frontIndex}
-                    onPress={() => (index === frontIndex ? void Linking.openURL(song.song.url) : bringForward(index))}
+                    onPress={() =>
+                      index === frontIndex
+                        ? void Linking.openURL(song.song.url)
+                        : bringForward(index)
+                    }
                   />
                 ))}
             </Animated.ScrollView>
@@ -242,24 +328,52 @@ export function SongStack({ posts }: { posts: Post[] }) {
 
         {/* While the note's open, the covers blur, and a tap anywhere else closes it rather than reaching them. */}
         {noteOpen ? (
-          <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(200)} style={StyleSheet.absoluteFill}>
+          <Animated.View
+            entering={FadeIn.duration(200)}
+            exiting={FadeOut.duration(200)}
+            style={StyleSheet.absoluteFill}
+          >
             <NoteBlur target={blurTarget} />
-            <Pressable onPress={() => setNoteOpen(false)} accessibilityRole="button" accessibilityLabel="Close note" style={StyleSheet.absoluteFill} />
+            <Pressable
+              onPress={() => setNoteOpen(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Close note"
+              style={StyleSheet.absoluteFill}
+            />
           </Animated.View>
         ) : null}
 
         {/* The front song's details and note, in the empty corner above the stack. */}
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[5], gap: 2 }}>
-          <RNText numberOfLines={2} style={[type.widgetText, { color: colors.onBoard }]}>
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: "absolute",
+            left: PAD,
+            right: PAD,
+            top: space[5],
+            gap: 2,
+          }}
+        >
+          <RNText
+            numberOfLines={2}
+            style={[type.widgetText, { color: colors.onBoard }]}
+          >
             {current.song.title}
           </RNText>
           {current.song.artist ? (
-            <RNText numberOfLines={1} style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
+            <RNText
+              numberOfLines={1}
+              style={[type.widgetCaption, { color: colors.onBoardMuted }]}
+            >
               {current.song.artist}
             </RNText>
           ) : null}
           <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
-            {new Date(current.createdAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}
+            {new Date(current.createdAt).toLocaleDateString(undefined, {
+              weekday: "short",
+              month: "short",
+              day: "numeric",
+            })}
           </RNText>
           {current.note?.trim() ? (
             // The note written with it, as under a post in the feed.
@@ -270,14 +384,28 @@ export function SongStack({ posts }: { posts: Post[] }) {
               accessibilityState={{ expanded: noteOpen }}
               style={{ marginTop: space[2] }}
             >
-              <RNText numberOfLines={noteOpen ? undefined : 2} style={[type.postCaption, { color: colors.onBoard }]}>
+              <RNText
+                numberOfLines={noteOpen ? undefined : 2}
+                style={[type.postCaption, { color: colors.onBoard }]}
+              >
                 {current.note.trim()}
               </RNText>
               {/* The whole note, unseen, to tell whether it's longer than two lines. */}
               <RNText
                 aria-hidden
-                onTextLayout={(e) => setNoteLong(e.nativeEvent.lines.length > 2)}
-                style={[type.postCaption, { position: 'absolute', left: 0, right: 0, top: 0, opacity: 0 }]}
+                onTextLayout={(e) =>
+                  setNoteLong(e.nativeEvent.lines.length > 2)
+                }
+                style={[
+                  type.postCaption,
+                  {
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    opacity: 0,
+                  },
+                ]}
                 pointerEvents="none"
               >
                 {current.note.trim()}
@@ -288,8 +416,22 @@ export function SongStack({ posts }: { posts: Post[] }) {
       </View>
 
       {size && songs.length > 1 ? (
-        <View style={{ position: 'absolute', left: PAD, right: PAD, bottom: insets.bottom + BOTTOM_SPACE - SCRUB_LOWER }}>
-          <Scrubber along={along} scrubTo={scrubTo} label={dateOf(current.createdAt)} width={size.width - PAD * 2} hidden={scrubHidden} onFinalize={settle} />
+        <View
+          style={{
+            position: "absolute",
+            left: PAD,
+            right: PAD,
+            bottom: insets.bottom + BOTTOM_SPACE - SCRUB_LOWER,
+          }}
+        >
+          <Scrubber
+            along={along}
+            scrubTo={scrubTo}
+            label={dateOf(current.createdAt)}
+            width={size.width - PAD * 2}
+            hidden={scrubHidden}
+            onFinalize={settle}
+          />
         </View>
       ) : null}
     </View>

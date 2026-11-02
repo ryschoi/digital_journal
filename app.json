@@ -37,7 +37,8 @@
           "cameraPermission": "Take photos to add to your journal.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "scheme": "journal",
     "experiments": {

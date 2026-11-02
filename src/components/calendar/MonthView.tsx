@@ -1,15 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Text as RNText, useWindowDimensions, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  FlatList,
+  Text as RNText,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { BOTTOM_SPACE, PAD } from '@/components/BoardHeader';
-import { useHome } from '@/components/home/Home';
-import { Text } from '@/components/ui';
-import { parseDayKey, type Day } from '@/posts/days';
-import { useTheme } from '@/theme/useTheme';
+import { BOTTOM_SPACE, PAD } from "@/components/BoardHeader";
+import { useHome } from "@/components/home/Home";
+import { Text } from "@/components/ui";
+import { parseDayKey, type Day } from "@/posts/days";
+import { useTheme } from "@/theme/useTheme";
 
-import { FooterBackdrop } from './FooterBackdrop';
-import { COLUMNS, MonthGrid, Weekdays } from './MonthGrid';
+import { FooterBackdrop } from "./FooterBackdrop";
+import { COLUMNS, MonthGrid, Weekdays } from "./MonthGrid";
 
 export type Month = { year: number; month: number };
 
@@ -25,14 +30,18 @@ function monthsSince(earliest: string | undefined): Month[] {
   // TEMP: start from September 2026 to preview several months. Revert to `earliest ? parseDayKey(earliest) : now`.
   const start = new Date(2026, 8, 1);
   const months: Month[] = [];
-  for (let d = new Date(start.getFullYear(), start.getMonth(), 1); d <= now; d.setMonth(d.getMonth() + 1)) {
+  for (
+    let d = new Date(start.getFullYear(), start.getMonth(), 1);
+    d <= now;
+    d.setMonth(d.getMonth() + 1)
+  ) {
     months.push({ year: d.getFullYear(), month: d.getMonth() });
   }
   return months.reverse();
 }
 
 /** For now; later, the person's own. */
-const NAME = 'Rebecca Choi';
+const NAME = "Rebecca Choi";
 /** Hidden for now. */
 const SHOW_NAME = false;
 const SHOW_BACKDROP = false;
@@ -45,7 +54,15 @@ const VIEWABILITY = { viewAreaCoveragePercentThreshold: 50 };
  * month; scroll up to go back. `onMonth` hears which month fills the window as
  * it scrolls. Once it's no longer `active` (another page is showing), it goes back to this month.
  */
-export function MonthView({ days, active, onMonth }: { days: Day[]; active: boolean; onMonth: (month: Month | null) => void }) {
+export function MonthView({
+  days,
+  active,
+  onMonth,
+}: {
+  days: Day[];
+  active: boolean;
+  onMonth: (month: Month | null) => void;
+}) {
   const { colors, space, type } = useTheme();
   const { openDay } = useHome();
   const insets = useSafeAreaInsets();
@@ -55,9 +72,13 @@ export function MonthView({ days, active, onMonth }: { days: Day[]; active: bool
   // once took above it (so it stays the size it was), and never shorter than a whole five-week month (its days are square). The
   // footer gets what's left.
   const [page, setPage] = useState(0);
-  const monthHeight = WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[6];
+  const monthHeight =
+    WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[6];
   const above = LABEL_HEIGHT + space[5] + WEEKDAYS_HEIGHT + space[2];
-  const windowHeight = Math.max(monthHeight, (page * 2) / 3 - above - insets.bottom - BOTTOM_SPACE);
+  const windowHeight = Math.max(
+    monthHeight,
+    (page * 2) / 3 - above - insets.bottom - BOTTOM_SPACE,
+  );
 
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
   // `days` is newest first.
@@ -66,8 +87,15 @@ export function MonthView({ days, active, onMonth }: { days: Day[]; active: bool
   // The month that fills most of the window, for the header. Between two, the earlier one, as it's the one being scrolled to.
   const list = useRef<FlatList<Month>>(null);
   const viewable = useCallback(
-    ({ viewableItems }: { viewableItems: { item: Month; index?: number | null }[] }) => {
-      const top = viewableItems.reduce<{ item: Month; index?: number | null } | null>((a, b) => ((b.index ?? -1) > (a?.index ?? -1) ? b : a), null);
+    ({
+      viewableItems,
+    }: {
+      viewableItems: { item: Month; index?: number | null }[];
+    }) => {
+      const top = viewableItems.reduce<{
+        item: Month;
+        index?: number | null;
+      } | null>((a, b) => ((b.index ?? -1) > (a?.index ?? -1) ? b : a), null);
       if (top) onMonth(top.item);
     },
     [onMonth],
@@ -79,10 +107,15 @@ export function MonthView({ days, active, onMonth }: { days: Day[]; active: bool
   }, [active, onMonth]);
 
   return (
-    <View style={{ flex: 1 }} onLayout={(e) => setPage(e.nativeEvent.layout.height)}>
+    <View
+      style={{ flex: 1 }}
+      onLayout={(e) => setPage(e.nativeEvent.layout.height)}
+    >
       <View style={{ paddingTop: space[5] }}>
         {/* Shown once, above every month. */}
-        <View style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[2] }}>
+        <View
+          style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[2] }}
+        >
           <Weekdays width={gridWidth} />
         </View>
 
@@ -97,14 +130,32 @@ export function MonthView({ days, active, onMonth }: { days: Day[]; active: bool
             data={months}
             keyExtractor={(m) => `${m.year}-${m.month}`}
             renderItem={({ item }) => (
-              <View style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[6] }}>
-                <MonthGrid year={item.year} month={item.month} width={gridWidth} days={byDay} onOpen={openDay} />
+              <View
+                style={{
+                  paddingHorizontal: PAD - space[2],
+                  paddingBottom: space[6],
+                }}
+              >
+                <MonthGrid
+                  year={item.year}
+                  month={item.month}
+                  width={gridWidth}
+                  days={byDay}
+                  onOpen={openDay}
+                />
               </View>
             )}
           />
 
           {days.length === 0 ? (
-            <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingBottom: space[5] }}>
+            <Text
+              style={{
+                color: colors.onBoardMuted,
+                textAlign: "center",
+                paddingHorizontal: PAD,
+                paddingBottom: space[5],
+              }}
+            >
               Days you post on will collect here. Only you can see them.
             </Text>
           ) : null}
@@ -114,8 +165,20 @@ export function MonthView({ days, active, onMonth }: { days: Day[]; active: bool
       {/* The footer, for your name and account details, down to the bottom of the screen. */}
       <View style={{ flex: 1 }}>
         {SHOW_BACKDROP ? <FooterBackdrop /> : null}
-        <View style={{ flex: 1, justifyContent: 'flex-end', paddingHorizontal: PAD, paddingBottom: space[4], marginBottom: insets.bottom }}>
-          {SHOW_NAME ? <RNText style={[type.profileName, { color: colors.onBoard }]}>{NAME}</RNText> : null}
+        <View
+          style={{
+            flex: 1,
+            justifyContent: "flex-end",
+            paddingHorizontal: PAD,
+            paddingBottom: space[4],
+            marginBottom: insets.bottom,
+          }}
+        >
+          {SHOW_NAME ? (
+            <RNText style={[type.profileName, { color: colors.onBoard }]}>
+              {NAME}
+            </RNText>
+          ) : null}
         </View>
       </View>
     </View>
