@@ -1,0 +1,113 @@
+import { router } from 'expo-router';
+import { useMemo } from 'react';
+import { ActionSheetIOS, Alert, Platform, Pressable, Text as RNText, useWindowDimensions, View } from 'react-native';
+
+import { PAD, RADIUS } from '@/components/BoardHeader';
+import { createCollection, deleteCollection, renameCollection } from '@/posts/posts';
+import type { Collection, Post } from '@/posts/types';
+import { useTheme } from '@/theme/useTheme';
+
+import { Icon } from '../feed/Icon';
+import { CollectionCover, postsIn } from './CollectionCover';
+import { useNamePrompt } from './useNamePrompt';
+
+const COLUMNS = 2;
+
+function confirmDelete(name: string, onConfirm: () => void) {
+  const message = 'The posts in it stay in your journal.';
+  if (Platform.OS === 'web') {
+    if (window.confirm(`Delete “${name}”? ${message}`)) onConfirm();
+    return;
+  }
+  Alert.alert(`Delete “${name}”?`, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Delete', style: 'destructive', onPress: onConfirm },
+  ]);
+}
+
+/**
+ * Your collections, two to a row under the calendar: each one's cover, name and how many posts are in it. Tap one to open
+ * it; hold it to rename or delete it. The last square starts a new one; posts are added to them from a post's menu.
+ */
+export function CollectionGrid({ collections, posts }: { collections: Collection[]; posts: Post[] }) {
+  const { colors, space, type } = useTheme();
+  const { width } = useWindowDimensions();
+  const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
+  const { ask, prompt } = useNamePrompt();
+  const gap = space[4];
+  const size = (width - PAD * 2 - gap * (COLUMNS - 1)) / COLUMNS;
+
+  const newCollection = () => ask({ title: 'New Collection', initial: '', done: 'Add', then: (name) => void createCollection(name) });
+  const manage = (c: Collection) => {
+    const rename = () => ask({ title: 'Rename Collection', initial: c.name, done: 'Save', then: (name) => void renameCollection(c.id, name) });
+    const remove = () => confirmDelete(c.name, () => void deleteCollection(c.id));
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions({ title: c.name, options: ['Rename', 'Delete', 'Cancel'], destructiveButtonIndex: 1, cancelButtonIndex: 2 }, (i) => {
+        if (i === 0) rename();
+        if (i === 1) remove();
+      });
+      return;
+    }
+    Alert.alert(c.name, undefined, [
+      { text: 'Rename', onPress: rename },
+      { text: 'Delete', style: 'destructive', onPress: remove },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
+  return (
+    <View style={{ paddingHorizontal: PAD, gap: space[4] }}>
+      <RNText style={[type.boardDateStrong, { color: colors.onBoard }]}>Collections</RNText>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
+        {collections.map((c) => {
+          const inIt = postsIn(c, byId);
+          return (
+            <Pressable
+              key={c.id}
+              onPress={() => router.push({ pathname: '/collection/[id]', params: { id: c.id } })}
+              onLongPress={() => manage(c)}
+              delayLongPress={350}
+              accessibilityRole="button"
+              accessibilityLabel={`${c.name}, ${inIt.length} ${inIt.length === 1 ? 'post' : 'posts'}`}
+              style={({ pressed }) => ({ width: size, gap: space[2], opacity: pressed ? 0.7 : 1 })}
+            >
+              <CollectionCover posts={inIt} size={size} radius={RADIUS} />
+              <View style={{ gap: 2 }}>
+                <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
+                  {c.name}
+                </RNText>
+                <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
+                  {inIt.length} {inIt.length === 1 ? 'post' : 'posts'}
+                </RNText>
+              </View>
+            </Pressable>
+          );
+        })}
+        <Pressable
+          onPress={newCollection}
+          accessibilityRole="button"
+          accessibilityLabel="New collection"
+          style={({ pressed }) => ({ width: size, gap: space[2], opacity: pressed ? 0.7 : 1 })}
+        >
+          <View
+            style={{
+              width: size,
+              height: size,
+              borderRadius: RADIUS,
+              borderCurve: 'continuous',
+              borderWidth: 1,
+              borderStyle: 'dashed',
+              borderColor: colors.onBoardMuted,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Icon ios="plus" material="add" size={24} color={colors.onBoardMuted} />
+          </View>
+          <RNText style={[type.widgetText, { color: colors.onBoardMuted }]}>New Collection</RNText>
+        </Pressable>
+      </View>
+      {prompt}
+    </View>
+  );
+}

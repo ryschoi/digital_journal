@@ -49,3 +49,10 @@ export function contentOf(p: Post): PostContent {
   if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note, size: p.size };
   return { kind: 'photo', photos: p.photos, note: p.note, location: p.location };
 }
+
+/**
+ * A collection: posts gathered under a name, as many as you like, a post in as many as you like. It's an entry of its own
+ * holding its posts' ids (not the posts), encrypted like a post, so the server can't tell it from one.
+ */
+export type CollectionContent = { kind: 'collection'; name: string; postIds: string[] };
+export type Collection = CollectionContent & { id: string; createdAt: number; updatedAt: number };

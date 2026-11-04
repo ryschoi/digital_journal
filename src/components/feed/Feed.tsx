@@ -10,8 +10,10 @@ import { dayKey, parseDayKey } from '@/posts/days';
 import { pickPhotos, takePhoto } from '@/posts/photo';
 import { createPost, deletePost, updatePost } from '@/posts/posts';
 import type { SongInfo } from '@/posts/song';
-import { contentOf, type Post, type PostContent } from '@/posts/types';
+import { contentOf, type Collection, type Post, type PostContent } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
+
+import { CollectionPicker } from '@/components/collections/CollectionPicker';
 
 import { AddFan, NEW_POST_GAP, type AddOption } from './AddFan';
 import { Composer, type Draft } from './Composer';
@@ -39,14 +41,15 @@ function confirmDelete(onConfirm: () => void) {
   ]);
 }
 
-/** A post's menu: a song's cover size, then Edit and Delete. */
-function postChoices(p: Post, onChange: (content: PostContent) => void, onEdit: () => void, onDelete: () => void): PostChoices {
+/** A post's menu: a song's cover size, then Add to Collection, Edit and Delete. */
+function postChoices(p: Post, onChange: (content: PostContent) => void, onCollect: () => void, onEdit: () => void, onDelete: () => void): PostChoices {
   return {
     cover:
       p.kind === 'song'
         ? { size: p.size ?? 'default', onChange: (size) => onChange({ kind: 'song', song: p.song, note: p.note, size: size === 'large' ? 'large' : undefined }) }
         : undefined,
     actions: [
+      { label: 'Add to Collection', systemImage: 'rectangle.stack.badge.plus', materialIcon: 'library_add', onPress: onCollect },
       { label: 'Edit', systemImage: 'pencil', materialIcon: 'edit', onPress: onEdit },
       { label: 'Delete', systemImage: 'trash', materialIcon: 'delete', destructive: true, onPress: onDelete },
     ],
@@ -61,7 +64,7 @@ type Row = { post: Post; day: string; firstOfDay: boolean };
  * can post; a post's ⋮ (or holding it) opens its menu. `focus` scrolls to a day (from
  * the calendar), or the nearest day before it with posts.
  */
-export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n: number } | null }) {
+export function Feed({ posts, collections, focus }: { posts: Post[]; collections: Collection[]; focus: { day: string; n: number } | null }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -74,6 +77,8 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
   const [draft, setDraft] = useState<Draft | null>(null);
   // Android and web ask for a song link in a sheet; iOS uses the system prompt.
   const [songSheet, setSongSheet] = useState(false);
+  // The post whose collections are being picked.
+  const [collecting, setCollecting] = useState<Post | null>(null);
   // The fan spins with a sideways swipe, so the pages stay put while it's open.
   useHomeLock(fanOpen);
 
@@ -142,6 +147,7 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
     postChoices(
       p,
       (content) => post({ id: p.id, content }),
+      () => setCollecting(p),
       () => setDraft({ id: p.id, content: contentOf(p) }),
       () => confirmDelete(() => void deletePost(p.id)),
     );
@@ -212,6 +218,8 @@ export function Feed({ posts, focus }: { posts: Post[]; focus: { day: string; n:
       </View>
 
       <Composer draft={draft} onPost={post} onClose={() => setDraft(null)} />
+
+      <CollectionPicker post={collecting} posts={posts} collections={collections} onClose={() => setCollecting(null)} />
 
       <SongSheet
         visible={songSheet}

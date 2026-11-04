@@ -26,6 +26,8 @@ export default function AppLayout() {
           ),
         }}
       />
+      {/* A collection, the whole screen, pushed over the pages; it draws its own header, with a back arrow (and the iOS back swipe). */}
+      <Stack.Screen name="collection/[id]" options={{ headerShown: false }} />
     </Stack>
   );
 }

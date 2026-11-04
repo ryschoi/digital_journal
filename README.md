@@ -64,7 +64,7 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
 | signed out | `(auth)/sign-in`, `(auth)/sign-up` |
 | just signed up | `recovery-phrase` |
 | signed in, key not on this device | `unlock` |
-| ready | `(app)/index`: the feed and the calendar side by side, swiped between (`src/components/home/Home.tsx`); `settings` as a modal |
+| ready | `(app)/index`: the feed and the profile (calendar, then collections) side by side, swiped between (`src/components/home/Home.tsx`); `settings` as a modal; `collection/[id]` pushed full screen |
 
 ### Design system: Quiet Ground (`styles/`, `src/theme/`)
 - `styles/tokens.css` is the **single source of truth**. The full reference is `docs/design-system.html`; open it in a browser.
@@ -83,6 +83,7 @@ Expo Router. Which screens are reachable depends on the auth state (`src/auth/Au
 - A post's date is its entry's `created_at`, which the server keeps as first written, so posts can't be moved to another day. The feed groups them by day in the device's time zone.
 - The feed (`Feed.tsx`) is the main page: posts newest first, one after another, scrolling under a blurred header that shows the day at the top. "+" fans out Note / Song / Photo / Camera, then a sheet (`Composer.tsx`) to write the note and post. Every post ends with a caption (its words, the time, and ⋮ to edit or delete; holding the post does the same). Song posts pick a small or large cover.
 - Entries from before posts are turned into posts the first time they're read (`src/posts/legacy.ts`, unit tested): each day board's notes, photos and songs become posts on that day, in the order the board read, and title + body entries become a note. Stamps and captions are dropped. The posts' ids are derived from the old entry's id with an HMAC keyed by the master key, so two devices converting the same entry make the same posts.
+- **Collections** (`src/components/collections/`) gather posts under a name; a post can be in any number of them. Each collection is an entry of its own whose encrypted blob is `{ kind: 'collection', name, postIds }` (`src/posts/types.ts`), so the server can't tell it from a post and needs no changes. Posts are added from a post's menu (Add to Collection); a deleted post's id stays in its collections and is skipped when shown. The profile page (where the calendar was, `src/components/profile/Profile.tsx`) shows the calendar with the collections under it; a collection opens full screen (`src/app/(app)/collection/[id].tsx`), its posts scattered on the same map as the Photos page (`PostMap` in `PhotoMap.tsx`), songs' covers and notes' words included; holding one takes it out.
 - Photos are resized to at most 1200px JPEG and stored base64 inside the post. Moving photos to separate encrypted attachments is listed below.
 
 ## Not built yet

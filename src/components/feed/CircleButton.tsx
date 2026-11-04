@@ -1,0 +1,14 @@
+import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
+
+import { useTheme } from '@/theme/useTheme';
+
+import { GlassButton } from './Glass';
+import { Icon } from './Icon';
+
+export type CircleButtonProps = { systemImage: SFSymbol; materialIcon: AndroidSymbol; label: string; onPress: () => void };
+
+/** A round frosted button with a symbol. iOS uses the system's glass button, as on a sheet's toolbar (CircleButton.ios.tsx). */
+export function CircleButton({ systemImage, materialIcon, label, onPress }: CircleButtonProps) {
+  const { colors } = useTheme();
+  return <GlassButton icon={<Icon ios={systemImage} material={materialIcon} size={16} color={colors.onBoard} />} onPress={onPress} accessibilityLabel={label} />;
+}

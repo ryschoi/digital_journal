@@ -34,7 +34,8 @@ const WIDEST = 1.91;
 export const photoHeight = (photo: Photo, width: number) =>
   width / Math.min(Math.max(photo.width / photo.height, TALLEST), WIDEST);
 
-const uri = (p: Photo) => `data:image/jpeg;base64,${p.jpeg}`;
+export const photoUri = (p: Photo) => `data:image/jpeg;base64,${p.jpeg}`;
+const uri = photoUri;
 
 /** Room between photos as they're swiped past. */
 const PHOTO_GAP = 8;

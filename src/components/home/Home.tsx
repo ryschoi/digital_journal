@@ -5,12 +5,13 @@ import Animated, { runOnJS, useAnimatedRef, useAnimatedScrollHandler, useSharedV
 
 import { useHeaderHeight } from '@/components/BoardHeader';
 import { CalendarHeader } from '@/components/calendar/CalendarHeader';
-import { MonthView, type Month } from '@/components/calendar/MonthView';
+import type { Month } from '@/components/calendar/MonthView';
 import { PhotoMap } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
 import { Feed } from '@/components/feed/Feed';
+import { Profile } from '@/components/profile/Profile';
 import { byDay } from '@/posts/days';
-import { usePosts } from '@/posts/usePosts';
+import { useJournal } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
 
 import { PagerContext } from './pager';
@@ -37,7 +38,7 @@ export function useHomeLock(locked: boolean) {
 
 const FEED = 0;
 const CALENDAR = 1;
-/** The calendar's pages, after the feed: the calendar, every song, every photo. */
+/** The calendar's pages, after the feed: your profile (the calendar, then your collections), every song, every photo. */
 const CALENDAR_PAGES = 3;
 
 /**
@@ -50,7 +51,7 @@ export function Home() {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const headerHeight = useHeaderHeight();
-  const { posts } = usePosts();
+  const { posts, collections } = useJournal();
   const days = useMemo(() => byDay(posts), [posts]);
   // The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again.
   const [focus, setFocus] = useState<{ day: string; n: number } | null>(null);
@@ -108,11 +109,11 @@ export function Home() {
               style={{ flex: 1 }}
             >
               <View style={{ width }}>
-                <Feed posts={posts} focus={focus} />
+                <Feed posts={posts} collections={collections} focus={focus} />
               </View>
               {/* The calendar's pages start under their header. */}
               <View style={{ width, paddingTop: headerHeight }}>
-                <MonthView days={days} active={page === CALENDAR} onMonth={setMonth} />
+                <Profile days={days} posts={posts} collections={collections} active={page === CALENDAR} onMonth={setMonth} />
               </View>
               <View style={{ width, paddingTop: headerHeight }}>
                 <SongStack posts={posts} />

@@ -1,28 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
-  FlatList,
-  Text as RNText,
+  ScrollView,
   useWindowDimensions,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ScrollViewInstance,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { BOTTOM_SPACE, PAD } from "@/components/BoardHeader";
+import { PAD } from "@/components/BoardHeader";
 import { useHome } from "@/components/home/Home";
 import { Text } from "@/components/ui";
 import { parseDayKey, type Day } from "@/posts/days";
 import { useTheme } from "@/theme/useTheme";
 
-import { FooterBackdrop } from "./FooterBackdrop";
 import { COLUMNS, MonthGrid, Weekdays } from "./MonthGrid";
 
 export type Month = { year: number; month: number };
 
 /** Weeks of a month that always show at once, without scrolling. */
 const WEEKS = 5;
-/** The room a month's name once took above the calendar, and the weekdays' line height. */
-const LABEL_HEIGHT = 24;
-const WEEKDAYS_HEIGHT = 14;
 
 /** Every month from the earliest post up to this one, newest first. */
 function monthsSince(earliest: string | undefined): Month[] {
@@ -40,18 +37,13 @@ function monthsSince(earliest: string | undefined): Month[] {
   return months.reverse();
 }
 
-/** For now; later, the person's own. */
-const NAME = "Rebecca Choi";
-/** Hidden for now. */
-const SHOW_NAME = false;
-const SHOW_BACKDROP = false;
-/** A month counts as in the window once it covers half of it. */
-const VIEWABILITY = { viewAreaCoveragePercentThreshold: 50 };
+/** Turned upside down, so the newest month is at the bottom where it opens (as an inverted list does). */
+const FLIPPED = { transform: [{ scaleY: -1 }] };
 
 /**
- * All days, months stacked top to bottom and scrolling freely in a window
- * right under the header, with room below for the footer. Opens on this
- * month; scroll up to go back. `onMonth` hears which month fills the window as
+ * All days, months stacked top to bottom and scrolling freely in a window one
+ * month tall, at the top of the profile (collections are under it). Opens on this
+ * month; scroll up inside it to go back. `onMonth` hears which month fills the window as
  * it scrolls. Once it's no longer `active` (another page is showing), it goes back to this month.
  */
 export function MonthView({
@@ -63,54 +55,53 @@ export function MonthView({
   active: boolean;
   onMonth: (month: Month | null) => void;
 }) {
-  const { colors, space, type } = useTheme();
+  const { colors, space } = useTheme();
   const { openDay } = useHome();
-  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const gridWidth = width - (PAD - space[2]) * 2;
-  // The window is as tall as two-thirds of the page, less the weekdays above it, the room at the bottom, and the room a month's name
-  // once took above it (so it stays the size it was), and never shorter than a whole five-week month (its days are square). The
-  // footer gets what's left.
-  const [page, setPage] = useState(0);
-  const monthHeight =
-    WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[6];
-  const above = LABEL_HEIGHT + space[5] + WEEKDAYS_HEIGHT + space[2];
-  const windowHeight = Math.max(
-    monthHeight,
-    (page * 2) / 3 - above - insets.bottom - BOTTOM_SPACE,
-  );
+  // The window is as tall as a whole five-week month (its days are square), and the room under it.
+  const windowHeight =
+    WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[5];
 
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
   // `days` is newest first.
   const months = useMemo(() => monthsSince(days.at(-1)?.day), [days]);
 
   // The month that fills most of the window, for the header. Between two, the earlier one, as it's the one being scrolled to.
-  const list = useRef<FlatList<Month>>(null);
-  const viewable = useCallback(
-    ({
-      viewableItems,
-    }: {
-      viewableItems: { item: Month; index?: number | null }[];
-    }) => {
-      const top = viewableItems.reduce<{
-        item: Month;
-        index?: number | null;
-      } | null>((a, b) => ((b.index ?? -1) > (a?.index ?? -1) ? b : a), null);
-      if (top) onMonth(top.item);
-    },
-    [onMonth],
-  );
+  // Months are laid out newest first from the bottom (flipped), so offsets count up from the bottom too. They're a plain scroll
+  // view, not a list, since the profile around them scrolls too; there are only as many as months you've posted in.
+  const list = useRef<ScrollViewInstance>(null);
+  const frames = useRef(new Map<number, { y: number; height: number }>());
+  const shownMonth = useRef<number | null>(null);
+  const pick = (offset: number) => {
+    let best = -1;
+    let most = 0;
+    frames.current.forEach(({ y, height }, i) => {
+      const covered =
+        Math.min(y + height, offset + windowHeight) - Math.max(y, offset);
+      if (
+        covered > most + 0.5 ||
+        (Math.abs(covered - most) <= 0.5 && i > best)
+      ) {
+        best = i;
+        most = covered;
+      }
+    });
+    if (best < 0 || best === shownMonth.current || !months[best]) return;
+    shownMonth.current = best;
+    onMonth(months[best]);
+  };
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) =>
+    pick(e.nativeEvent.contentOffset.y);
   useEffect(() => {
     if (active) return;
-    list.current?.scrollToOffset({ offset: 0, animated: false });
+    list.current?.scrollTo({ y: 0, animated: false });
+    shownMonth.current = null;
     onMonth(null);
   }, [active, onMonth]);
 
   return (
-    <View
-      style={{ flex: 1 }}
-      onLayout={(e) => setPage(e.nativeEvent.layout.height)}
-    >
+    <View>
       <View style={{ paddingTop: space[5] }}>
         {/* Shown once, above every month. */}
         <View
@@ -120,21 +111,26 @@ export function MonthView({
         </View>
 
         <View style={{ height: windowHeight }}>
-          <FlatList
+          <ScrollView
             ref={list}
-            onViewableItemsChanged={viewable}
-            viewabilityConfig={VIEWABILITY}
-            // Inverted, so it opens on this month at the bottom without measuring every month first.
-            inverted
+            style={FLIPPED}
+            onScroll={onScroll}
+            scrollEventThrottle={32}
+            // Inside the profile's own scrolling.
+            nestedScrollEnabled
             showsVerticalScrollIndicator={false}
-            data={months}
-            keyExtractor={(m) => `${m.year}-${m.month}`}
-            renderItem={({ item }) => (
+          >
+            {months.map((item, i) => (
               <View
-                style={{
-                  paddingHorizontal: PAD - space[2],
-                  paddingBottom: space[6],
-                }}
+                key={`${item.year}-${item.month}`}
+                onLayout={(e) => frames.current.set(i, e.nativeEvent.layout)}
+                style={[
+                  FLIPPED,
+                  {
+                    paddingHorizontal: PAD - space[2],
+                    paddingBottom: space[6],
+                  },
+                ]}
               >
                 <MonthGrid
                   year={item.year}
@@ -144,8 +140,8 @@ export function MonthView({
                   onOpen={openDay}
                 />
               </View>
-            )}
-          />
+            ))}
+          </ScrollView>
 
           {days.length === 0 ? (
             <Text
@@ -158,26 +154,6 @@ export function MonthView({
             >
               Days you post on will collect here. Only you can see them.
             </Text>
-          ) : null}
-        </View>
-      </View>
-
-      {/* The footer, for your name and account details, down to the bottom of the screen. */}
-      <View style={{ flex: 1 }}>
-        {SHOW_BACKDROP ? <FooterBackdrop /> : null}
-        <View
-          style={{
-            flex: 1,
-            justifyContent: "flex-end",
-            paddingHorizontal: PAD,
-            paddingBottom: space[4],
-            marginBottom: insets.bottom,
-          }}
-        >
-          {SHOW_NAME ? (
-            <RNText style={[type.profileName, { color: colors.onBoard }]}>
-              {NAME}
-            </RNText>
           ) : null}
         </View>
       </View>

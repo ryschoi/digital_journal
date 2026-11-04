@@ -1,29 +1,53 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 import { syncEngine } from '../sync/syncEngine';
-import { listPosts } from './posts';
-import type { Post } from './types';
+import { listJournal } from './posts';
+import type { Collection, Post } from './types';
 
-/** Decrypted posts from the local store, newest first. Reloads on local writes and on sync pulls. */
-export function usePosts() {
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [loading, setLoading] = useState(true);
+type Journal = { posts: Post[]; collections: Collection[] };
 
-  useEffect(() => {
-    let active = true;
-    const load = () =>
-      listPosts().then((p) => {
-        if (!active) return;
-        setPosts(p);
-        setLoading(false);
-      });
-    void load();
-    const unsubscribe = syncEngine.subscribeChanges(() => void load());
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
+/**
+ * One copy of the decrypted journal, shared by every screen that shows it (the pages, a collection's sheet), so posts are
+ * decrypted once per change, not once per screen. Dropped once nothing shows it (say, on signing out).
+ */
+let current: Journal | null = null;
+const listeners = new Set<() => void>();
+let unsubscribe: (() => void) | null = null;
+let loads = 0;
 
-  return { posts, loading };
+function load() {
+  const n = ++loads;
+  void listJournal().then((j) => {
+    // A newer load has started since, or nothing's showing it any more.
+    if (n !== loads || !unsubscribe) return;
+    current = j;
+    listeners.forEach((l) => l());
+  });
 }
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  if (!unsubscribe) {
+    unsubscribe = syncEngine.subscribeChanges(load);
+    load();
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      unsubscribe?.();
+      unsubscribe = null;
+      current = null;
+    }
+  };
+}
+
+const snapshot = () => current;
+
+/** Decrypted posts and collections from the local store, newest first. Reloads on local writes and on sync pulls. */
+export function useJournal() {
+  const journal = useSyncExternalStore(subscribe, snapshot);
+  return { posts: journal?.posts ?? [], collections: journal?.collections ?? [], loading: journal === null };
+}
+
+/** Decrypted posts from the local store, newest first. */
+export const usePosts = useJournal;
