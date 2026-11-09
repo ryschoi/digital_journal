@@ -1,23 +1,23 @@
 import { Image } from 'expo-image';
 import { Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 
-import { dayKey, type EntryContent } from '@/entries/entries';
+import { dayKey, type Day } from '@/posts/days';
+import { textOf, type Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
-import type { Widget } from '@/widgets/types';
 
 /** A week per row. */
 export const COLUMNS = 7;
 
-/** What a day shows in the grid: its first photo, else its first song's artwork, else a note's opening words. */
+/** What a day shows in the grid: its newest photo, else its newest song's artwork, else some words from a post. */
 type Cover = { image: string } | { text: string } | { song: true };
 
-function cover(widgets: Widget[]): Cover | null {
-  const photo = widgets.find((w) => (w.kind === 'photo' || w.kind === 'stamp') && w.jpeg);
-  if (photo && (photo.kind === 'photo' || photo.kind === 'stamp')) return { image: `data:image/jpeg;base64,${photo.jpeg}` };
-  const song = widgets.find((w) => w.kind === 'spotify');
-  if (song?.kind === 'spotify' && song.artworkUrl) return { image: song.artworkUrl };
-  const note = widgets.find((w) => (w.kind === 'note' || w.kind === 'caption') && w.text.trim());
-  if (note && (note.kind === 'note' || note.kind === 'caption')) return { text: note.text.trim() };
+function cover(posts: Post[]): Cover | null {
+  const photo = posts.find((p) => p.kind === 'photo');
+  if (photo?.kind === 'photo') return { image: `data:image/jpeg;base64,${photo.photos[0].jpeg}` };
+  const song = posts.find((p) => p.kind === 'song');
+  if (song?.kind === 'song' && song.song.artworkUrl) return { image: song.song.artworkUrl };
+  const words = posts.map((p) => textOf(p).trim()).find(Boolean);
+  if (words) return { text: words };
   return song ? { song: true } : null;
 }
 
@@ -27,8 +27,22 @@ const NUMBER = { fontSize: 16, lineHeight: 20 };
 /** Weekday initials, Sunday first, in the device's language. */
 const WEEKDAYS = Array.from({ length: 7 }, (_, i) => new Date(2026, 0, 4 + i).toLocaleDateString(undefined, { weekday: 'narrow' }));
 
+/** The weekday initials, Sunday first, to sit over the months' columns. */
+export function Weekdays({ width }: { width: number }) {
+  const { colors, type } = useTheme();
+  return (
+    <View style={{ width, flexDirection: 'row' }}>
+      {WEEKDAYS.map((d, i) => (
+        <RNText key={i} style={[type.widgetCaption, { flex: 1, textAlign: 'center', color: colors.onBoardMuted }]}>
+          {d}
+        </RNText>
+      ))}
+    </View>
+  );
+}
+
 /**
- * One month as a calendar, a week per row, Sunday first. Days with an entry
+ * One month as a calendar, a week per row, Sunday first (see `Weekdays`). Days with posts
  * show a cover with the date on top; the rest are dots, fading out past today.
  */
 export function MonthGrid({
@@ -42,7 +56,7 @@ export function MonthGrid({
   /** 0-based, as in `Date`. */
   month: number;
   width: number;
-  days: Map<string, EntryContent>;
+  days: Map<string, Day>;
   onOpen: (day: string) => void;
 }) {
   const { colors, radius, shadow, space, type } = useTheme();
@@ -62,20 +76,13 @@ export function MonthGrid({
 
   return (
     <View style={{ width, gap: space[2] }}>
-      <View style={{ flexDirection: 'row' }}>
-        {WEEKDAYS.map((d, i) => (
-          <RNText key={i} style={[type.widgetCaption, { flex: 1, textAlign: 'center', color: colors.onBoardMuted }]}>
-            {d}
-          </RNText>
-        ))}
-      </View>
       {weeks.map((week, w) => (
         <View key={w} style={{ flexDirection: 'row' }}>
           {week.map((date, i) => {
             if (date === null) return <View key={`blank-${i}`} style={{ flex: 1, height: cell }} />;
             const key = dayKey(new Date(year, month, date));
             const entry = days.get(key);
-            const c = entry ? cover(entry.widgets) : null;
+            const c = entry ? cover(entry.posts) : null;
             const future = key > today;
             const isToday = key === today;
             const label = new Date(year, month, date).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });

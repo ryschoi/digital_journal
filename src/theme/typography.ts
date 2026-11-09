@@ -1,7 +1,5 @@
 import { Platform, type TextStyle } from 'react-native';
 
-import { CAPTION } from '@/widgets/caption';
-
 type Family = 'display' | 'ui' | 'board' | 'mono';
 type Weight = 300 | 400 | 500 | 600;
 
@@ -46,8 +44,14 @@ export const type = {
   /** Widget text, from Figma (58:280, 63:297, 63:299). */
   widgetText: { ...system, fontWeight: '400', fontSize: 13, lineHeight: 16 },
   widgetCaption: { ...system, fontWeight: '400', fontSize: 12, lineHeight: 14 },
-  /** The name of the option in the middle of the add-widget fan. */
-  /** Caption stickers. Sized from these numbers (see src/widgets/caption.ts). */
-  caption: { ...font('mono', 400), fontSize: CAPTION.fontSize, lineHeight: CAPTION.lineHeight },
+  /** The words under each post (and a note post's own), and when it was posted, from Figma (92:162): SF Pro Light. */
+  postCaption: { ...system, fontWeight: '300', fontSize: 13, lineHeight: 16 },
+  postTime: { ...system, fontWeight: '300', fontSize: 12, lineHeight: 14 },
+  /** A sheet's title and what's typed in it, in iOS's own sizes (Headline, Body). */
+  sheetTitle: { ...system, fontWeight: '600', fontSize: 17, lineHeight: 22 },
+  sheetBody: { ...system, fontWeight: '400', fontSize: 17, lineHeight: 22 },
+  /** The person's name, above the calendar. */
+  profileName: { ...font('mono', 400), fontSize: 15, lineHeight: 20, textTransform: 'uppercase', letterSpacing: 1 },
+  /** The name of the option in the middle of the add fan. */
   fanLabel: { ...font('mono', 400), fontSize: 13, lineHeight: 16, textTransform: 'uppercase', letterSpacing: 0.5 },
 } satisfies Record<string, TextStyle>;

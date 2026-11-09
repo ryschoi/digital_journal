@@ -1,68 +1,80 @@
-import { router } from 'expo-router';
-import type { ReactNode, RefObject } from 'react';
-import { StyleSheet, View, type ViewInstance } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useContext } from 'react';
+import { Pressable, Text as RNText, View } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
-import { GlassButton } from '@/components/today/Glass';
-import { Icon } from '@/components/today/Icon';
+import { BoardHeader, useHeaderHeight } from '@/components/BoardHeader';
+import { READABLE, TopBlur } from '@/components/TopBlur';
+import { PagerContext, PageSwipe } from '@/components/home/pager';
+import type { Month } from '@/components/calendar/MonthView';
 import { useTheme } from '@/theme/useTheme';
-import { GAP } from '@/widgets/layout';
 
-import { TopBlur } from './TopBlur';
-
-/** Same margins and header row as the day screen (DayBoard). */
-export const PAD = 28;
-export const HEADER_ROW = 36;
-
-/** Room the view switcher takes at the bottom of the screen, above the safe area. */
-export const SWITCHER_SPACE = 36 + 16 * 2;
-
-/** How tall a header that floats over scrolling content is (as on the day screen). */
-export const useFloatingHeaderHeight = () => useSafeAreaInsets().top + 10 + HEADER_ROW + GAP * 2;
+/** Where the calendar's pages start, after the feed. */
+const FIRST = 1;
+/** How far either side of the header's bottom edge its blur fades out over. */
+const BLUR_BELOW = 20;
 
 /**
- * A title in the middle, and settings. There's no back: the day is a swipe away. `floating` pins it over content
- * that scrolls under it, which shows through a blur that fades out downward.
- * On Android, `blurTarget` is the `BlurTargetView` around that content.
+ * The names of the calendar's pages along the top: the month scrolled to (`month`, this one if none), Songs, Photos,
+ * the one you're on (`page`, counting from the calendar) brightest. Tap one to
+ * go to it (the month and year, once you're on the calendar, goes back to this month: `onThisMonth`), or swipe along it to
+ * turn the pages, even from the photo map,
+ * which keeps sideways drags for itself. It slides in with the calendar from
+ * the feed, then stays put while you move between the calendar's pages.
  */
-export function CalendarHeader({
-  title,
-  floating,
-  blurTarget,
-}: {
-  title: ReactNode;
-  floating?: boolean;
-  blurTarget?: RefObject<ViewInstance | null>;
-}) {
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
-  const height = useFloatingHeaderHeight();
+export function CalendarHeader({ page, month: shown, onThisMonth }: { page: number; month: Month | null; onThisMonth: () => void }) {
+  const { colors, space, type } = useTheme();
+  const pager = useContext(PagerContext);
+  const width = pager?.width ?? 0;
+  const month = shown ? new Date(shown.year, shown.month, 1) : new Date();
+  const headerHeight = useHeaderHeight();
+
+  const slide = useAnimatedStyle(() => ({
+    transform: [{ translateX: Math.max(0, FIRST * width - (pager?.x.value ?? 0)) }],
+  }));
+
+  const titles = [
+    {
+      label: 'Calendar',
+      title: (color: string) => (
+        <>
+          <RNText style={[type.boardDateStrong, { color }]}>{month.toLocaleDateString(undefined, { month: 'short' })}</RNText>
+          <RNText style={[type.boardDate, { color }]}>{month.getFullYear()}</RNText>
+        </>
+      ),
+    },
+    { label: 'Songs', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Songs</RNText> },
+    { label: 'Photos', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Photos</RNText> },
+  ];
+
   return (
-    <>
-      {/* Reaches a little past the header, so the fade ends below the title rather than at it. */}
-      {floating ? <TopBlur height={height + HEADER_ROW} target={blurTarget} /> : null}
-      <View
-        pointerEvents="box-none"
-        style={[
-          { paddingTop: insets.top + 10, paddingHorizontal: PAD },
-          floating ? { position: 'absolute', left: 0, right: 0, top: 0, height } : null,
-        ]}
-      >
-        <View pointerEvents="box-none" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: HEADER_ROW }}>
-          <View />
-          <GlassButton
-            icon={<Icon ios="gearshape" material="settings" size={16} color={colors.onBoard} />}
-            onPress={() => router.push('/settings')}
-            accessibilityLabel="Settings"
-          />
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center' }]}
-          >
-            {title}
-          </View>
-        </View>
-      </View>
-    </>
+    <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, top: 0 }, slide]}>
+      {/* What scrolls up under the header blurs and fades out there, as on the feed, rather than being cut off in a line. The
+          fade straddles the header's bottom edge, so it's over before the pages' own tops. */}
+      <TopBlur height={headerHeight + BLUR_BELOW} solid={(headerHeight - BLUR_BELOW) / (headerHeight + BLUR_BELOW)} {...READABLE} />
+      <PageSwipe>
+        <BoardHeader
+          title={null}
+          left={
+            <View style={{ flexDirection: 'row', gap: space[4] }}>
+              {titles.map((t, i) => (
+                <Pressable
+                  key={t.label}
+                  onPress={() =>
+                    i === 0 && page === 0 ? onThisMonth() : pager?.ref.current?.scrollTo({ x: (FIRST + i) * width, animated: true })
+                  }
+                  accessibilityRole="tab"
+                  accessibilityLabel={t.label}
+                  accessibilityState={{ selected: i === page }}
+                  hitSlop={8}
+                  style={({ pressed }) => ({ flexDirection: 'row', gap: 4, opacity: pressed ? 0.6 : 1 })}
+                >
+                  {t.title(i === page ? colors.onBoard : colors.onBoardMuted)}
+                </Pressable>
+              ))}
+            </View>
+          }
+        />
+      </PageSwipe>
+    </Animated.View>
   );
 }

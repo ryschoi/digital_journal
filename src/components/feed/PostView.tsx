@@ -1,0 +1,381 @@
+import { Image } from "expo-image";
+import { useState } from "react";
+import {
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text as RNText,
+  View,
+} from "react-native";
+import { ScrollView } from "react-native-gesture-handler";
+
+import { RADIUS } from "@/components/BoardHeader";
+import { usePagerGesture } from "@/components/home/pager";
+import type { SongInfo } from "@/posts/song";
+import {
+  textOf,
+  type Photo,
+  type Post,
+  type PostContent,
+  type SongSize,
+} from "@/posts/types";
+import { useTheme } from "@/theme/useTheme";
+
+import { Icon } from "./Icon";
+import { showActionSheet, type PostChoices } from "./postActions";
+import { usePostMenu } from "./PostMenu";
+
+/** Corners of photos and song covers (Figma 92:172, 92:190). Song cards use RADIUS. */
+export const COVER_RADIUS = 12;
+
+/** Photos are shown at their own shape, but no taller than 4:5 or wider than 1.91:1, as on Instagram. */
+const TALLEST = 4 / 5;
+const WIDEST = 1.91;
+export const photoHeight = (photo: Photo, width: number) =>
+  width / Math.min(Math.max(photo.width / photo.height, TALLEST), WIDEST);
+
+export const photoUri = (p: Photo) => `data:image/jpeg;base64,${p.jpeg}`;
+const uri = photoUri;
+
+/** Room between photos as they're swiped past. */
+const PHOTO_GAP = 8;
+
+/**
+ * One photo, or several to swipe through, each its own rounded card at the
+ * first one's shape, with dots for where you are. Their swipe blocks the pages',
+ * so a sideways swipe moves the photos, not to the calendar.
+ */
+export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
+  const { colors } = useTheme();
+  const pagerGesture = usePagerGesture();
+  const [page, setPage] = useState(0);
+  const height = photoHeight(photos[0], width);
+  const card = {
+    width,
+    height,
+    borderRadius: COVER_RADIUS,
+    overflow: "hidden" as const,
+    borderCurve: "continuous" as const,
+    backgroundColor: colors.widgetFill,
+  };
+  if (photos.length === 1) {
+    return (
+      <View style={card}>
+        <Image
+          source={{ uri: uri(photos[0]) }}
+          contentFit="cover"
+          style={StyleSheet.absoluteFill}
+          transition={150}
+        />
+      </View>
+    );
+  }
+  const step = width + PHOTO_GAP;
+  return (
+    <View style={{ gap: 8 }}>
+      <ScrollView
+        horizontal
+        snapToInterval={step}
+        decelerationRate="fast"
+        disableIntervalMomentum
+        showsHorizontalScrollIndicator={false}
+        block={pagerGesture ?? undefined}
+        onScroll={(e) =>
+          setPage(Math.round(e.nativeEvent.contentOffset.x / step))
+        }
+        scrollEventThrottle={64}
+        style={{ width }}
+        contentContainerStyle={{ gap: PHOTO_GAP }}
+      >
+        {photos.map((p, i) => (
+          <View key={i} style={card}>
+            <Image
+              source={{ uri: uri(p) }}
+              contentFit="cover"
+              style={StyleSheet.absoluteFill}
+              transition={150}
+            />
+          </View>
+        ))}
+      </ScrollView>
+      <View style={{ flexDirection: "row", justifyContent: "center", gap: 5 }}>
+        {photos.map((_, i) => (
+          <View
+            key={i}
+            style={{
+              width: 5,
+              height: 5,
+              borderRadius: 2.5,
+              backgroundColor:
+                i === page ? colors.onBoard : colors.onBoardMuted,
+              opacity: i === page ? 1 : 0.5,
+            }}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * A song: its cover, title and artist (Figma 92:190, 92:192). `default` puts a
+ * small cover beside the words; `large` puts a full-width cover above them.
+ * Tapping it opens it in its app; holding it does `onLongPress` (the post's menu, in the feed).
+ */
+export function SongCard({
+  song,
+  size = "default",
+  onPress,
+  onLongPress,
+}: {
+  song: SongInfo;
+  size?: SongSize;
+  onPress?: () => void;
+  onLongPress?: () => void;
+}) {
+  const { colors, type } = useTheme();
+  const large = size === "large";
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      disabled={!onPress}
+      accessibilityRole={onPress ? "link" : undefined}
+      accessibilityLabel={`${song.title}${song.artist ? `, ${song.artist}` : ""}`}
+      style={({ pressed }) => ({
+        flexDirection: large ? "column" : "row",
+        alignItems: large ? "stretch" : "flex-end",
+        gap: 12,
+        padding: 6,
+        paddingRight: large ? 6 : 10,
+        borderRadius: RADIUS,
+        borderCurve: "continuous",
+        backgroundColor: colors.widgetFill,
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <View
+        style={[
+          large
+            ? { width: "100%", aspectRatio: 1 }
+            : { width: 108, height: 108 },
+          {
+            borderRadius: COVER_RADIUS,
+            borderCurve: "continuous",
+            overflow: "hidden",
+            backgroundColor: colors.widgetFill,
+          },
+        ]}
+      >
+        {song.artworkUrl ? (
+          <Image
+            source={{ uri: song.artworkUrl }}
+            contentFit="cover"
+            style={StyleSheet.absoluteFill}
+            transition={150}
+          />
+        ) : null}
+      </View>
+      <View
+        style={{
+          flexShrink: 1,
+          gap: 2,
+          paddingBottom: 8,
+          paddingLeft: large ? 8 : 0,
+        }}
+      >
+        <RNText
+          numberOfLines={1}
+          style={[type.widgetText, { color: colors.onBoard }]}
+        >
+          {song.title}
+        </RNText>
+        {song.artist ? (
+          <RNText
+            numberOfLines={1}
+            style={[type.widgetCaption, { color: colors.onBoardMuted }]}
+          >
+            {song.artist}
+          </RNText>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * What sits above a post's caption: a song, or photos (with where they were taken above). A note has none.
+ * A song takes the touch for itself, so it's handed `onLongPress` too.
+ */
+export function PostMedia({
+  post,
+  width,
+  onLongPress,
+}: {
+  post: PostContent;
+  width: number;
+  onLongPress?: () => void;
+}) {
+  const { colors, type } = useTheme();
+  if (post.kind === "song")
+    return (
+      <SongCard
+        song={post.song}
+        size={post.size}
+        onPress={() => void Linking.openURL(post.song.url)}
+        onLongPress={onLongPress}
+      />
+    );
+  if (post.kind !== "photo") return null;
+  return (
+    <View style={{ gap: 6 }}>
+      {post.location ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingHorizontal: 4,
+          }}
+        >
+          <Icon
+            ios="mappin.and.ellipse"
+            material="location_on"
+            size={12}
+            color={colors.onBoardMuted}
+          />
+          <RNText
+            numberOfLines={1}
+            style={[
+              type.postTime,
+              { flexShrink: 1, color: colors.onBoardMuted },
+            ]}
+          >
+            {post.location}
+          </RNText>
+        </View>
+      ) : null}
+      <Photos photos={post.photos} width={width} />
+    </View>
+  );
+}
+
+/** "4:50pm", as in the design, where the language uses am/pm; other languages keep their own format. */
+export const timeOf = (at: number) =>
+  new Date(at)
+    .toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    .replace(/\s?([AP])M$/i, (_, m: string) => `${m.toLowerCase()}m`);
+
+/**
+ * Under every post (Figma 92:162): the note written with it, if any, the time it was posted,
+ * and ⋮ to edit or delete it (left out without `onMore`). It has 16pt of room above it built in, so the
+ * song or photos sit right on top of it. A note post is just this, with its
+ * words in grey rather than white (Figma 92:262). `lines` cuts the words off after that many lines;
+ * `compact` sits it a little closer under what's above it; `flush` lines it up with its left edge, without the usual inset.
+ * Without `time` (a post lifted for its menu) only the words show.
+ */
+export function PostCaption({
+  text,
+  time,
+  muted,
+  lines,
+  compact,
+  flush,
+  onMore,
+}: {
+  text: string;
+  time?: string;
+  muted?: boolean;
+  lines?: number;
+  compact?: boolean;
+  flush?: boolean;
+  onMore?: () => void;
+}) {
+  const { colors, type } = useTheme();
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 20,
+        paddingTop: compact ? 12 : 16,
+        paddingLeft: flush ? 0 : 4,
+        paddingRight: 4,
+      }}
+    >
+      <View style={{ flex: 1, gap: 4 }}>
+        {text ? (
+          <RNText
+            numberOfLines={lines}
+            style={[
+              type.postCaption,
+              { color: muted ? colors.onBoardMuted : colors.onBoard },
+            ]}
+          >
+            {text}
+          </RNText>
+        ) : null}
+        {time ? (
+          <RNText
+            numberOfLines={1}
+            style={[type.postTime, { color: colors.onBoardMuted }]}
+          >
+            {time}
+          </RNText>
+        ) : null}
+      </View>
+      {onMore ? (
+        <Pressable
+          onPress={onMore}
+          accessibilityRole="button"
+          accessibilityLabel="Post options"
+          // The dots are tiny, so the tap area reaches well past them.
+          hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
+          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+        >
+          <Image
+            source={require("../../../assets/icons/kebab.svg")}
+            style={{ width: 2, height: 10 }}
+          />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+/** A post in the feed: its song or photos, then its caption. Holding it opens its menu; ⋮ shows the same choices as a sheet. */
+export function PostView({
+  post,
+  width,
+  choices,
+}: {
+  post: Post;
+  width: number;
+  choices: PostChoices;
+}) {
+  const { ref, open, opened, menu } = usePostMenu(choices);
+  const body = (lifted: boolean) => (
+    <>
+      <PostMedia post={post} width={width} onLongPress={lifted ? undefined : open} />
+      {/* Lifted, a song or photos show on their own; a note keeps its words, which are all it has. */}
+      {lifted && post.kind !== "note" ? null : (
+        <PostCaption
+          text={textOf(post)}
+          time={lifted ? undefined : timeOf(post.createdAt)}
+          muted={post.kind === "note"}
+          onMore={() => showActionSheet(choices)}
+        />
+      )}
+    </>
+  );
+  return (
+    <>
+      {/* Hidden while it's lifted, so only the copy above the blur shows. */}
+      <Pressable ref={ref} onLongPress={open} delayLongPress={350} style={{ opacity: opened ? 0 : 1 }}>
+        {body(false)}
+      </Pressable>
+      {menu(<View>{body(true)}</View>)}
+    </>
+  );
+}
