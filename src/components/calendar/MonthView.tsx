@@ -20,6 +20,14 @@ export type Month = { year: number; month: number };
 
 /** Weeks of a month that always show at once, without scrolling. */
 const WEEKS = 5;
+/**
+ * The months fade out at the window's edges as they scroll past, rather than being cut off: over `TOP_FADE` at the top
+ * (the window reaching `ABOVE` up behind the weekdays, so the fade barely touches a month's first week) and `BOTTOM_FADE`
+ * at the bottom (in the room under the last week).
+ */
+const ABOVE = 12;
+const TOP_FADE = 16;
+const BOTTOM_FADE = 20;
 
 /** Every month from the earliest post up to this one, newest first. */
 function monthsSince(earliest: string | undefined): Month[] {
@@ -44,24 +52,28 @@ const FLIPPED = { transform: [{ scaleY: -1 }] };
  * All days, months stacked top to bottom and scrolling freely in a window one
  * month tall, at the top of the profile (collections are under it). Opens on this
  * month; scroll up inside it to go back. `onMonth` hears which month fills the window as
- * it scrolls. Once it's no longer `active` (another page is showing), it goes back to this month.
+ * it scrolls. Once it's no longer `active` (another page is showing), it goes back to this month, and scrolls back to it
+ * whenever `toThisMonth` counts up (a tap on the month and year above).
  */
 export function MonthView({
   days,
   active,
   onMonth,
+  toThisMonth,
 }: {
   days: Day[];
   active: boolean;
   onMonth: (month: Month | null) => void;
+  toThisMonth: number;
 }) {
   const { colors, space } = useTheme();
   const { openDay } = useHome();
   const { width } = useWindowDimensions();
   const gridWidth = width - (PAD - space[2]) * 2;
   // The window is as tall as a whole five-week month (its days are square), and the room under it.
+  // It reaches up a little behind the weekdays too, so a month scrolling out the top fades away there rather than being cut off.
   const windowHeight =
-    WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[5];
+    WEEKS * (gridWidth / COLUMNS) + (WEEKS - 1) * space[2] + space[5] + ABOVE;
 
   const byDay = useMemo(() => new Map(days.map((d) => [d.day, d])), [days]);
   // `days` is newest first.
@@ -93,6 +105,10 @@ export function MonthView({
   };
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) =>
     pick(e.nativeEvent.contentOffset.y);
+  // This month is at the bottom, which (flipped) is where the list starts.
+  useEffect(() => {
+    if (toThisMonth) list.current?.scrollTo({ y: 0, animated: true });
+  }, [toThisMonth]);
   useEffect(() => {
     if (active) return;
     list.current?.scrollTo({ y: 0, animated: false });
@@ -104,13 +120,14 @@ export function MonthView({
     <View>
       <View style={{ paddingTop: space[5] }}>
         {/* Shown once, above every month. */}
+        {/* Over the window, which reaches up behind it, so the fade there doesn't cover the letters. */}
         <View
-          style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[2] }}
+          style={{ paddingHorizontal: PAD - space[2], paddingBottom: space[2], zIndex: 1 }}
         >
           <Weekdays width={gridWidth} />
         </View>
 
-        <View style={{ height: windowHeight }}>
+        <View style={{ height: windowHeight, marginTop: -ABOVE }}>
           <ScrollView
             ref={list}
             style={FLIPPED}
@@ -152,9 +169,20 @@ export function MonthView({
                 paddingBottom: space[5],
               }}
             >
-              Days you post on will collect here. Only you can see them.
+            Loading...
             </Text>
           ) : null}
+
+          {/* The fades: the board's own colour over the window's edges, easing to clear, so they look like the months fading
+              out. Drawn over the list rather than masking it, so its scrolling isn't touched. */}
+          <View
+            pointerEvents="none"
+            style={{ position: "absolute", left: 0, right: 0, top: 0, height: TOP_FADE, backgroundImage: `linear-gradient(to bottom, ${colors.board}, transparent)` }}
+          />
+          <View
+            pointerEvents="none"
+            style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: BOTTOM_FADE, backgroundImage: `linear-gradient(to top, ${colors.board}, transparent)` }}
+          />
         </View>
       </View>
     </View>

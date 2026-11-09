@@ -47,7 +47,7 @@ function setStatus(patch: Partial<SyncStatus>) {
 }
 
 async function refreshPending() {
-  setStatus({ pending: (await localStore.listDirty()).length });
+  setStatus({ pending: await localStore.countDirty() });
 }
 
 async function push() {

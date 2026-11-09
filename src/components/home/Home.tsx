@@ -58,6 +58,8 @@ export function Home() {
   const [locked, setLocked] = useState(false);
   // The month the calendar's scrolled to, for its header; this one when it's not been scrolled, or once you've left it.
   const [month, setMonth] = useState<Month | null>(null);
+  // Counts taps on the month and year while on the calendar, each one going back to this month.
+  const [toThisMonth, setToThisMonth] = useState(0);
 
   const pager = useAnimatedRef<Animated.ScrollView>();
   const x = useSharedValue(0);
@@ -111,20 +113,21 @@ export function Home() {
               <View style={{ width }}>
                 <Feed posts={posts} collections={collections} focus={focus} />
               </View>
-              {/* The calendar's pages start under their header. */}
-              <View style={{ width, paddingTop: headerHeight }}>
-                <Profile days={days} posts={posts} collections={collections} active={page === CALENDAR} onMonth={setMonth} />
+              {/* The calendar's pages start under their header. The profile and the photo map run on up under it (behind
+                  its blur) as they scroll, rather than being cut off below it; the songs stay below it. */}
+              <View style={{ width }}>
+                <Profile days={days} posts={posts} collections={collections} active={page === CALENDAR} onMonth={setMonth} toThisMonth={toThisMonth} />
               </View>
               <View style={{ width, paddingTop: headerHeight }}>
                 <SongStack posts={posts} />
               </View>
-              <View style={{ width, paddingTop: headerHeight }}>
-                <PhotoMap posts={posts} />
+              <View style={{ width }}>
+                <PhotoMap posts={posts} topInset={headerHeight} />
               </View>
             </Animated.ScrollView>
           </GestureDetector>
 
-          <CalendarHeader page={page - CALENDAR} month={month} />
+          <CalendarHeader page={page - CALENDAR} month={month} onThisMonth={() => setToThisMonth((n) => n + 1)} />
         </View>
       </PagerContext.Provider>
     </HomeContext.Provider>

@@ -11,7 +11,7 @@ import { localStore } from '../db/localStore';
 import type { LocalEntry } from '../db/types';
 import { syncEngine } from '../sync/syncEngine';
 import { postsFromOld, type OldContent } from './legacy';
-import type { Collection, CollectionContent, Post, PostContent } from './types';
+import type { Collection, CollectionContent, CoverPick, Post, PostContent } from './types';
 
 /**
  * One entry per post. Everything inside it is encrypted as one JSON blob; its
@@ -46,7 +46,7 @@ function afterWrite() {
  * devices doing this make the same posts rather than duplicates; one that's
  * already here (say, synced from the other device) is left as it is.
  */
-async function convert(old: { row: LocalEntry; content: OldContent }[]) {
+async function convert(old: { row: Pick<LocalEntry, 'id' | 'createdAt'>; content: OldContent }[]) {
   for (const { row, content } of old) {
     for (const p of postsFromOld(content, row.createdAt)) {
       const id = keyedId(`post:${row.id}:${p.key}`);
@@ -61,22 +61,55 @@ async function convert(old: { row: LocalEntry; content: OldContent }[]) {
 // One conversion at a time, however many screens ask for posts at once.
 let converting: Promise<void> | null = null;
 
+type Decrypted =
+  | { kind: 'post'; value: Post }
+  | { kind: 'collection'; value: Collection }
+  | { kind: 'old'; value: { row: Pick<LocalEntry, 'id' | 'createdAt'>; content: OldContent } };
+
+/**
+ * Entries already decrypted, by id, with the edit time they were decrypted at. A reload only reads and decrypts the entries
+ * that are new or have changed since (by their `updatedAt`), rather than every one, photos and all, each time. Only ever in
+ * memory: the store itself stays ciphertext. Kept as the same objects while unchanged, so screens can tell they're the same.
+ */
+const decrypted = new Map<string, { updatedAt: number; entry: Decrypted }>();
+
+/** Forgets what's been decrypted (when nothing's showing the journal any more, say on signing out). */
+export function forgetDecrypted() {
+  decrypted.clear();
+}
+
 /** Every post, newest first, and every collection, newest first. */
 export async function listJournal(): Promise<{ posts: Post[]; collections: Collection[] }> {
   const read = async () => {
-    const posts: Post[] = [];
-    const collections: Collection[] = [];
-    const old: { row: LocalEntry; content: OldContent }[] = [];
-    for (const row of await localStore.listActive()) {
+    const stamps = await localStore.listActiveStamps();
+    const stale = stamps.filter((s) => decrypted.get(s.id)?.updatedAt !== s.updatedAt).map((s) => s.id);
+    for (const row of stale.length ? await localStore.getMany(stale) : []) {
+      if (row.deleted) continue;
       try {
         const content = decrypt(row);
         const times = { id: row.id, createdAt: row.createdAt, updatedAt: row.updatedAt };
-        if (!('kind' in content)) old.push({ row, content });
-        else if (content.kind === 'collection') collections.push({ ...content, ...times });
-        else posts.push({ ...content, ...times });
+        const entry: Decrypted = !('kind' in content)
+          ? { kind: 'old', value: { row: { id: row.id, createdAt: row.createdAt }, content } }
+          : content.kind === 'collection'
+            ? { kind: 'collection', value: { ...content, ...times } }
+            : { kind: 'post', value: { ...content, ...times } };
+        decrypted.set(row.id, { updatedAt: row.updatedAt, entry });
       } catch {
         console.warn(`Could not decrypt entry ${row.id}`);
       }
+    }
+    // Ones deleted since aren't kept.
+    const active = new Set(stamps.map((s) => s.id));
+    for (const id of decrypted.keys()) if (!active.has(id)) decrypted.delete(id);
+
+    const posts: Post[] = [];
+    const collections: Collection[] = [];
+    const old: { row: Pick<LocalEntry, 'id' | 'createdAt'>; content: OldContent }[] = [];
+    for (const { id } of stamps) {
+      const entry = decrypted.get(id)?.entry;
+      if (entry?.kind === 'post') posts.push(entry.value);
+      else if (entry?.kind === 'collection') collections.push(entry.value);
+      else if (entry?.kind === 'old') old.push(entry.value);
     }
     return { posts, collections, old };
   };
@@ -120,14 +153,14 @@ async function deleteEntry(id: string, notify = true): Promise<void> {
   if (notify) afterWrite();
 }
 
-/** A new collection, with `postIds` in it to start with. Resolves its id. */
-export async function createCollection(name: string, postIds: string[] = []): Promise<string> {
+/** A new collection, with `postIds` in it to start with. Resolves it, as it's been saved. */
+export async function createCollection(name: string, postIds: string[] = []): Promise<Collection> {
   const id = randomUUID();
   const now = Date.now();
   const content: CollectionContent = { kind: 'collection', name: name.trim(), postIds };
   await localStore.upsert({ id, ciphertext: encrypt(id, content), createdAt: now, updatedAt: now, deleted: false, dirty: true });
   afterWrite();
-  return id;
+  return { ...content, id, createdAt: now, updatedAt: now };
 }
 
 async function changeCollection(id: string, change: (c: CollectionContent) => CollectionContent): Promise<void> {
@@ -141,6 +174,13 @@ async function changeCollection(id: string, change: (c: CollectionContent) => Co
 }
 
 export const renameCollection = (id: string, name: string) => changeCollection(id, (c) => ({ ...c, name: name.trim() }));
+
+/** Chooses the photo on a collection's cover, or (with null) goes back to its newest picture. */
+export const setCollectionCover = (id: string, cover: CoverPick | null) =>
+  changeCollection(id, (c) => {
+    const { cover: _old, ...rest } = c;
+    return cover ? { ...rest, cover } : rest;
+  });
 
 /** Puts a post in a collection (at the end), or takes it out. */
 export const setInCollection = (id: string, postId: string, inIt: boolean) =>

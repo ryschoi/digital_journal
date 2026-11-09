@@ -14,6 +14,33 @@ const SCRUB_LINE = 2;
 const SCRUB_HANDLE = 16;
 const SCRUB_HANDLE_WIDTH = 6;
 
+/** How far above the scroll bar's date the shade under it fades in from clear. */
+const SHADE_FADE = 16;
+
+/**
+ * Keeps the bottom of the screen, around the scroll bar, clear of what's scrolling: the board's own colour from the top of
+ * the bar's date (where the bar starts, `bottom` up from the bottom of the screen, plus its room) down to the bottom of the
+ * screen, easing in from clear just above it so there's no hard line. Drawn under the bar, over everything else.
+ */
+export function ScrubberShade({ bottom }: { bottom: number }) {
+  const { colors } = useTheme();
+  const solid = bottom + SCRUB_ROOM;
+  const height = solid + SHADE_FADE;
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height,
+        backgroundImage: `linear-gradient(to top, ${colors.board} ${Math.round((solid / height) * 100)}%, transparent)`,
+      }}
+    />
+  );
+}
+
 /** "Oct 14", with the year if it isn't this one. */
 export const dateOf = (at: number) =>
   new Date(at).toLocaleDateString(undefined, {

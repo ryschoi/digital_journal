@@ -54,5 +54,13 @@ export function contentOf(p: Post): PostContent {
  * A collection: posts gathered under a name, as many as you like, a post in as many as you like. It's an entry of its own
  * holding its posts' ids (not the posts), encrypted like a post, so the server can't tell it from one.
  */
-export type CollectionContent = { kind: 'collection'; name: string; postIds: string[] };
+export type CollectionContent = {
+  kind: 'collection';
+  name: string;
+  postIds: string[];
+  /** The picture chosen for its cover. Missing means the newest picture in it. */
+  cover?: CoverPick;
+};
+/** A collection's cover: a photo post and which of its photos, or a song post (no `photo`), for its album cover. */
+export type CoverPick = { postId: string; photo?: number };
 export type Collection = CollectionContent & { id: string; createdAt: number; updatedAt: number };

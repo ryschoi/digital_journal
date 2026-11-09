@@ -22,6 +22,9 @@ const fromRow = (r: Row): LocalEntry => ({
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
+/** How many ids go in one `getMany` statement. */
+const GET_MANY_BATCH = 500;
+
 function db(): Promise<SQLite.SQLiteDatabase> {
   dbPromise ??= (async () => {
     const d = await SQLite.openDatabaseAsync('journal.db');
@@ -68,6 +71,30 @@ export const localStore: LocalStore = {
       'SELECT * FROM entries WHERE deleted = 0 ORDER BY created_at DESC',
     );
     return rows.map(fromRow);
+  },
+
+  async listActiveStamps() {
+    const rows = await (await db()).getAllAsync<{ id: string; created_at: number; updated_at: number }>(
+      'SELECT id, created_at, updated_at FROM entries WHERE deleted = 0 ORDER BY created_at DESC',
+    );
+    return rows.map((r) => ({ id: r.id, createdAt: r.created_at, updatedAt: r.updated_at }));
+  },
+
+  async getMany(ids) {
+    const d = await db();
+    const out: LocalEntry[] = [];
+    // SQLite caps how many values one statement can take.
+    for (let i = 0; i < ids.length; i += GET_MANY_BATCH) {
+      const batch = ids.slice(i, i + GET_MANY_BATCH);
+      const rows = await d.getAllAsync<Row>(`SELECT * FROM entries WHERE id IN (${batch.map(() => '?').join(',')})`, ...batch);
+      out.push(...rows.map(fromRow));
+    }
+    return out;
+  },
+
+  async countDirty() {
+    const row = await (await db()).getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM entries WHERE dirty = 1');
+    return row?.n ?? 0;
   },
 
   async listDirty() {

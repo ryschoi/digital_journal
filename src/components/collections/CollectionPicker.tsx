@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PAD } from '@/components/BoardHeader';
 import { createCollection, setInCollection } from '@/posts/posts';
 import type { Collection, Post } from '@/posts/types';
+import { rememberCollection } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
@@ -60,7 +61,7 @@ function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[
       const was = c.postIds.includes(post.id);
       if (was !== ticked.has(c.id)) await setInCollection(c.id, post.id, !was);
     }
-    for (const name of added) await createCollection(name, [post.id]);
+    for (const name of added) rememberCollection(await createCollection(name, [post.id]));
   };
 
   const row = (key: string, cover: React.ReactNode, name: string, detail: string, on: boolean, onPress: () => void) => (
@@ -106,9 +107,9 @@ function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[
           const count = inIt.length;
           return row(
             c.id,
-            <CollectionCover posts={inIt} size={THUMB} radius={10} />,
+            <CollectionCover posts={inIt} size={THUMB} radius={10} cover={c.cover} />,
             c.name,
-            `${count} ${count === 1 ? 'post' : 'posts'}`,
+            `${count} ${count === 1 ? 'item' : 'items'}`,
             ticked.has(c.id),
             () => toggle(c.id),
           );

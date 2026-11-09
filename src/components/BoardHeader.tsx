@@ -2,7 +2,7 @@ import type { ReactNode, RefObject } from 'react';
 import { Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { TopBlur } from './TopBlur';
+import { READABLE, TopBlur } from './TopBlur';
 
 /** Side margins, matching the iOS Home Screen's. */
 export const PAD = 28;
@@ -49,7 +49,8 @@ export function BoardHeader({
   return (
     <>
       {/* Reaches a little past the header, so the fade ends below the title rather than at it. */}
-      {floating ? <TopBlur height={height + HEADER_ROW} target={blurTarget} /> : null}
+      {/* Darkened too, so the title and buttons stay readable over light photos scrolling under. */}
+      {floating ? <TopBlur height={height + HEADER_ROW} target={blurTarget} {...READABLE} /> : null}
       <View
         pointerEvents="box-none"
         style={[

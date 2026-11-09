@@ -35,6 +35,20 @@ export const localStore: LocalStore = {
     return all.filter((e) => !e.deleted).sort((a, b) => b.createdAt - a.createdAt);
   },
 
+  async listActiveStamps() {
+    return (await localStore.listActive()).map(({ id, createdAt, updatedAt }) => ({ id, createdAt, updatedAt }));
+  },
+
+  async getMany(ids) {
+    const d = await db();
+    const rows = await Promise.all(ids.map((id) => d.get('entries', id)));
+    return rows.filter((r): r is LocalEntry => r !== undefined);
+  },
+
+  async countDirty() {
+    return (await localStore.listDirty()).length;
+  },
+
   async listDirty() {
     return (await (await db()).getAll('entries')).filter((e) => e.dirty);
   },

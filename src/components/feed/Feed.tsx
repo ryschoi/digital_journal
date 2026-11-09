@@ -179,7 +179,7 @@ export function Feed({ posts, collections, focus }: { posts: Post[]; collections
           initialNumToRender={4}
           ListEmptyComponent={
             <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingTop: space[7] }}>
-              Post a photo, a song or a note, whenever you like. Only you can see them.
+              Loading...
             </Text>
           }
         />

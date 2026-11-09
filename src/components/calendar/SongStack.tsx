@@ -34,7 +34,7 @@ import type { Post, SongPost } from "@/posts/types";
 import { useTheme } from "@/theme/useTheme";
 
 import { NoteBlur } from "./NoteBlur";
-import { dateOf, SCRUB_ROOM, Scrubber } from "./Scrubber";
+import { dateOf, SCRUB_ROOM, Scrubber, ScrubberShade } from "./Scrubber";
 
 /** Each cover is the album art. */
 const COVER = 160;
@@ -415,6 +415,10 @@ export function SongStack({ posts }: { posts: Post[] }) {
         </View>
       </View>
 
+      {/* Around the scroll bar, from its date down, no covers show. */}
+      {size && songs.length > 1 ? (
+        <ScrubberShade bottom={insets.bottom + BOTTOM_SPACE - SCRUB_LOWER} />
+      ) : null}
       {size && songs.length > 1 ? (
         <View
           style={{

@@ -28,7 +28,7 @@ import { dayKey } from '@/posts/days';
 import { textOf, type Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { dateOf, SCRUB_ROOM, Scrubber } from './Scrubber';
+import { dateOf, SCRUB_ROOM, Scrubber, ScrubberShade } from './Scrubber';
 
 import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
@@ -508,8 +508,8 @@ function ScrubBar({
 }
 
 /** Every photo posted, on the map (see PostMap). */
-export function PhotoMap({ posts }: { posts: Post[] }) {
-  return <PostMap posts={posts} empty="Photos you post will scatter here." />;
+export function PhotoMap({ posts, topInset }: { posts: Post[]; topInset?: number }) {
+  return <PostMap posts={posts} topInset={topInset} empty="Photos you post will scatter here." />;
 }
 
 /**
@@ -528,6 +528,7 @@ export function PostMap({
   onHold,
   scrollBar = true,
   round = false,
+  topInset = 0,
 }: {
   posts: Post[];
   everything?: boolean;
@@ -537,6 +538,8 @@ export function PostMap({
   onHold?: (postId: string) => void;
   /** Whether the scroll bar shows along the bottom. */
   scrollBar?: boolean;
+  /** How much of the top of the map is under something (a floating header): it runs on under there, but it's centred, and drags, as if it started below it. */
+  topInset?: number;
 }) {
   const { colors, space } = useTheme();
   const pagerGesture = usePagerGesture();
@@ -565,17 +568,19 @@ export function PostMap({
   const beforeTap = useSharedValue<{ x: number; y: number; zoom: number; moved: boolean; on: string } | null>(null);
   const view = { x, y, zoom, grow };
 
-  // The middle of the screen, above the scroll bar, which the map runs under.
-  const middle = size ? { x: size.width / 2, y: (size.height - insets.bottom - BOTTOM_SPACE - SWIPE_ROOM - SCRUB_ROOM) / 2 } : { x: 0, y: 0 };
+  // How tall the part of the map that's in the clear is, between `topInset` and the scroll bar (which the map runs under), and
+  // its middle.
+  const span = size ? size.height - insets.bottom - BOTTOM_SPACE - SWIPE_ROOM - SCRUB_ROOM - topInset : 0;
+  const middle = size ? { x: size.width / 2, y: topInset + span / 2 } : { x: 0, y: 0 };
   // Photos shrink back to their smallest by about a screen's width from the middle.
   const reach = size ? size.width * 0.8 : 1;
   // Zoomed all the way out, the whole map fits on screen, centred.
-  const minZoom = size ? Math.min(1, (size.width - PAD * 2) / (extent.right - extent.left), (middle.y * 2 - PAD * 2) / (extent.bottom - extent.top)) : 1;
+  const minZoom = size ? Math.min(1, (size.width - PAD * 2) / (extent.right - extent.left), (span - PAD * 2) / (extent.bottom - extent.top)) : 1;
   const whole = { x: -(extent.left + extent.right) / 2, y: -(extent.top + extent.bottom) / 2 };
   // Whether the whole map fits on screen top to bottom at a zoom, so there's nowhere to move it up or down.
   const fits = (z: number) => {
     'worklet';
-    return (extent.bottom - extent.top) * z <= middle.y * 2;
+    return (extent.bottom - extent.top) * z <= span;
   };
   // The photos at either end, newest at the bottom.
   const newest = placed[0]?.y ?? 0;
@@ -594,7 +599,7 @@ export function PostMap({
         ? centred(-extent.bottom, -extent.top)
         : round
           ? // As sideways: until the screen's edges reach a little past the top and bottom of the cluster.
-            ([-extent.bottom - SIDE_SPACE / z + middle.y / z, -extent.top + SIDE_SPACE / z - middle.y / z] as [number, number])
+            ([-extent.bottom - SIDE_SPACE / z + span / 2 / z, -extent.top + SIDE_SPACE / z - span / 2 / z] as [number, number])
           : ([-newest, -oldest] as [number, number]),
     };
   };
@@ -747,7 +752,7 @@ export function PostMap({
       }
       // Glide to it, in the middle and zoomed in until it about fills the screen, with room for its caption below,
       // and at least far enough in that its caption shows.
-      const fit = Math.min((middle.x * 2 - TAP_MARGIN * 2) / (hit.width * grow), (middle.y * 2 - PAD * 2 - BOTTOM_SPACE_BELOW * 2) / (hit.height * grow));
+      const fit = Math.min((middle.x * 2 - TAP_MARGIN * 2) / (hit.width * grow), (span - PAD * 2 - BOTTOM_SPACE_BELOW * 2) / (hit.height * grow));
       // `fit` is about there already; the caption's width is the floor for small photos that would otherwise stop short of it.
       const to = Math.min(MAX_ZOOM, Math.max(CAPTION_FROM / (hit.width * grow), fit));
       cancelAnimation(x);
@@ -788,7 +793,7 @@ export function PostMap({
               color: colors.onBoardMuted,
               textAlign: 'center',
               paddingHorizontal: PAD,
-              paddingTop: space[6],
+              paddingTop: topInset + space[6],
             }}
           >
             {empty}
@@ -818,6 +823,8 @@ export function PostMap({
           </>
         ) : null}
 
+        {/* Around the scroll bar, from its date down, no photos show. */}
+        {scrollBar && size && placed.length > 1 ? <ScrubberShade bottom={insets.bottom + BOTTOM_SPACE + SWIPE_ROOM} /> : null}
         {scrollBar && size && placed.length > 1 ? (
           <View style={{ position: 'absolute', left: PAD, right: PAD, bottom: insets.bottom + BOTTOM_SPACE + SWIPE_ROOM }}>
             <ScrubBar view={view} photos={placed} ends={{ oldest: -oldest, newest: -newest }} fits={fits} focused={beforeTap} width={size.width - PAD * 2} onScrub={scrubbed} />

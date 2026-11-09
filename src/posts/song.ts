@@ -13,10 +13,13 @@ export function findSongLink(text: string): string | null {
   return text.match(SPOTIFY)?.[0] ?? text.match(APPLE_MUSIC)?.[0] ?? null;
 }
 
-/** The music apps a link can come from. Their web addresses open the app when it's installed. */
+/**
+ * The music apps offered when adding a song, to go and copy a link from. Their web addresses open the app when it's
+ * installed. Only Spotify for now: Apple Music's button is hidden, though its links still work when pasted.
+ */
 export const SONG_APPS = [
   { label: 'Open Spotify', url: 'https://open.spotify.com' },
-  { label: 'Open Apple Music', url: 'https://music.apple.com' },
+  // { label: 'Open Apple Music', url: 'https://music.apple.com' },
 ];
 
 export const isAppleMusic = (url: string) => APPLE_MUSIC.test(url);
