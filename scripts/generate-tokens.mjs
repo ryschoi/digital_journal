@@ -36,6 +36,7 @@ const ROLES = [
   'bg', 'surface', 'surface-sunk', 'line', 'text', 'text-muted', 'primary', 'on-primary',
   'secondary', 'on-secondary', 'accent', 'accent-text', 'success-bg', 'success-fg',
   'warning-bg', 'warning-fg', 'danger-bg', 'danger-fg', 'focus', 'board', 'on-board', 'on-board-muted', 'widget-fill', 'cover-outline', 'cover-outline-solid', 'board-scrim', 'on-board-danger',
+  'swatch-red', 'swatch-orange', 'swatch-yellow', 'swatch-green', 'swatch-blue', 'swatch-purple', 'swatch-pink', 'swatch-white', 'swatch-black',
 ];
 const PALETTE = Object.keys(light).filter((k) => /^#/.test(light[k]) && !ROLES.includes(k));
 

@@ -258,7 +258,7 @@ export function SongStack({ posts }: { posts: Post[] }) {
             paddingTop: space[6],
           }}
         >
-          Songs you post will stack up here.
+          Loading...
         </Text>
       </View>
     );

@@ -2,7 +2,7 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { memo, useEffect, useId, useMemo, useState } from 'react';
 import Svg, { Circle, ClipPath, Defs, G, Image as SvgImage, Path, Rect } from 'react-native-svg';
-import { StyleSheet, Text as RNText, View } from 'react-native';
+import { Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
@@ -24,8 +24,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BOTTOM_SPACE, PAD } from '@/components/BoardHeader';
 import { photoUri, PostCaption } from '@/components/feed/PostView';
 import { Text } from '@/components/ui';
+import { hasHue, HUES, measureOld, paletteOf, type Hue } from '@/posts/colors';
 import { dayKey } from '@/posts/days';
-import { textOf, type Post } from '@/posts/types';
+import { textOf, type Photo, type Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { dateOf, SCRUB_ROOM, Scrubber, ScrubberShade } from './Scrubber';
@@ -60,6 +61,10 @@ const ROOMY = 40;
 /** Top to bottom, oldest to newest: how far each photo sits from the one before it on the same day, and how much further when it's from an earlier day (however many days earlier: days without photos take no room). */
 const SAME_DAY_STEP = 36;
 const DAY_STEP = 48;
+/** The timeline's spacing (see above), and closer together, for when it's only showing some of the photos (one colour, say). */
+const ROOMY_SPACING = { gap: GAP, roomy: ROOMY, sameDay: SAME_DAY_STEP, day: DAY_STEP };
+const TIGHT_SPACING = { gap: 6, roomy: 12, sameDay: 16, day: 16 };
+type Spacing = typeof ROOMY_SPACING;
 /** How far left or right of the middle a photo aims for, and the furthest it can go; a busy day spreads up and down instead. */
 const SPREAD = 70;
 const BAND = 130;
@@ -113,11 +118,13 @@ const NOTE_ASPECT = 4 / 5;
  * What goes on the map from `posts` (newest first): every photo; with `everything`, a song's cover (a song without one
  * shows its title on a card) and a note's words too.
  */
-function itemsOf(posts: Post[], everything: boolean): MapItem[] {
+function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => boolean): MapItem[] {
   return posts.flatMap((p): MapItem[] => {
     const base = { postId: p.id, day: dayKey(p.createdAt), createdAt: p.createdAt };
     if (p.kind === 'photo')
-      return p.photos.map((photo, i) => ({ ...base, key: `${p.id}-${i}`, note: p.note, look: { kind: 'image', uri: photoUri(photo) }, aspect: photo.width / photo.height }));
+      return p.photos.flatMap((photo, i): MapItem[] =>
+        keep && !keep(photo) ? [] : [{ ...base, key: `${p.id}-${i}`, note: p.note, look: { kind: 'image', uri: photoUri(photo) }, aspect: photo.width / photo.height }],
+      );
     if (!everything) return [];
     if (p.kind === 'song') {
       const title = [p.song.title, p.song.artist].filter(Boolean).join(' · ');
@@ -165,7 +172,7 @@ function hash(text: string) {
  * they're dragged. Every photo gets its own size, breathing room and spot across
  * from its id, so each looks placed by hand.
  */
-function scatter(photos: MapItem[]): Placed[] {
+function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] {
   const placed: (Placed & { room: number })[] = [];
   // Whether the last photo kept a spot free for the next, right across the middle from it.
   let partnerSpot: { x: number; y: number } | null = null;
@@ -174,7 +181,7 @@ function scatter(photos: MapItem[]): Placed[] {
     const long = SMALLEST + own() * (LARGEST - SMALLEST);
     const width = photo.aspect >= 1 ? long : long * photo.aspect;
     const height = photo.aspect >= 1 ? long / photo.aspect : long;
-    const room = GAP + own() * ROOMY;
+    const room = spacing.gap + own() * spacing.roomy;
 
     const free = (x: number, y: number) =>
       placed.every(
@@ -205,7 +212,7 @@ function scatter(photos: MapItem[]): Placed[] {
       // Right beside the last one, in the spot it kept free.
       spot = find(partnerSpot.y, partnerSpot.x);
     } else {
-      const start = prev.y - SAME_DAY_STEP - (sameDay ? 0 : DAY_STEP);
+      const start = prev.y - spacing.sameDay - (sameDay ? 0 : spacing.day);
       // Some photos start a pair with the next one from the same day: one left of the middle, one right, at the same
       // height. It goes where there's room for both, keeping the other spot for the next one.
       if (photos[i + 1]?.day === photo.day && own() < STACK) {
@@ -508,8 +515,131 @@ function ScrubBar({
 }
 
 /** Every photo posted, on the map (see PostMap). */
-export function PhotoMap({ posts, topInset }: { posts: Post[]; topInset?: number }) {
-  return <PostMap posts={posts} topInset={topInset} empty="Photos you post will scatter here." />;
+/**
+ * Whether the colour filters show along the top. Hidden for now; new photos still have their colours stored as they're
+ * posted, so they're ready when the filters come back.
+ */
+const COLOR_FILTERS = false;
+
+export function PhotoMap({ posts, topInset = 0 }: { posts: Post[]; topInset?: number }) {
+  const { space } = useTheme();
+  const [hue, setHue] = useState<Hue | null>(null);
+  const { version, measuring } = useMeasured(posts, COLOR_FILTERS);
+  const keep = useMemo(() => {
+    if (!hue) return undefined;
+    // New results as they're measured.
+    void version;
+    return (photo: Photo) => {
+      const palette = paletteOf(photo);
+      return palette !== undefined && hasHue(palette, hue);
+    };
+  }, [hue, version]);
+  const showFilters = COLOR_FILTERS && posts.some((p) => p.kind === 'photo');
+  const filtersTop = topInset + space[1];
+  const label = HUE_LOOKS.find((l) => l.hue === hue)?.label.toLowerCase();
+  return (
+    <View style={{ flex: 1 }}>
+      {/* A new map for each colour, so it opens again on the newest of them. */}
+      <PostMap
+        key={hue ?? 'all'}
+        posts={posts}
+        keep={keep}
+        topInset={showFilters ? filtersTop + FILTERS_HEIGHT : topInset}
+        empty={!hue ? 'Loading...' : measuring ? `Looking for ${label}…` : `No ${label} photos yet.`}
+      />
+      {showFilters ? <ColorFilters hue={hue} onHue={setHue} top={filtersTop} /> : null}
+    </View>
+  );
+}
+
+/** How many old photos are measured at once, and how long after opening it starts (so it doesn't slow the app's start). */
+const MEASURE_AT_ONCE = 4;
+const MEASURE_AFTER_MS = 1500;
+
+/**
+ * Measures the colours of photos posted before they were stored with them, a few at a time, in the background. `version` goes
+ * up as more are done; `measuring` is whether any are left. Not while `enabled` is false.
+ */
+function useMeasured(posts: Post[], enabled: boolean) {
+  const [version, setVersion] = useState(0);
+  const todo = useMemo(() => !enabled ? [] : posts.flatMap((p) => (p.kind === 'photo' ? p.photos : [])).filter((photo) => !paletteOf(photo)), [posts, enabled]);
+  useEffect(() => {
+    if (!todo.length) return;
+    let stopped = false;
+    const start = setTimeout(async () => {
+      for (let i = 0; i < todo.length && !stopped; i += MEASURE_AT_ONCE) {
+        await Promise.all(todo.slice(i, i + MEASURE_AT_ONCE).map((photo) => measureOld(photo, photoUri(photo))));
+        if (!stopped) setVersion((v) => v + 1);
+      }
+    }, MEASURE_AFTER_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(start);
+    };
+  }, [todo]);
+  return { version, measuring: todo.some((photo) => !paletteOf(photo)) };
+}
+
+/** The colour filters' circles, the ring round the one chosen, and the room their row takes. */
+const SWATCH = 24;
+const RING = 2;
+const RING_GAP = 2;
+const FILTERS_HEIGHT = SWATCH + (RING + RING_GAP) * 2;
+
+type HueLook = { hue: Hue; label: string; fill: (c: ReturnType<typeof useTheme>['colors']) => string };
+/** Each circle runs between the two colours it stands for; white and black are split down the middle. */
+const HUE_LOOKS: HueLook[] = [
+  { hue: 'red', label: 'Red and orange', fill: (c) => `linear-gradient(135deg, ${c.swatchRed}, ${c.swatchOrange})` },
+  { hue: 'yellow', label: 'Yellow', fill: (c) => `linear-gradient(135deg, ${c.swatchYellow}, ${c.swatchYellow})` },
+  { hue: 'green', label: 'Green', fill: (c) => `linear-gradient(135deg, ${c.swatchGreen}, ${c.swatchGreen})` },
+  { hue: 'blue', label: 'Blue', fill: (c) => `linear-gradient(135deg, ${c.swatchBlue}, ${c.swatchBlue})` },
+  { hue: 'purple', label: 'Purple and pink', fill: (c) => `linear-gradient(135deg, ${c.swatchPurple}, ${c.swatchPink})` },
+  { hue: 'mono', label: 'White and black', fill: (c) => `linear-gradient(135deg, ${c.swatchWhite} 50%, ${c.swatchBlack} 50%)` },
+];
+if (HUE_LOOKS.length !== HUES.length) throw new Error('Every colour needs a circle.');
+
+/** A row of coloured circles along the top: tap one to show only photos with a lot of that colour, and again to show them all. */
+function ColorFilters({ hue, onHue, top }: { hue: Hue | null; onHue: (hue: Hue | null) => void; top: number }) {
+  const { colors, space } = useTheme();
+  return (
+    <View pointerEvents="box-none" style={{ position: 'absolute', top, left: PAD - RING - RING_GAP, flexDirection: 'row', gap: space[2] }}>
+      {HUE_LOOKS.map((look) => {
+        const chosen = hue === look.hue;
+        return (
+          <Pressable
+            key={look.hue}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              onHue(chosen ? null : look.hue);
+            }}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel={`${look.label} photos`}
+            accessibilityState={{ selected: chosen }}
+            style={({ pressed }) => ({
+              padding: RING_GAP,
+              borderWidth: RING,
+              borderRadius: FILTERS_HEIGHT / 2,
+              borderColor: chosen ? colors.onBoard : 'transparent',
+              // The others step back while one's chosen.
+              opacity: pressed ? 0.7 : hue && !chosen ? 0.45 : 1,
+            })}
+          >
+            <View
+              style={{
+                width: SWATCH,
+                height: SWATCH,
+                borderRadius: SWATCH / 2,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: colors.coverOutline,
+                backgroundImage: look.fill(colors),
+              }}
+            />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
 }
 
 /**
@@ -529,9 +659,12 @@ export function PostMap({
   scrollBar = true,
   round = false,
   topInset = 0,
+  keep,
 }: {
   posts: Post[];
   everything?: boolean;
+  /** Which photos to show, if not all of them. */
+  keep?: (photo: Photo) => boolean;
   /** A round cluster with the newest in the middle (see `cluster`), rather than a timeline top to bottom. */
   round?: boolean;
   empty: string;
@@ -547,7 +680,11 @@ export function PostMap({
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 
   // `posts` is newest first.
-  const placed = useMemo(() => (round ? cluster : scatter)(itemsOf(posts, everything)), [posts, everything, round]);
+  // Only some of the photos showing, they're drawn closer together.
+  const placed = useMemo(() => {
+    const items = itemsOf(posts, everything, keep);
+    return round ? cluster(items) : scatter(items, keep ? TIGHT_SPACING : ROOMY_SPACING);
+  }, [posts, everything, round, keep]);
   const grow = round ? CLUSTER.grow : MIDDLE_SCALE;
   // The edges of every photo at its biggest, in the map's own units.
   const extent = useMemo(() => {

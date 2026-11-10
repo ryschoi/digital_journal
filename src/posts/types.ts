@@ -1,3 +1,4 @@
+import type { Palette } from './palette';
 import type { SongInfo } from './song';
 
 /**
@@ -11,6 +12,11 @@ export type Photo = {
   jpeg: string;
   width: number;
   height: number;
+  /**
+   * How much of it is each colour, for filtering by colour. Missing on photos posted before this was added. (An older
+   * `colors`, measured a different way, may also be in some photos' entries; it's ignored.)
+   */
+  palette?: Palette;
 };
 
 export type NotePost = { kind: 'note'; text: string };
