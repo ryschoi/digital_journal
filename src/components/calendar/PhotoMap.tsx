@@ -31,6 +31,10 @@ import { useTheme } from '@/theme/useTheme';
 
 import { dateOf, SCRUB_ROOM, Scrubber, ScrubberShade } from './Scrubber';
 
+import { CIRCLE, Fan, NEW_POST_GAP, type FanOption } from '@/components/feed/AddFan';
+import { GlassButton } from '@/components/feed/Glass';
+import { Icon } from '@/components/feed/Icon';
+import { useHomeLock } from '@/components/home/Home';
 import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
 /** How far in from either side (while zoomed in), and down from the top, a swipe turns the page rather than moving the map, as with the iOS back swipe. */
@@ -50,7 +54,9 @@ const MIDDLE_SCALE = 1.8;
  * newest in the middle, closer together, and growing less towards the middle (so they can sit closer without ever
  * overlapping as they're dragged through it).
  */
-const CLUSTER = { grow: 1.35, gap: 6, roomy: 10 };
+const CLUSTER = { grow: 1.35, gap: 6, roomy: 10, dateRoom: 16 + 14 };
+/** A closer-packed cluster (the Photos page): the same room for each at its biggest and its date, so none overlap, but less between them. */
+const TIGHT_CLUSTER = { ...CLUSTER, gap: 2, roomy: 3 };
 /** Each step out along the cluster's spiral: how much further from the middle, and how far round (the golden angle). */
 const SPIRAL_STEP = 6;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
@@ -236,7 +242,7 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
  * out from it, so they pack together in a rough circle, older ones further out. Spots are kept free for each at its
  * biggest, and for its date below it, as on the timeline.
  */
-function cluster(items: MapItem[]): Placed[] {
+function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] {
   const placed: (Placed & { room: number })[] = [];
   let lastK = 0;
   items.forEach((item) => {
@@ -244,12 +250,12 @@ function cluster(items: MapItem[]): Placed[] {
     const long = SMALLEST + own() * (LARGEST - SMALLEST);
     const width = item.aspect >= 1 ? long : long * item.aspect;
     const height = item.aspect >= 1 ? long / item.aspect : long;
-    const room = CLUSTER.gap + own() * CLUSTER.roomy;
+    const room = spacing.gap + own() * spacing.roomy;
     const free = (x: number, y: number) =>
       placed.every(
         (q) =>
-          Math.abs(x - q.x) >= ((width + q.width) * CLUSTER.grow) / 2 + Math.max(room, q.room) ||
-          Math.abs(y - q.y) >= ((height + q.height) * CLUSTER.grow) / 2 + DATE_ROOM + Math.max(room, q.room),
+          Math.abs(x - q.x) >= ((width + q.width) * spacing.grow) / 2 + Math.max(room, q.room) ||
+          Math.abs(y - q.y) >= ((height + q.height) * spacing.grow) / 2 + spacing.dateRoom + Math.max(room, q.room),
       );
     // Each starts its spiral at its own angle, so the cluster doesn't look wound up.
     const turn = own() * Math.PI * 2;
@@ -515,14 +521,10 @@ function ScrubBar({
 }
 
 /** Every photo posted, on the map (see PostMap). */
-/**
- * Whether the colour filters show along the top. Hidden for now; new photos still have their colours stored as they're
- * posted, so they're ready when the filters come back.
- */
+/** Whether the colour button shows. (Set false to hide them; new photos still have their colours stored.) */
 const COLOR_FILTERS = false;
 
 export function PhotoMap({ posts, topInset = 0 }: { posts: Post[]; topInset?: number }) {
-  const { space } = useTheme();
   const [hue, setHue] = useState<Hue | null>(null);
   const { version, measuring } = useMeasured(posts, COLOR_FILTERS);
   const keep = useMemo(() => {
@@ -535,7 +537,6 @@ export function PhotoMap({ posts, topInset = 0 }: { posts: Post[]; topInset?: nu
     };
   }, [hue, version]);
   const showFilters = COLOR_FILTERS && posts.some((p) => p.kind === 'photo');
-  const filtersTop = topInset + space[1];
   const label = HUE_LOOKS.find((l) => l.hue === hue)?.label.toLowerCase();
   return (
     <View style={{ flex: 1 }}>
@@ -544,10 +545,10 @@ export function PhotoMap({ posts, topInset = 0 }: { posts: Post[]; topInset?: nu
         key={hue ?? 'all'}
         posts={posts}
         keep={keep}
-        topInset={showFilters ? filtersTop + FILTERS_HEIGHT : topInset}
+        topInset={topInset}
         empty={!hue ? 'Loading...' : measuring ? `Looking for ${label}…` : `No ${label} photos yet.`}
       />
-      {showFilters ? <ColorFilters hue={hue} onHue={setHue} top={filtersTop} /> : null}
+      {showFilters ? <ColorFilters hue={hue} onHue={setHue} /> : null}
     </View>
   );
 }
@@ -580,12 +581,6 @@ function useMeasured(posts: Post[], enabled: boolean) {
   return { version, measuring: todo.some((photo) => !paletteOf(photo)) };
 }
 
-/** The colour filters' circles, the ring round the one chosen, and the room their row takes. */
-const SWATCH = 24;
-const RING = 2;
-const RING_GAP = 2;
-const FILTERS_HEIGHT = SWATCH + (RING + RING_GAP) * 2;
-
 type HueLook = { hue: Hue; label: string; fill: (c: ReturnType<typeof useTheme>['colors']) => string };
 /** Each circle runs between the two colours it stands for; white and black are split down the middle. */
 const HUE_LOOKS: HueLook[] = [
@@ -598,47 +593,86 @@ const HUE_LOOKS: HueLook[] = [
 ];
 if (HUE_LOOKS.length !== HUES.length) throw new Error('Every colour needs a circle.');
 
-/** A row of coloured circles along the top: tap one to show only photos with a lot of that colour, and again to show them all. */
-function ColorFilters({ hue, onHue, top }: { hue: Hue | null; onHue: (hue: Hue | null) => void; top: number }) {
-  const { colors, space } = useTheme();
+/** The colours of the wheel on the colour button and the fan's "all" card, clockwise from the top. */
+const WHEEL = ['swatchRed', 'swatchOrange', 'swatchYellow', 'swatchGreen', 'swatchBlue', 'swatchPurple', 'swatchPink'] as const;
+
+/** A colour wheel: a slice of each colour, edged faintly so it reads against the photos. */
+function ColorWheel({ size }: { size: number }) {
+  const { colors } = useTheme();
+  const r = size / 2;
+  const at = (turn: number) => {
+    const a = turn * Math.PI * 2 - Math.PI / 2;
+    return `${r + r * Math.cos(a)} ${r + r * Math.sin(a)}`;
+  };
   return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', top, left: PAD - RING - RING_GAP, flexDirection: 'row', gap: space[2] }}>
-      {HUE_LOOKS.map((look) => {
-        const chosen = hue === look.hue;
-        return (
-          <Pressable
-            key={look.hue}
-            onPress={() => {
-              void Haptics.selectionAsync();
-              onHue(chosen ? null : look.hue);
-            }}
-            hitSlop={4}
-            accessibilityRole="button"
-            accessibilityLabel={`${look.label} photos`}
-            accessibilityState={{ selected: chosen }}
-            style={({ pressed }) => ({
-              padding: RING_GAP,
-              borderWidth: RING,
-              borderRadius: FILTERS_HEIGHT / 2,
-              borderColor: chosen ? colors.onBoard : 'transparent',
-              // The others step back while one's chosen.
-              opacity: pressed ? 0.7 : hue && !chosen ? 0.45 : 1,
-            })}
-          >
-            <View
-              style={{
-                width: SWATCH,
-                height: SWATCH,
-                borderRadius: SWATCH / 2,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: colors.coverOutline,
-                backgroundImage: look.fill(colors),
-              }}
-            />
-          </Pressable>
-        );
-      })}
+    <View style={{ width: size, height: size, borderRadius: r, overflow: 'hidden', borderWidth: 1, borderColor: colors.boardScrim }}>
+      <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
+        {WHEEL.map((name, i) => (
+          <Path key={name} d={`M ${r} ${r} L ${at(i / WHEEL.length)} A ${r} ${r} 0 0 1 ${at((i + 1) / WHEEL.length)} Z`} fill={colors[name]} />
+        ))}
+      </Svg>
     </View>
+  );
+}
+
+/** A colour's circle, filled as its look says, edged faintly. */
+function Swatch({ look, size }: { look: HueLook; size: number }) {
+  const { colors } = useTheme();
+  return (
+    <View
+      style={{ width: size, height: size, borderRadius: size / 2, borderWidth: 1, borderColor: colors.boardScrim, backgroundImage: look.fill(colors) }}
+    />
+  );
+}
+
+/** The colour button's size, the same as the feed's +. */
+const COLOR_BUTTON = 36;
+type ColorKey = Hue | 'all';
+
+/**
+ * One round button where the feed's + is: a colour wheel, or the colour chosen. Tap it and the colours fan out above it,
+ * as the feed's + does (the wheel, for every photo, then each colour); tap one to show only photos with a lot of it.
+ */
+function ColorFilters({ hue, onHue }: { hue: Hue | null; onHue: (hue: Hue | null) => void }) {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const [open, setOpen] = useState(false);
+  // The fan spins with a sideways swipe, so the pages stay put while it's open.
+  useHomeLock(open);
+  const chosen = HUE_LOOKS.find((l) => l.hue === hue);
+  const options: FanOption<ColorKey>[] = [
+    { key: 'all', label: 'All colors', face: () => <ColorWheel size={CIRCLE} /> },
+    ...HUE_LOOKS.map((look) => ({ key: look.hue, label: look.label, face: () => <Swatch look={look} size={CIRCLE} /> })),
+  ];
+  return (
+    <>
+      <Fan
+        options={options}
+        opensOn={hue ?? 'all'}
+        visible={open}
+        onChoose={(key) => {
+          setOpen(false);
+          onHue(key === 'all' ? null : key);
+        }}
+        onClose={() => setOpen(false)}
+      />
+      {/* Above the fan, so it can close it again. */}
+      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }}>
+        {open ? (
+          <GlassButton icon={<Icon ios="xmark" material="close" size={16} color={colors.onBoard} />} onPress={() => setOpen(false)} accessibilityLabel="Close" />
+        ) : (
+          <Pressable
+            onPress={() => setOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={chosen ? `Colour: ${chosen.label}. Choose another` : 'Show photos by colour'}
+            hitSlop={8}
+            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+          >
+            {chosen ? <Swatch look={chosen} size={COLOR_BUTTON} /> : <ColorWheel size={COLOR_BUTTON} />}
+          </Pressable>
+        )}
+      </View>
+    </>
   );
 }
 
@@ -665,8 +699,8 @@ export function PostMap({
   everything?: boolean;
   /** Which photos to show, if not all of them. */
   keep?: (photo: Photo) => boolean;
-  /** A round cluster with the newest in the middle (see `cluster`), rather than a timeline top to bottom. */
-  round?: boolean;
+  /** A round cluster with the newest in the middle (see `cluster`), rather than a timeline top to bottom; `tight` packs it closer. */
+  round?: boolean | 'tight';
   empty: string;
   onHold?: (postId: string) => void;
   /** Whether the scroll bar shows along the bottom. */
@@ -683,7 +717,7 @@ export function PostMap({
   // Only some of the photos showing, they're drawn closer together.
   const placed = useMemo(() => {
     const items = itemsOf(posts, everything, keep);
-    return round ? cluster(items) : scatter(items, keep ? TIGHT_SPACING : ROOMY_SPACING);
+    return round ? cluster(items, round === 'tight' ? TIGHT_CLUSTER : CLUSTER) : scatter(items, keep ? TIGHT_SPACING : ROOMY_SPACING);
   }, [posts, everything, round, keep]);
   const grow = round ? CLUSTER.grow : MIDDLE_SCALE;
   // The edges of every photo at its biggest, in the map's own units.

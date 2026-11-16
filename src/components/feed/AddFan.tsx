@@ -26,14 +26,16 @@ export type AddOption = 'note' | 'song' | 'photo' | 'camera';
 
 const OPTIONS: { key: AddOption; label: string; ios: SFSymbol; material: AndroidSymbol }[] = [
   { key: 'note', label: 'Note', ios: 'text.alignleft', material: 'notes' },
-  { key: 'song', label: 'Song', ios: 'music.note', material: 'music_note' },
   { key: 'photo', label: 'Photo', ios: 'photo.fill.on.rectangle.fill', material: 'photo_library' },
+  { key: 'song', label: 'Song', ios: 'music.note', material: 'music_note' },
   { key: 'camera', label: 'Camera', ios: 'camera.fill', material: 'photo_camera' },
 ];
 
-const SLOTS = OPTIONS.length;
+/** One card on a fan: its key, the name shown above the fan while it's in the middle, and what's drawn in its circle. */
+export type FanOption<K extends string> = { key: K; label: string; face: (glassOn: boolean) => ReactNode };
+
 // From Figma (Capstone process book, node 78:133), with the circle and icon scaled up 1.25×: a 55pt glass circle.
-const CIRCLE = 55;
+export const CIRCLE = 55;
 /** A card's tap area: the circle, with a little room either side. */
 const CARD_W = 80;
 const CARD_H = CIRCLE;
@@ -61,7 +63,7 @@ function angleOf(slot: number, spin: number, g: Geometry) {
 }
 
 /** The dark glass circle behind each option's icon. */
-function GlassCircle({ on, children }: { on: boolean; children: ReactNode }) {
+export function GlassCircle({ on, children }: { on: boolean; children: ReactNode }) {
   const shape = { width: CIRCLE, height: CIRCLE, borderRadius: CIRCLE / 2, alignItems: 'center', justifyContent: 'center' } as const;
   if (liquidGlass) {
     // Glass that's switched on under opacity 0 never draws, so it's only switched on once the card has started fading in.
@@ -87,16 +89,14 @@ function Card({
   spin,
   progress,
   g,
-  glassOn,
+  children,
 }: {
   slot: number;
   spin: SharedValue<number>;
   progress: SharedValue<number>;
   g: Geometry;
-  glassOn: boolean;
+  children: ReactNode;
 }) {
-  const { colors } = useTheme();
-  const option = OPTIONS[slot % OPTIONS.length];
   const style = useAnimatedStyle(() => {
     const a = angleOf(slot, spin.value, g);
     // A short rise, a touch further for cards out on the arc, so the fan opens from the middle.
@@ -113,21 +113,31 @@ function Card({
   });
   return (
     <Animated.View style={[{ position: 'absolute', left: 0, top: 0, width: CARD_W, height: CARD_H }, style]}>
-      <View style={{ flex: 1, alignItems: 'center' }}>
-        <GlassCircle on={glassOn}>
-          <Icon ios={option.ios} material={option.material} size={24} color={colors.onBoard} />
-        </GlassCircle>
-      </View>
+      <View style={{ flex: 1, alignItems: 'center' }}>{children}</View>
     </Animated.View>
   );
 }
 
 /**
- * What can be added, as cards fanned along a curve at the bottom of the
- * screen. Swipe to spin the wheel, tap a card to add it, tap anywhere else to close.
+ * Choices as cards fanned along a curve at the bottom of the screen, above a button in the middle (the feed's +, the photo
+ * map's colours). Swipe to spin the wheel, tap a card to choose it, tap anywhere else to close. Opens with `opensOn` in the middle.
  */
-export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onChoose: (o: AddOption) => void; onClose: () => void }) {
+export function Fan<K extends string>({
+  options,
+  opensOn,
+  visible,
+  onChoose,
+  onClose,
+}: {
+  options: FanOption<K>[];
+  opensOn: K;
+  visible: boolean;
+  onChoose: (key: K) => void;
+  onClose: () => void;
+}) {
   const { colors } = useTheme();
+  const SLOTS = options.length;
+  const OPENS_ON = Math.max(0, options.findIndex((o) => o.key === opensOn));
   const screen = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -138,8 +148,8 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
   const g: Geometry = { cx: screen.width / 2, cy: top + r, r, step };
   // The wheel stops with the first card in the middle at one end, the last at the other.
   const minSpin = -(SLOTS - 1) * step;
-  // Opens on a card near the middle of the set (Song).
-  const restSpin = -Math.floor((SLOTS - 1) / 2) * step;
+  // Opens on `opensOn`.
+  const restSpin = -OPENS_ON * step;
 
   const spin = useSharedValue(0);
   const startSpin = useSharedValue(0);
@@ -154,7 +164,7 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
     } else {
       progress.set(withTiming(0, { duration: 180 }));
     }
-  }, [visible, spin, progress, step, restSpin]);
+  }, [visible, spin, progress, step, restSpin, OPENS_ON]);
 
   // On while the cards are at least a little visible (see GlassCircle).
   const [glassOn, setGlassOn] = useState(false);
@@ -166,7 +176,7 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
   );
 
   // The card in the middle names itself above the fan, with a tick each time one passes, like a picker wheel.
-  const [middle, setMiddle] = useState(0);
+  const [middle, setMiddle] = useState(OPENS_ON);
   const tick = () => void Haptics.selectionAsync();
   useAnimatedReaction(
     () => Math.min(SLOTS - 1, Math.max(0, Math.round(-spin.value / step))),
@@ -176,6 +186,8 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
       if (before !== null && progress.value > 0.95) runOnJS(tick)();
     },
   );
+
+  const chooseSlot = (slot: number) => onChoose(options[slot].key);
 
   const pan = Gesture.Pan()
     .activeOffsetX([-8, 8])
@@ -215,7 +227,7 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
         nearest = Math.abs(a);
       }
     }
-    if (hit >= 0) runOnJS(onChoose)(OPTIONS[hit % OPTIONS.length].key);
+    if (hit >= 0) runOnJS(chooseSlot)(hit);
     else runOnJS(onClose)();
   });
 
@@ -229,15 +241,32 @@ export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onCho
     <GestureDetector gesture={Gesture.Exclusive(pan, tap)}>
       <View style={StyleSheet.absoluteFill} pointerEvents={visible ? 'auto' : 'none'}>
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.boardScrim }, scrim]} />
-        {Array.from({ length: SLOTS }, (_, slot) => (
-          <Card key={slot} slot={slot} spin={spin} progress={progress} g={g} glassOn={glassOn} />
+        {options.map((option, slot) => (
+          <Card key={option.key} slot={slot} spin={spin} progress={progress} g={g}>
+            {option.face(glassOn)}
+          </Card>
         ))}
         <Animated.View style={[{ position: 'absolute', left: 0, right: 0, top: top - CARD_H / 2 - LABEL_GAP - type.fanLabel.lineHeight }, label]}>
           <Text numberOfLines={1} style={[type.fanLabel, { color: colors.onBoard, textAlign: 'center' }]}>
-            {OPTIONS[middle].label}
+            {options[Math.min(middle, SLOTS - 1)].label}
           </Text>
         </Animated.View>
       </View>
     </GestureDetector>
   );
+}
+
+/** The feed's fan: what can be posted, opening on Photo. */
+export function AddFan({ visible, onChoose, onClose }: { visible: boolean; onChoose: (o: AddOption) => void; onClose: () => void }) {
+  const { colors } = useTheme();
+  const options: FanOption<AddOption>[] = OPTIONS.map((o) => ({
+    key: o.key,
+    label: o.label,
+    face: (glassOn) => (
+      <GlassCircle on={glassOn}>
+        <Icon ios={o.ios} material={o.material} size={24} color={colors.onBoard} />
+      </GlassCircle>
+    ),
+  }));
+  return <Fan options={options} opensOn="photo" visible={visible} onChoose={onChoose} onClose={onClose} />;
 }

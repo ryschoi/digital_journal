@@ -99,6 +99,11 @@ type Track = {
  * Resolves null if the user backs out of signing in. Rejects with a message to show if nothing's playing.
  */
 export async function spotifyNowPlaying(): Promise<SongInfo | null> {
+  return (await spotifyPlayback())?.song ?? null;
+}
+
+/** As spotifyNowPlaying, with whether it's playing right now (`isPlaying`) or paused. */
+export async function spotifyPlayback(): Promise<{ song: SongInfo; isPlaying: boolean } | null> {
   let token = await accessToken();
   if (!token) {
     if (!(await connect())) return null;
@@ -113,11 +118,18 @@ export async function spotifyNowPlaying(): Promise<SongInfo | null> {
   }
   if (res.status === 204) throw new Error("Nothing's playing on Spotify right now.");
   if (!res.ok) throw new Error("Couldn't reach Spotify.");
-  const { item, currently_playing_type } = (await res.json()) as { item: Track | null; currently_playing_type?: string };
+  const { item, currently_playing_type, is_playing } = (await res.json()) as {
+    item: Track | null;
+    currently_playing_type?: string;
+    is_playing?: boolean;
+  };
   // Podcasts and ads come back without a track.
   if (!item || currently_playing_type !== 'track') throw new Error("That isn't a song. Play a song on Spotify and try again.");
   const url = item.external_urls?.spotify;
   if (!url) throw new Error("Couldn't get a link for that song.");
   // Images come largest first.
-  return { url, title: item.name, artist: item.artists?.map((a) => a.name).join(', '), artworkUrl: item.album?.images?.[0]?.url };
+  return {
+    song: { url, title: item.name, artist: item.artists?.map((a) => a.name).join(', '), artworkUrl: item.album?.images?.[0]?.url },
+    isPlaying: !!is_playing,
+  };
 }

@@ -50,6 +50,8 @@ export const type = {
   /** A sheet's title and what's typed in it, in iOS's own sizes (Headline, Body). */
   sheetTitle: { ...system, fontWeight: '600', fontSize: 17, lineHeight: 22 },
   sheetBody: { ...system, fontWeight: '400', fontSize: 17, lineHeight: 22 },
+  /** The new post sheet's caption, from Figma (130:123). */
+  composerLabel: { ...system, fontWeight: '400', fontSize: 16, lineHeight: 18, letterSpacing: -0.08 },
   /** The person's name, above the calendar. */
   profileName: { ...font('mono', 400), fontSize: 15, lineHeight: 20, textTransform: 'uppercase', letterSpacing: 1 },
   /** The name of the option in the middle of the add fan. */

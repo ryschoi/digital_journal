@@ -24,6 +24,7 @@ import { CircleButton } from "@/components/feed/CircleButton";
 import { Icon } from "@/components/feed/Icon";
 import { deleteCollection, setInCollection } from "@/posts/posts";
 import { forgetCollection, useJournal } from "@/posts/usePosts";
+import { hasLinerNotes } from "@/components/collections/LinerNotesContent";
 import { useTheme } from "@/theme/useTheme";
 
 /** How long after leaving a deleted collection's screen it's deleted: about as long as going back takes. */
@@ -113,14 +114,11 @@ export default function CollectionScreen() {
   );
 
   const hasPhotos = shown.some((p) => p.kind === "photo");
-  // How it opens: on the photos, with the liner notes down, if there are any photos. Without, the liner notes are what there
-  // is to see: halfway up for mostly songs (or as many songs as notes), all the way up for mostly notes.
+  // How it opens: on the photos, with the liner notes down, if there are any photos. Without, the liner notes (songs, notes,
+  // or both) are what there is to see, so they open all the way up.
   const openingDetent = useMemo<Detent>(() => {
     if (hasPhotos) return "closed";
-    const songs = shown.filter((p) => p.kind === "song").length;
-    const notes = shown.filter((p) => p.kind === "note" && p.text.trim()).length;
-    if (songs === 0 && notes === 0) return "closed";
-    return notes > songs ? "full" : "half";
+    return hasLinerNotes(shown) ? "full" : "closed";
   }, [hasPhotos, shown]);
 
   const onHold = (postId: string) => {

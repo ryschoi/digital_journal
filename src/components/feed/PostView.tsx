@@ -205,7 +205,7 @@ export function SongCard({
 }
 
 /**
- * What sits above a post's caption: a song, or photos (with where they were taken above). A note has none.
+ * What sits above a post's caption: a song, or photos (with their song and where they were taken above), or a note's song.
  * A song takes the touch for itself, so it's handed `onLongPress` too.
  */
 export function PostMedia({
@@ -227,9 +227,15 @@ export function PostMedia({
         onLongPress={onLongPress}
       />
     );
-  if (post.kind !== "photo") return null;
+  if (post.kind === "note")
+    return post.song ? (
+      <View style={{ paddingTop: 4 }}>
+        <PhotoSong song={post.song} onLongPress={onLongPress} />
+      </View>
+    ) : null;
   return (
     <View style={{ gap: 6 }}>
+      {post.song ? <PhotoSong song={post.song} onLongPress={onLongPress} /> : null}
       {post.location ? (
         <View
           style={{
@@ -258,6 +264,46 @@ export function PostMedia({
       ) : null}
       <Photos photos={post.photos} width={width} />
     </View>
+  );
+}
+
+/** The song with some photos: a small cover, then its title and artist on one line. Tapping it opens it in its app. */
+export function PhotoSong({ song, onLongPress }: { song: SongInfo; onLongPress?: () => void }) {
+  const { colors, type } = useTheme();
+  const words = [song.title, song.artist].filter(Boolean).join(" · ");
+  return (
+    <Pressable
+      onPress={() => void Linking.openURL(song.url)}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      accessibilityRole="link"
+      accessibilityLabel={`Play ${words}`}
+      hitSlop={{ top: 6, bottom: 6 }}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 4,
+        alignSelf: "flex-start",
+        maxWidth: "100%",
+        opacity: pressed ? 0.6 : 1,
+      })}
+    >
+      {song.artworkUrl ? (
+        <Image
+          source={{ uri: song.artworkUrl }}
+          contentFit="cover"
+          style={{ width: 16, height: 16, borderRadius: 3, backgroundColor: colors.widgetFill }}
+          transition={150}
+        />
+      ) : (
+        <Icon ios="music.note" material="music_note" size={12} color={colors.onBoardMuted} />
+      )}
+      {/* Nudged up a little, to sit level with the middle of the cover. */}
+      <RNText numberOfLines={1} style={[type.postTime, { flexShrink: 1, color: colors.onBoard, top: -2 }]}>
+        {words}
+      </RNText>
+    </Pressable>
   );
 }
 
