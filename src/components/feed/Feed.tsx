@@ -1,6 +1,7 @@
 import { BlurTargetView } from 'expo-blur';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Platform, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
@@ -17,13 +18,18 @@ import { CollectionPicker } from '@/components/collections/CollectionPicker';
 
 import { AddFan, NEW_POST_GAP, type AddOption } from './AddFan';
 import { Composer, type Draft } from './Composer';
-import { GlassButton } from './Glass';
+import { Glass, GlassButton } from './Glass';
 import { Icon } from './Icon';
 import type { PostChoices } from './postActions';
 import { PostView } from './PostView';
+import { Chip, PlusMark, songLabel, useNowPlaying } from './SongChip';
 import { SongSheet } from './SongSheet';
 import { promptForSong } from './songActions';
 
+/** Whether the song playing on Spotify shows above the + to post in one tap. Hidden for now (and Spotify's not asked while it is). */
+const NOW_PLAYING_CHIP = false;
+/** The + button's size (GlassButton). */
+const PLUS_SIZE = 36;
 /** Extra room above the first post of each day, so days read as groups. */
 const DAY_GAP = 40;
 /** A post counts as at the top once a little of it shows under the header. */
@@ -81,6 +87,8 @@ export function Feed({ posts, collections, focus }: { posts: Post[]; collections
   const [collecting, setCollecting] = useState<Post | null>(null);
   // The fan spins with a sideways swipe, so the pages stay put while it's open.
   useHomeLock(fanOpen);
+  // What's playing on Spotify, offered above the + to post in one tap. Not asked while writing a post (that sheet asks itself).
+  const nowPlaying = useNowPlaying(NOW_PLAYING_CHIP && draft === null);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -199,6 +207,29 @@ export function Feed({ posts, collections, focus }: { posts: Post[]; collections
           </>
         }
       />
+
+      {/* The song playing right now, just above the +: tap to post it. Only while it's playing, and out of the way of the fan. */}
+      {NOW_PLAYING_CHIP && nowPlaying.song && nowPlaying.live && !fanOpen ? (
+        <Animated.View
+          entering={FadeIn.duration(250)}
+          exiting={FadeOut.duration(200)}
+          pointerEvents="box-none"
+          style={{ position: 'absolute', left: FEED_PAD, right: FEED_PAD, bottom: insets.bottom + NEW_POST_GAP + PLUS_SIZE + space[3], alignItems: 'center' }}
+        >
+          {/* Frosted, as it floats over the posts. */}
+          <Glass style={{ borderRadius: 100, maxWidth: '100%' }}>
+            <Chip
+              key={nowPlaying.song.url}
+              song={nowPlaying.song}
+              live
+              label={nowPlaying.song.title}
+              trailing={<PlusMark />}
+              onPress={() => startSong(nowPlaying.song!)}
+              accessibilityLabel={`Post now playing: ${songLabel(nowPlaying.song)}`}
+            />
+          </Glass>
+        </Animated.View>
+      ) : null}
 
       <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
 

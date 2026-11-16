@@ -4,12 +4,12 @@ import type { ReactNode } from 'react';
 import { Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 
 import { PAD } from '@/components/BoardHeader';
-import type { NotePost, Post, SongPost } from '@/posts/types';
+import { songsOf, type NotePost, type Post, type SongOf } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
 
-type Song = SongPost & Post;
+type Song = SongOf;
 type Note = NotePost & Post;
 
 /**
@@ -37,13 +37,13 @@ const ROW_COVER = 44;
 /** What goes in a collection's liner notes, from its posts (newest first): its songs and notes, oldest first, as they'd read. */
 export function linerPosts(posts: Post[]): { songs: Song[]; notes: Note[] } {
   return {
-    songs: posts.filter((p): p is Song => p.kind === 'song').reverse(),
+    songs: songsOf(posts).reverse(),
     notes: posts.filter((p): p is Note => p.kind === 'note' && p.text.trim().length > 0).reverse(),
   };
 }
 
 /** Whether a collection has liner notes at all: a song, or a note with something in it. */
-export const hasLinerNotes = (posts: Post[]) => posts.some((p) => p.kind === 'song' || (p.kind === 'note' && p.text.trim().length > 0));
+export const hasLinerNotes = (posts: Post[]) => songsOf(posts).length > 0 || posts.some((p) => p.kind === 'note' && p.text.trim().length > 0);
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const dayOf = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

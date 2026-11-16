@@ -37,9 +37,14 @@ export function countsIn(posts: Post[]) {
   let songs = 0;
   let notes = 0;
   for (const p of posts) {
-    if (p.kind === "photo") photos += p.photos.length;
-    else if (p.kind === "song") songs += 1;
-    else if (p.text.trim()) notes += 1;
+    if (p.kind === "photo") {
+      photos += p.photos.length;
+      if (p.song) songs += 1;
+    } else if (p.kind === "song") songs += 1;
+    else {
+      if (p.song) songs += 1;
+      if (p.text.trim()) notes += 1;
+    }
   }
   return { photos, songs, notes };
 }

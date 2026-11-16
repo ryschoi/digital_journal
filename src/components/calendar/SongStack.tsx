@@ -30,7 +30,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BOTTOM_SPACE, PAD, RADIUS } from "@/components/BoardHeader";
 import { Text } from "@/components/ui";
-import type { Post, SongPost } from "@/posts/types";
+import { songsOf, type Post, type SongOf } from "@/posts/types";
 import { useTheme } from "@/theme/useTheme";
 
 import { NoteBlur } from "./NoteBlur";
@@ -73,7 +73,7 @@ function along(p: number) {
   return Math.sign(p) * (near * GAP + far * PACKED);
 }
 
-type Song = SongPost & Post;
+type Song = SongOf;
 
 function StackedCover({
   song,
@@ -182,10 +182,7 @@ export function SongStack({ posts }: { posts: Post[] }) {
   );
 
   // `posts` is newest first.
-  const songs = useMemo(
-    () => posts.filter((p): p is Song => p.kind === "song"),
-    [posts],
-  );
+  const songs = useMemo(() => songsOf(posts), [posts]);
 
   const ref = useAnimatedRef<Animated.ScrollView>();
   const scroll = useSharedValue(0);
@@ -258,7 +255,7 @@ export function SongStack({ posts }: { posts: Post[] }) {
             paddingTop: space[6],
           }}
         >
-          Songs you post will stack up here.
+          Loading...
         </Text>
       </View>
     );

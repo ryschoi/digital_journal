@@ -19,6 +19,8 @@ const PEEK = 72;
 const OPEN_SHARE = 0.5;
 /** All the way up, how far below the header its top edge stops. */
 const UNDER_HEADER = 8;
+/** How much of the top of the sheet the handle takes for dragging, its pill a little way down it. */
+const HANDLE_ZONE = 48;
 /** How far above the sheet its blur reaches, fading out. */
 const BLUR_FADE = 72;
 /** How far inside the sheet's top edge the blur and its darkening start to fade, so the edge is soft rather than a line. */
@@ -51,9 +53,9 @@ export type LinerNotesHandle = {
  * A collection's songs and notes, as a record's liner notes, in a sheet over the bottom of its map. It has no background of
  * its own: the map blurs behind it, the blur fading out just above its top edge, as under the feed's dates. Down, it shows
  * the songs' covers stacked up and how many songs and notes; drag it up, or tap it, and it comes halfway up the screen with
- * a faint handle and the soundtrack and the notes. Drag it up again and it goes nearly to the top, where the list scrolls.
- * The map above it still moves while it's up. Swipe down on it (at the top of the list) to bring it back down a step at a
- * time, or tap the map, which calls `close` on `ref`, to put it away. Nothing shows if there are neither songs nor notes.
+ * a faint handle and the soundtrack and the notes, which scroll. Only dragging the handle up (or tapping it) takes it nearly
+ * to the top. The map above it still moves while it's up. Swipe down on the list (at its top) or drag the handle to bring it
+ * back down, or tap the map, which calls `close` on `ref`, to put it away. Nothing shows if there are neither songs nor notes.
  */
 export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'closed', ref }: LinerNotesProps) {
   const { colors, space } = useTheme();
@@ -73,9 +75,8 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
   const offset = useSharedValue(initial === 'full' ? 0 : initial === 'half' ? half : closed);
   const [detent, setDetent] = useState<Detent>(initial);
   const open = detent !== 'closed';
-  // All the way up, the list scrolls, and a swipe down only moves the sheet once it's scrolled to the top. Halfway, the list
-  // stays put and a drag either way moves the sheet.
-  const full = useSharedValue(initial === 'full');
+  // Where it's resting (its offset): a drag on the list never takes it higher than this, only the handle does.
+  const restAt = useSharedValue(initial === 'full' ? 0 : initial === 'half' ? half : closed);
   // How far the list is scrolled: a swipe down only moves the sheet once it's at the top.
   const scrollY = useSharedValue(0);
   // Once it's all the way down, the list goes back to the top, so it opens there next time.
@@ -95,11 +96,11 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
             if (done) runOnJS(toTop)();
           }),
         );
-        full.set(false);
+        restAt.set(closed);
         setDetent('closed');
       },
     }),
-    [open, closed, offset, full, toTop],
+    [open, closed, offset, restAt, toTop],
   );
 
   // Nothing to animate away here: once it's hidden, it's gone.
@@ -116,14 +117,15 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
         if (done && at === 'closed') runOnJS(toTop)();
       }),
     );
-    full.set(at === 'full');
+    restAt.set(to);
     runOnJS(setDetent)(at);
   };
-  // Let go: a fling goes on to the next height the way it was going; otherwise it settles at the nearest.
-  const release = (velocity: number) => {
+  // Let go: a fling goes on to the next height the way it was going; otherwise it settles at the nearest. None higher than
+  // `highest`, for a drag that mustn't take it further up.
+  const release = (velocity: number, highest = 0) => {
     'worklet';
     const y = offset.value;
-    const stops = [0, half, closed];
+    const stops = [0, half, closed].filter((s) => s >= highest);
     if (Math.abs(velocity) > FLING) {
       const ahead = velocity < 0 ? stops.filter((s) => s < y - 1) : stops.filter((s) => s > y + 1);
       if (ahead.length) return settleAt(velocity < 0 ? Math.max(...ahead) : Math.min(...ahead));
@@ -151,22 +153,47 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
     },
   });
   const grab = useExclusiveGestures(drag, tap);
-  // While it's up, a drag anywhere on it moves it with the finger: halfway, either way; all the way up, down only, once the
-  // list is scrolled to the top (alongside the list's own scrolling, which doesn't bounce there, so the sheet moves instead).
+  // While it's up, the list scrolls (halfway or all the way up), and a swipe down on it, once it's scrolled to the top, brings
+  // the sheet down with the finger (alongside the list's own scrolling, which doesn't bounce there, so the sheet moves
+  // instead). It never takes the sheet higher than it's resting: only the handle does that.
   const pull = usePanGesture({
     enabled: open,
     activeOffsetY: [-6, 6],
     onUpdate: (e) => {
       'worklet';
-      if (full.value && offset.value <= 0 && (scrollY.value > 0 || e.changeY < 0)) return;
+      const rest = restAt.value;
+      if (offset.value <= rest && (scrollY.value > 0 || e.changeY < 0)) return;
+      offset.set(Math.min(closed, Math.max(rest, offset.value + e.changeY)));
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      if (offset.value <= restAt.value) return;
+      release(e.velocityY, restAt.value);
+    },
+  });
+  // The handle: drag it to move the sheet any way, up to fill the screen or back down; tap it to go between halfway and all
+  // the way up.
+  const handleDrag = usePanGesture({
+    enabled: open,
+    activeOffsetY: [-4, 4],
+    onUpdate: (e) => {
+      'worklet';
       offset.set(Math.min(closed, Math.max(0, offset.value + e.changeY)));
     },
     onDeactivate: (e) => {
       'worklet';
-      if (full.value && offset.value <= 0) return;
       release(e.velocityY);
     },
   });
+  const handleTap = useTapGesture({
+    enabled: open,
+    onDeactivate: (e) => {
+      'worklet';
+      if (e.canceled) return;
+      settleAt(restAt.value === 0 ? half : 0);
+    },
+  });
+  const handle = useExclusiveGestures(handleDrag, handleTap);
 
   // The blur and everything on it move together.
   const sheet = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
@@ -191,11 +218,7 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
         <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height }}>
           <GestureDetector gesture={pull}>
             <Animated.View style={[StyleSheet.absoluteFill, content]} pointerEvents={open ? 'auto' : 'none'}>
-              {/* A faint handle, once it's up: it can be dragged further, or back down. */}
-              <View
-                pointerEvents="none"
-                style={{ position: 'absolute', top: space[6], alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: colors.onBoardMuted, opacity: 0.4, zIndex: 1 }}
-              />
+
               {/* What scrolls up fades out under the top edge, where the blur fades too, rather than being cut off in a line. */}
               <FadeTop fade={FADE_INTO} height={height} style={{ flex: 1 }}>
               <ScrollView
@@ -204,14 +227,33 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
                 bounces={false}
                 onScroll={(e) => scrollY.set(e.nativeEvent.contentOffset.y)}
                 scrollEventThrottle={16}
-                // Starts below where the blur begins to fade, so the first words are on the full blur.
-                contentContainerStyle={{ paddingTop: FADE_INTO + space[3], paddingBottom: insets.bottom + space[6] }}
+                // Starts below where the blur begins to fade, so the first words are on the full blur. Halfway, the bottom of
+                // the list is off the bottom of the screen, so there's that much more room at its end to scroll it into view.
+                contentContainerStyle={{
+                  paddingTop: FADE_INTO + space[3],
+                  paddingBottom: insets.bottom + space[6] + (detent === 'half' ? half : 0),
+                }}
                 showsVerticalScrollIndicator={false}
-                scrollEnabled={detent === 'full'}
+                scrollEnabled={open}
               >
                 <Tracklist songs={songs} notes={notes} onHold={onHold} />
               </ScrollView>
               </FadeTop>
+            </Animated.View>
+          </GestureDetector>
+
+          {/* A faint handle, once it's up, along the top of the sheet: the only way to take it higher. Over the list, where
+              its top fades out anyway. */}
+          <GestureDetector gesture={handle}>
+            <Animated.View
+              pointerEvents={open ? 'auto' : 'none'}
+              accessible={open}
+              accessibilityRole="adjustable"
+              accessibilityLabel="Liner notes"
+              accessibilityHint="Drag up to fill the screen, or down to put it away."
+              style={[{ position: 'absolute', left: 0, right: 0, top: 0, height: HANDLE_ZONE }, content]}
+            >
+              <View style={{ position: 'absolute', top: space[6], alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: colors.onBoardMuted, opacity: 0.4 }} />
             </Animated.View>
           </GestureDetector>
 

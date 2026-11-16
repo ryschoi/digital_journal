@@ -1,37 +1,48 @@
 import { useState } from 'react';
-import { Modal, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
+import { Alert, Modal, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD, PAD } from '@/components/BoardHeader';
-import { textOf, type PostContent, type SongSize } from '@/posts/types';
+import { pickPhotos } from '@/posts/photo';
+import type { SongInfo } from '@/posts/song';
+import { textOf, type Photo, type PostContent, type SongSize } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
+import { GlassButton } from './Glass';
 import { Icon } from './Icon';
-import { PostMedia } from './PostView';
+import { PhotoSongField } from './PhotoSongField';
+import { photoHeight, Photos, PostMedia } from './PostView';
 import { SheetToolbar } from './SheetToolbar';
 import { SizeSwitch } from './SizeSwitch';
 
 // A writing surface, not a form field, so no browser focus outline.
 const noOutline: TextStyle = { outlineWidth: 0 };
 
+/** From Figma (130:123): a photo post's sheet has 20pt margins, and its preview is about three-quarters of the width between them. */
+const PHOTO_SHEET_PAD = 20;
+const PREVIEW_SCALE = 0.76;
+
 /** The sheet's title while editing, by what's being edited. */
 const EDIT_TITLES: Record<PostContent['kind'], string> = { note: 'Edit note', song: 'Edit music', photo: 'Edit post' };
+
+/** The sheet's title for a new post, by what's being posted. */
+const NEW_TITLES: Record<PostContent['kind'], string> = { note: 'New Note', song: 'New Song', photo: 'New Photo' };
 
 /** What's being posted, or a post being edited (`id`). */
 export type Draft = { content: PostContent; id?: string };
 
-/** The draft with what was chosen and typed: the note, a song's cover size, and where photos were taken. Blank fields are left out. */
-function withTyped(content: PostContent, text: string, location: string, size: SongSize): PostContent {
-  if (content.kind === 'note') return { ...content, text };
+/** The draft with what was chosen and typed: the note, a song's cover size, and the photos, where they were taken and their song. Blank fields are left out. */
+function withTyped(content: PostContent, text: string, location: string, size: SongSize, song: SongInfo | undefined, photos: Photo[]): PostContent {
+  if (content.kind === 'note') return { ...content, text, song };
   const note = text.trim() ? text : undefined;
   if (content.kind === 'song') return { ...content, note, size: size === 'large' ? 'large' : undefined };
-  return { ...content, note, location: location.trim() || undefined };
+  return { ...content, photos, note, location: location.trim() || undefined, song };
 }
 
 /**
  * A sheet for writing a post: the song or photos at the top, as they'll look
- * in the feed, and the note to go with them; or just the note. Editing changes
- * only the words, never the date.
+ * in the feed, and the note to go with them; or just the note. Photos can be
+ * picked again from the button on them. Editing never changes the date.
  */
 export function Composer({ draft, onPost, onClose }: { draft: Draft | null; onPost: (draft: Draft) => void; onClose: () => void }) {
   return (
@@ -47,63 +58,101 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [text, setText] = useState(textOf(draft.content));
-  const [location, setLocation] = useState(draft.content.kind === 'photo' ? (draft.content.location ?? '') : '');
+  // Location's field is hidden for now; a post that already has one keeps it.
+  const [location] = useState(draft.content.kind === 'photo' ? (draft.content.location ?? '') : '');
   const [size, setSize] = useState<SongSize>(draft.content.kind === 'song' ? (draft.content.size ?? 'default') : 'default');
+  // The song added to photos or a note.
+  const [photoSong, setPhotoSong] = useState<SongInfo | undefined>(draft.content.kind === 'song' ? undefined : draft.content.song);
+  const [photos, setPhotos] = useState<Photo[]>(draft.content.kind === 'photo' ? draft.content.photos : []);
   const isNote = draft.content.kind === 'note';
   const canPost = !isNote || text.trim().length > 0;
   const editing = draft.id !== undefined;
-  // The song or photos as they'll look, without what's being typed below.
-  const media = draft.content.kind === 'note' ? null : { ...draft.content, note: undefined, location: undefined, size };
+  // The song as it'll look, without what's being typed below. (Photos have their own layout.)
+  const media = draft.content.kind === 'song' ? { ...draft.content, note: undefined, size } : null;
+  // The photos' preview is smaller than in the feed, to leave room for the rows below it.
+  const previewWidth = Math.round((width - PHOTO_SHEET_PAD * 2) * PREVIEW_SCALE);
+
+  async function repick() {
+    try {
+      const picked = await pickPhotos();
+      if (picked.length > 0) setPhotos(picked);
+    } catch (e) {
+      Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));
+    }
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
       <SheetToolbar
-        title={editing ? EDIT_TITLES[draft.content.kind] : 'New Post'}
+        title={editing ? EDIT_TITLES[draft.content.kind] : NEW_TITLES[draft.content.kind]}
         doneLabel={editing ? 'Save' : 'Post'}
         canDone={canPost}
         onCancel={onClose}
-        onDone={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size) })}
+        onDone={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos) })}
       />
 
-      <ScrollView
-        // Keeps what's being typed above the keyboard.
-        automaticallyAdjustKeyboardInsets
-        keyboardShouldPersistTaps="handled"
-        // The same side margins as the feed, so the preview is the size it will be.
-        contentContainerStyle={{ paddingHorizontal: FEED_PAD, paddingTop: PAD, paddingBottom: insets.bottom + PAD, gap: space[5] }}
-      >
-        {media ? <PostMedia post={media} width={width - FEED_PAD * 2} /> : null}
-        {draft.content.kind === 'song' ? <SizeSwitch value={size} onChange={setSize} /> : null}
-        <TextInput
-          value={text}
-          onChangeText={setText}
-          // On a new post, straight to writing; when editing, wait to be asked.
-          autoFocus={!editing}
-          multiline
-          scrollEnabled={false}
-          keyboardAppearance="dark"
-          placeholder={isNote ? 'What’s on your mind?' : 'Add a note…'}
-          placeholderTextColor={colors.onBoardMuted}
-          // A note is written in the type it's shown in.
-          style={[isNote ? type.postCaption : type.sheetBody, { color: colors.onBoard, padding: 0, minHeight: isNote ? 160 : 60, textAlignVertical: 'top' }, noOutline]}
-        />
-        {draft.content.kind === 'photo' ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[2] }}>
-            <Icon ios="mappin.and.ellipse" material="location_on" size={16} color={colors.onBoardMuted} />
-            <TextInput
-              value={location}
-              onChangeText={setLocation}
-              placeholder="Add location"
-              placeholderTextColor={colors.onBoardMuted}
-              keyboardAppearance="dark"
-              returnKeyType="done"
-              autoCapitalize="words"
-              maxLength={80}
-              style={[type.sheetBody, { flex: 1, color: colors.onBoard, padding: 0 }, noOutline]}
-            />
+      {draft.content.kind === 'photo' ? (
+        <ScrollView
+          // Keeps what's being typed above the keyboard.
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+          // From Figma (130:123): a smaller preview, then the caption and a row each for the song and location.
+          contentContainerStyle={{ paddingHorizontal: PHOTO_SHEET_PAD, paddingTop: space[6], paddingBottom: insets.bottom + PAD }}
+        >
+          <View style={{ alignSelf: 'center' }}>
+            <Photos photos={photos} width={previewWidth} />
+            {/* In the photo's bottom-right corner (above the dots, when there are several). */}
+            <View style={{ position: 'absolute', right: 8, top: photoHeight(photos[0], previewWidth) - 36 - 8 }}>
+              <GlassButton
+                icon={<Icon ios="photo.on.rectangle" material="photo_library" size={16} color={colors.onBoard} />}
+                onPress={() => void repick()}
+                accessibilityLabel="Choose different photos"
+              />
+            </View>
+            {/* The song, centered under the photos: the one added, or what's playing and a paste button to add one. */}
+            <View style={{ marginTop: space[3], width: previewWidth }}>
+              <PhotoSongField song={photoSong} onChange={setPhotoSong} />
+            </View>
           </View>
-        ) : null}
-      </ScrollView>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            // Waits to be asked, so the keyboard doesn't cover the photos and song.
+            multiline
+            scrollEnabled={false}
+            keyboardAppearance="dark"
+            placeholder="Add caption"
+            placeholderTextColor={colors.onBoardMuted}
+            style={[type.composerLabel, { color: colors.onBoard, padding: 0, marginTop: 20, minHeight: 44, textAlignVertical: 'top' }, noOutline]}
+          />
+        </ScrollView>
+      ) : (
+        <ScrollView
+          // Keeps what's being typed above the keyboard.
+          automaticallyAdjustKeyboardInsets
+          keyboardShouldPersistTaps="handled"
+          // The same side margins as the feed, so the preview is the size it will be.
+          contentContainerStyle={{ paddingHorizontal: FEED_PAD, paddingTop: PAD, paddingBottom: insets.bottom + PAD, gap: space[5] }}
+        >
+          {media ? <PostMedia post={media} width={width - FEED_PAD * 2} /> : null}
+          {/* A note can have a song too, above its words as in the feed. */}
+          {isNote ? <PhotoSongField song={photoSong} onChange={setPhotoSong} /> : null}
+          {draft.content.kind === 'song' ? <SizeSwitch value={size} onChange={setSize} /> : null}
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            // On a new post, straight to writing; when editing, wait to be asked.
+            autoFocus={!editing}
+            multiline
+            scrollEnabled={false}
+            keyboardAppearance="dark"
+            placeholder={isNote ? 'What’s on your mind?' : 'Add a note…'}
+            placeholderTextColor={colors.onBoardMuted}
+            // A note is written in the type it's shown in.
+            style={[isNote ? type.postCaption : type.sheetBody, { color: colors.onBoard, padding: 0, minHeight: isNote ? 160 : 60, textAlignVertical: 'top' }, noOutline]}
+          />
+        </ScrollView>
+      )}
     </View>
   );
 }

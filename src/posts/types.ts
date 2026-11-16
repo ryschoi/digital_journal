@@ -1,3 +1,4 @@
+import type { Palette } from './palette';
 import type { SongInfo } from './song';
 
 /**
@@ -11,9 +12,19 @@ export type Photo = {
   jpeg: string;
   width: number;
   height: number;
+  /**
+   * How much of it is each colour, for filtering by colour. Missing on photos posted before this was added. (An older
+   * `colors`, measured a different way, may also be in some photos' entries; it's ignored.)
+   */
+  palette?: Palette;
 };
 
-export type NotePost = { kind: 'note'; text: string };
+export type NotePost = {
+  kind: 'note';
+  text: string;
+  /** A song to go with it, shown above the words. */
+  song?: SongInfo;
+};
 export type SongPost = {
   kind: 'song';
   song: SongInfo;
@@ -28,6 +39,8 @@ export type PhotoPost = {
   note?: string;
   /** Where they were taken, as typed: a place name, not coordinates. */
   location?: string;
+  /** A song to go with them, shown above the photos. */
+  song?: SongInfo;
 };
 
 export type PostContent = NotePost | SongPost | PhotoPost;
@@ -45,9 +58,22 @@ export const textOf = (p: PostContent) => (p.kind === 'note' ? p.text : (p.note 
 
 /** Just what a post says, without its id and times. */
 export function contentOf(p: Post): PostContent {
-  if (p.kind === 'note') return { kind: 'note', text: p.text };
+  if (p.kind === 'note') return { kind: 'note', text: p.text, song: p.song };
   if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note, size: p.size };
-  return { kind: 'photo', photos: p.photos, note: p.note, location: p.location };
+  return { kind: 'photo', photos: p.photos, note: p.note, location: p.location, song: p.song };
+}
+
+/** A song post, or a song with some photos or a note (as if posted on its own, with the photos' note or the note's words, and the same id). */
+export type SongOf = SongPost & Omit<Post, keyof PostContent>;
+
+/** Every song in `posts`, in the same order: song posts, and the songs added to photos and notes. For the Songs page and collections. */
+export function songsOf(posts: Post[]): SongOf[] {
+  return posts.flatMap((p): SongOf[] => {
+    if (p.kind === 'song') return [p];
+    if (p.kind === 'photo' && p.song) return [{ kind: 'song', song: p.song, note: p.note, id: p.id, createdAt: p.createdAt, updatedAt: p.updatedAt }];
+    if (p.kind === 'note' && p.song) return [{ kind: 'song', song: p.song, note: p.text, id: p.id, createdAt: p.createdAt, updatedAt: p.updatedAt }];
+    return [];
+  });
 }
 
 /**
