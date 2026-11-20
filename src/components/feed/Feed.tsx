@@ -1,11 +1,12 @@
 import { BlurTargetView } from 'expo-blur';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Platform, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeOut, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
 import { useHomeLock } from '@/components/home/Home';
+import { ScrollBar } from '@/components/ScrollBar';
 import { Text } from '@/components/ui';
 import { dayKey, parseDayKey } from '@/posts/days';
 import { pickPhotos, takePhoto } from '@/posts/photo';
@@ -107,6 +108,10 @@ export function Feed({ posts, collections, focus }: { posts: Post[]; collections
     if (first) setTopDay(first.day);
   }, []);
   const shownDay = topDay ?? rows[0]?.day ?? dayKey();
+  // For the scroll bar: how far down it is, and how tall it and its posts are.
+  const scrollY = useSharedValue(0);
+  const [viewHeight, setViewHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
   const date = parseDayKey(shownDay);
   const thisYear = date.getFullYear() === new Date().getFullYear();
 
@@ -176,6 +181,12 @@ export function Feed({ posts, collections, focus }: { posts: Post[]; collections
           )}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={VIEWABILITY}
+          // Its own scroll bar, which can be dragged, takes the place of the usual one.
+          showsVerticalScrollIndicator={false}
+          onScroll={(e) => scrollY.set(e.nativeEvent.contentOffset.y)}
+          scrollEventThrottle={16}
+          onLayout={(e) => setViewHeight(e.nativeEvent.layout.height)}
+          onContentSizeChange={(_, h) => setContentHeight(h)}
           // Posts are different heights, so a jump from the calendar lands roughly, then exactly.
           onScrollToIndexFailed={({ index, averageItemLength }) => {
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
@@ -192,6 +203,16 @@ export function Feed({ posts, collections, focus }: { posts: Post[]; collections
           }
         />
       </BlurTargetView>
+
+      {/* Below the header, and clear of the + at the bottom. No date beside it: the header shows that. */}
+      <ScrollBar
+        scrollY={scrollY}
+        contentHeight={contentHeight}
+        viewHeight={viewHeight}
+        scrollTo={(offset) => list.current?.scrollToOffset({ offset, animated: false })}
+        top={headerHeight}
+        bottom={insets.bottom + BOTTOM_SPACE}
+      />
 
       <BoardHeader
         floating

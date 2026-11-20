@@ -84,7 +84,9 @@ export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
           setPage(Math.round(e.nativeEvent.contentOffset.x / step))
         }
         scrollEventThrottle={64}
-        style={{ width }}
+        // Exactly as tall as the photos: a ScrollView grows to fill what it's in otherwise, which (in the new post sheet)
+        // pushed the dots away and laid the caption over the song.
+        style={{ width, height, flexGrow: 0, flexShrink: 0 }}
         contentContainerStyle={{ gap: PHOTO_GAP }}
       >
         {photos.map((p, i) => (
@@ -206,16 +208,19 @@ export function SongCard({
 
 /**
  * What sits above a post's caption: a song, or photos (with their song and where they were taken above), or a note's song.
- * A song takes the touch for itself, so it's handed `onLongPress` too.
+ * A song takes the touch for itself, so it's handed `onLongPress` too. With `onMore`, a note's song has ⋮ beside it (the
+ * note's words go under it, so that's the top of the post).
  */
 export function PostMedia({
   post,
   width,
   onLongPress,
+  onMore,
 }: {
   post: PostContent;
   width: number;
   onLongPress?: () => void;
+  onMore?: () => void;
 }) {
   const { colors, type } = useTheme();
   if (post.kind === "song")
@@ -229,8 +234,11 @@ export function PostMedia({
     );
   if (post.kind === "note")
     return post.song ? (
-      <View style={{ paddingTop: 4 }}>
-        <PhotoSong song={post.song} onLongPress={onLongPress} />
+      <View style={{ paddingTop: 4, flexDirection: "row", alignItems: "center", gap: 20, paddingRight: 4 }}>
+        <View style={{ flex: 1 }}>
+          <PhotoSong song={post.song} onLongPress={onLongPress} />
+        </View>
+        {onMore ? <MoreButton onPress={onMore} /> : null}
       </View>
     ) : null;
   return (
@@ -299,8 +307,8 @@ export function PhotoSong({ song, onLongPress }: { song: SongInfo; onLongPress?:
       ) : (
         <Icon ios="music.note" material="music_note" size={12} color={colors.onBoardMuted} />
       )}
-      {/* Nudged up a little, to sit level with the middle of the cover. */}
-      <RNText numberOfLines={1} style={[type.postTime, { flexShrink: 1, color: colors.onBoard, top: -2 }]}>
+      {/* Centred on the cover by its own line, with nothing extra above it (Android adds some by default). */}
+      <RNText numberOfLines={1} style={[type.postTime, { flexShrink: 1, color: colors.onBoard, includeFontPadding: false, textAlignVertical: "center" }]}>
         {words}
       </RNText>
     </Pressable>
@@ -371,22 +379,27 @@ export function PostCaption({
           </RNText>
         ) : null}
       </View>
-      {onMore ? (
-        <Pressable
-          onPress={onMore}
-          accessibilityRole="button"
-          accessibilityLabel="Post options"
-          // The dots are tiny, so the tap area reaches well past them.
-          hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
-          style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
-        >
-          <Image
-            source={require("../../../assets/icons/kebab.svg")}
-            style={{ width: 2, height: 10 }}
-          />
-        </Pressable>
-      ) : null}
+      {onMore ? <MoreButton onPress={onMore} /> : null}
     </View>
+  );
+}
+
+/** A post's ⋮, for its menu as a sheet. */
+function MoreButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel="Post options"
+      // The dots are tiny, so the tap area reaches well past them.
+      hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
+      style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+    >
+      <Image
+        source={require("../../../assets/icons/kebab.svg")}
+        style={{ width: 2, height: 10 }}
+      />
+    </Pressable>
   );
 }
 
@@ -401,16 +414,19 @@ export function PostView({
   choices: PostChoices;
 }) {
   const { ref, open, opened, menu } = usePostMenu(choices);
+  const more = () => showActionSheet(choices);
+  // A note with a song has its ⋮ up beside the song, at the top of the post, rather than beside its words.
+  const moreOnSong = post.kind === "note" && post.song !== undefined;
   const body = (lifted: boolean) => (
     <>
-      <PostMedia post={post} width={width} onLongPress={lifted ? undefined : open} />
+      <PostMedia post={post} width={width} onLongPress={lifted ? undefined : open} onMore={moreOnSong ? more : undefined} />
       {/* Lifted, a song or photos show on their own; a note keeps its words, which are all it has. */}
       {lifted && post.kind !== "note" ? null : (
         <PostCaption
           text={textOf(post)}
           time={lifted ? undefined : timeOf(post.createdAt)}
           muted={post.kind === "note"}
-          onMore={() => showActionSheet(choices)}
+          onMore={moreOnSong ? undefined : more}
         />
       )}
     </>
