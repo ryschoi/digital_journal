@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { ScrollView, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,7 +14,7 @@ import { useTheme } from '@/theme/useTheme';
  * under it; the page scrolls down to them. `active`, `onMonth` and `toThisMonth` are the calendar's (see MonthView); going
  * back to this month scrolls back up to the calendar too.
  */
-export function Profile({
+export const Profile = memo(function Profile({
   days,
   posts,
   collections,
@@ -43,4 +43,4 @@ export function Profile({
       <CollectionGrid collections={collections} posts={posts} />
     </ScrollView>
   );
-}
+});

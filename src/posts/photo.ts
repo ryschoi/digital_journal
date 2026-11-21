@@ -8,6 +8,7 @@ import {
 } from 'expo-image-picker';
 
 import { measure } from './colors';
+import { see } from './scene';
 import type { Photo } from './types';
 
 /** Big enough for a full-width photo on a 3x screen. */
@@ -27,9 +28,9 @@ async function shrink(asset: ImagePickerAsset): Promise<Photo> {
   const rendered = await ImageManipulator.manipulate(asset.uri).resize(resize).renderAsync();
   const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.75, base64: true });
   if (!saved.base64) throw new Error("Couldn't read that photo.");
-  // Its colours go in the encrypted entry with it; if they can't be read, it's measured again later.
-  const palette = await measure(saved.uri).catch(() => undefined);
-  return { jpeg: saved.base64, width: saved.width, height: saved.height, palette };
+  // Its colours and what's in it go in the encrypted entry with it; if either can't be worked out, it's done again later.
+  const [palette, scene] = await Promise.all([measure(saved.uri).catch(() => undefined), see(saved.base64)]);
+  return { jpeg: saved.base64, width: saved.width, height: saved.height, palette, scene };
 }
 
 const shrinkAll = async (picked: ImagePickerResult) => (picked.canceled ? [] : Promise.all((picked.assets ?? []).map(shrink)));

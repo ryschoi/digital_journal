@@ -4,7 +4,11 @@ import { syncEngine } from '../sync/syncEngine';
 import { forgetDecrypted, listJournal } from './posts';
 import type { Collection, Post } from './types';
 
-type Journal = { posts: Post[]; collections: Collection[] };
+/**
+ * `partial` while only the newest have been read, on opening, and the rest are still being read; `waiting` is how many
+ * entries are still to read.
+ */
+type Journal = { posts: Post[]; collections: Collection[]; partial?: boolean; waiting?: number };
 
 /**
  * One copy of the decrypted journal, shared by every screen that shows it (the pages, a collection's sheet), so posts are
@@ -17,9 +21,15 @@ let loads = 0;
 
 function load() {
   const n = ++loads;
-  void listJournal().then((j) => {
-    // A newer load has started since, or nothing's showing it any more.
-    if (n !== loads || !unsubscribe) return;
+  // A newer load has started since, or nothing's showing it any more.
+  const stale = () => n !== loads || !unsubscribe;
+  void listJournal((first, waiting) => {
+    // On opening, the newest straight away, while the rest are read; not over a journal that's already showing.
+    if (stale() || current !== null) return;
+    current = { ...first, partial: true, waiting };
+    listeners.forEach((l) => l());
+  }).then((j) => {
+    if (stale()) return;
     current = j;
     listeners.forEach((l) => l());
   });
@@ -68,7 +78,15 @@ export function forgetCollection(id: string) {
 /** Decrypted posts and collections from the local store, newest first. Reloads on local writes and on sync pulls. */
 export function useJournal() {
   const journal = useSyncExternalStore(subscribe, snapshot);
-  return { posts: journal?.posts ?? [], collections: journal?.collections ?? [], loading: journal === null };
+  return {
+    posts: journal?.posts ?? [],
+    collections: journal?.collections ?? [],
+    loading: journal === null,
+    /** Whether older posts are still being read (on opening), after the newest are shown. */
+    loadingMore: journal?.partial === true,
+    /** How many entries are still to be read meanwhile (most are posts; a few may be collections). */
+    waiting: journal?.partial ? (journal.waiting ?? 0) : 0,
+  };
 }
 
 /** Decrypted posts from the local store, newest first. */

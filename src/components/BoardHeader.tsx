@@ -17,6 +17,9 @@ export const RADIUS = 16;
 
 /** Room the bottom button (new post) takes, above the safe area. */
 export const BOTTOM_SPACE = 36 + 16 * 2;
+/** How far down the feed the middle of what's clear of its header (`topInset` tall) and its bottom is: where a centred post goes. */
+export const clearMiddleOf = (topInset: number, height: number, bottomInset: number) =>
+  (topInset + height - bottomInset - BOTTOM_SPACE) / 2;
 
 /** How tall a header is, from the top of the screen. */
 export const useHeaderHeight = () => useSafeAreaInsets().top + 10 + HEADER_ROW;

@@ -57,7 +57,7 @@ function askToRemove(onRemove: () => void) {
 }
 
 /**
- * A collection, the whole screen: its photos gathered in a round cluster on a map like the Photos page's, newest in the middle,
+ * A collection, the whole screen: its photos gathered in a round cluster on a map like the Posts page's, newest in the middle,
  * and its songs and notes in liner notes pulled up over the bottom of it, under a header with its name and a back arrow. Without
  * any photos there's no map, so its songs and notes are the screen itself, not a sheet; the sheet comes once a photo's added.
  * Hold a post to take it out of the collection; + chooses posts to add, from all of them.

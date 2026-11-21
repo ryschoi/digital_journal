@@ -1,20 +1,25 @@
 import { Image } from "expo-image";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Linking,
   Pressable,
   StyleSheet,
   Text as RNText,
   View,
+  type ScrollViewInstance,
+  type ViewInstance,
 } from "react-native";
-import { ScrollView } from "react-native-gesture-handler";
+import { GestureDetector, ScrollView, usePinchGesture } from "react-native-gesture-handler";
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 
 import { RADIUS } from "@/components/BoardHeader";
+import { dateOf } from "@/components/calendar/Scrubber";
 import { usePagerGesture } from "@/components/home/pager";
 import type { SongInfo } from "@/posts/song";
 import {
   textOf,
   type Photo,
+  type PhotoPost,
   type Post,
   type PostContent,
   type SongSize,
@@ -22,90 +27,255 @@ import {
 import { useTheme } from "@/theme/useTheme";
 
 import { Icon } from "./Icon";
+import { usePhotoZoom, ZOOM_MOST, ZOOM_SETTLE } from "./PhotoZoom";
 import { showActionSheet, type PostChoices } from "./postActions";
 import { usePostMenu } from "./PostMenu";
 
-/** Corners of photos and song covers (Figma 92:172, 92:190). Song cards use RADIUS. */
+/** Corners of song covers (Figma 92:190). Song cards use RADIUS. */
 export const COVER_RADIUS = 12;
+/** Corners of a post's photos: square. (The map's photos round off to this as they're zoomed in to show as their posts.) */
+export const PHOTO_RADIUS = 0;
 
-/** Photos are shown at their own shape, but no taller than 4:5 or wider than 1.91:1, as on Instagram. */
-const TALLEST = 4 / 5;
-const WIDEST = 1.91;
-export const photoHeight = (photo: Photo, width: number) =>
-  width / Math.min(Math.max(photo.width / photo.height, TALLEST), WIDEST);
+/** Photos are shown whole, at their own shape, as they are on the map (so one opened from there is the same in the feed). */
+export const photoHeight = (photo: Photo, width: number) => (width * photo.height) / photo.width;
 
 export const photoUri = (p: Photo) => `data:image/jpeg;base64,${p.jpeg}`;
 const uri = photoUri;
 
+/**
+ * About how much of a photo post is above its photos in the feed (its song and where it was taken) and below them (dots,
+ * caption, time), worked out without drawing it, to guess where its photo will be before it's drawn. Its numbers follow
+ * PhotosTopline, Photos and PostCaption; the caption's lines are guessed from its length.
+ */
+export function aroundPhotosGuess(post: PhotoPost, width: number) {
+  const topline = (post.song ? 16 : 0) + (post.location ? 14 : 0) + (post.song && post.location ? 6 : 0);
+  const text = textOf(post);
+  // Beside the ⋮, inside the caption's own padding, at about 6.4pt a letter.
+  const perLine = Math.max(1, Math.floor((width - 30) / 6.4));
+  const lines = text ? text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0) : 0;
+  return {
+    above: topline > 0 ? topline + 6 : 0,
+    below: (post.photos.length > 1 ? 8 + 5 : 0) + 16 + (lines > 0 ? lines * 16 + 4 : 0) + 14,
+  };
+}
+
+/** An animated style, for what's around a post's photos as they're brought on (see PostView's `rest`). */
+type MovingStyle = ComponentProps<typeof Animated.View>["style"];
+/** How far what's around a post's photos travels as it fades in: down into place above them, up into place below. */
+const AROUND_DRIFT = 6;
+
+/**
+ * One photo's card. With `zoomKey`, it can be pinched to zoom: it grows from where it is, over everything (see
+ * PhotoZoomProvider), and settles back when it's let go. `cardRef` is the card, to find where it is.
+ */
+function PhotoCard({
+  photo,
+  style,
+  cardRef,
+  onDisplay,
+  zoomKey,
+  children,
+}: {
+  photo: Photo;
+  style: ComponentProps<typeof View>["style"];
+  cardRef?: (card: ViewInstance | null) => void;
+  onDisplay: () => void;
+  zoomKey?: string;
+  children?: ReactNode;
+}) {
+  const zoom = usePhotoZoom();
+  const card = useRef<ViewInstance | null>(null);
+  const setCard = (el: ViewInstance | null) => {
+    card.current = el;
+    cardRef?.(el);
+  };
+  // Without anywhere to zoom (or not zoomable), the pinch is off; these just stand in.
+  const ownScale = useSharedValue(1);
+  const ownTx = useSharedValue(0);
+  const ownTy = useSharedValue(0);
+  const ownFx = useSharedValue(0);
+  const ownFy = useSharedValue(0);
+  const scale = zoom?.scale ?? ownScale;
+  const tx = zoom?.tx ?? ownTx;
+  const ty = zoom?.ty ?? ownTy;
+  const fx = zoom?.fx ?? ownFx;
+  const fy = zoom?.fy ?? ownFy;
+  const zoomable = zoom !== null && zoomKey !== undefined;
+  const lift = () =>
+    card.current?.measureInWindow((x, y, width, height) =>
+      zoom?.show({ uri: uri(photo), frame: { x, y, width, height }, key: zoomKey ?? "" }),
+    );
+  const drop = () => zoom?.hide();
+  const pinch = usePinchGesture({
+    enabled: zoomable,
+    onActivate: (e) => {
+      "worklet";
+      fx.set(e.focalX);
+      fy.set(e.focalY);
+      tx.set(0);
+      ty.set(0);
+      scale.set(1);
+      runOnJS(lift)();
+    },
+    onUpdate: (e) => {
+      "worklet";
+      // Not smaller than it is; a little give past the most.
+      scale.set(Math.max(1, e.scale > ZOOM_MOST ? ZOOM_MOST + (e.scale - ZOOM_MOST) * 0.3 : e.scale));
+      tx.set(e.focalX - fx.value);
+      ty.set(e.focalY - fy.value);
+    },
+    onDeactivate: () => {
+      "worklet";
+      tx.set(withTiming(0, ZOOM_SETTLE));
+      ty.set(withTiming(0, ZOOM_SETTLE));
+      scale.set(
+        withTiming(1, ZOOM_SETTLE, (done) => {
+          if (done) runOnJS(drop)();
+        }),
+      );
+    },
+  });
+  const body = (
+    // Hidden while its copy's over everything, or it'd show around the copy as that moves.
+    <View ref={setCard} style={[style, zoomable && zoom.covered === zoomKey ? { opacity: 0 } : null]}>
+      <Image
+        source={{ uri: uri(photo) }}
+        contentFit="cover"
+        style={StyleSheet.absoluteFill}
+        // Shown as soon as it's decoded, without fading in: one opened from the map is shown over the map's copy then,
+        // and a fade would let the empty card show through. (Changing it once it's shown can leave it blank.)
+        transition={0}
+        onDisplay={onDisplay}
+      />
+      {children}
+    </View>
+  );
+  return zoomable ? <GestureDetector gesture={pinch}>{body}</GestureDetector> : body;
+}
+
+/** Which of several photos to show; `n` counts asks, so asking for the same one again goes back to it. */
+export type ShowPage = { page: number; n: number };
+
 /** Room between photos as they're swiped past. */
 const PHOTO_GAP = 8;
 
+/** How tall photos are together: as tall as the tallest, each shown whole at its own shape in the middle of that. */
+export const photosHeight = (photos: Photo[], width: number) => Math.max(...photos.map((p) => photoHeight(p, width)));
+
 /**
- * One photo, or several to swipe through, each its own rounded card at the
- * first one's shape, with dots for where you are. Their swipe blocks the pages',
+ * One photo, or several to swipe through, each its own rounded card at its own
+ * shape (as on the map), with dots for where you are. Their swipe blocks the pages',
  * so a sideways swipe moves the photos, not to the calendar. `overlay` draws
- * something over each photo (in the post sheet, its remove button).
+ * something over each photo (in the post sheet, its remove button). Several go to `showPage.page` (on opening, and each
+ * time `showPage.n` changes), and `onPage` hears which is showing. `ref` is the photo showing (see PostView).
  */
-export function Photos({ photos, width, overlay }: { photos: Photo[]; width: number; overlay?: (index: number) => ReactNode }) {
+export function Photos({
+  photos,
+  width,
+  overlay,
+  ref,
+  showPage,
+  onPage,
+  dotsStyle,
+  onShown,
+  zoomId,
+}: {
+  photos: Photo[];
+  width: number;
+  overlay?: (index: number) => ReactNode;
+  ref?: (photo: ViewInstance | null) => void;
+  showPage?: ShowPage;
+  onPage?: (page: number) => void;
+  dotsStyle?: MovingStyle;
+  /** Hears each photo's been drawn on screen (decoded, which takes a moment the first time), and that it's gone again. */
+  onShown?: (page: number, shown: boolean) => void;
+  /** Whose photos they are, if they can be pinched to zoom (see PhotoCard). */
+  zoomId?: string;
+}) {
   const { colors } = useTheme();
   const pagerGesture = usePagerGesture();
-  const [scrolledTo, setPage] = useState(0);
+  const startPage = showPage?.page ?? 0;
+  // Gone again with it.
+  const shownTo = useRef(onShown);
+  useEffect(() => {
+    shownTo.current = onShown;
+  });
+  const count = photos.length;
+  useEffect(
+    () => () => {
+      for (let i = 0; i < count; i++) shownTo.current?.(i, false);
+    },
+    [count],
+  );
+  const [scrolledTo, setPage] = useState(startPage);
+  const scroller = useRef<ScrollViewInstance>(null);
+  const step = width + PHOTO_GAP;
+  // Asked again once it's open (opening the post again from the map, on another photo): scrolled there, which `onScroll` hears.
+  const askedPage = showPage?.page;
+  const asked = showPage?.n;
+  useEffect(() => {
+    if (asked !== undefined && askedPage !== undefined) scroller.current?.scrollTo({ x: askedPage * step, animated: false });
+  }, [asked, askedPage, step]);
   // Still a photo after one's removed.
   const page = Math.min(scrolledTo, photos.length - 1);
-  const height = photoHeight(photos[0], width);
+  const height = photosHeight(photos, width);
   const card = {
     width,
-    height,
-    borderRadius: COVER_RADIUS,
+    borderRadius: PHOTO_RADIUS,
     overflow: "hidden" as const,
     borderCurve: "continuous" as const,
     backgroundColor: colors.widgetFill,
   };
   if (photos.length === 1) {
     return (
-      <View style={card}>
-        <Image
-          source={{ uri: uri(photos[0]) }}
-          contentFit="cover"
-          style={StyleSheet.absoluteFill}
-          transition={150}
-        />
+      <PhotoCard
+        photo={photos[0]}
+        style={[card, { height }]}
+        cardRef={ref}
+        onDisplay={() => onShown?.(0, true)}
+        zoomKey={zoomId ? `${zoomId}-0` : undefined}
+      >
         {overlay?.(0)}
-      </View>
+      </PhotoCard>
     );
   }
-  const step = width + PHOTO_GAP;
   return (
     <View style={{ gap: 8 }}>
       <ScrollView
+        ref={scroller}
         horizontal
         snapToInterval={step}
         decelerationRate="fast"
         disableIntervalMomentum
         showsHorizontalScrollIndicator={false}
         block={pagerGesture ?? undefined}
-        onScroll={(e) =>
-          setPage(Math.round(e.nativeEvent.contentOffset.x / step))
-        }
+        contentOffset={{ x: startPage * step, y: 0 }}
+        onScroll={(e) => {
+          const now = Math.round(e.nativeEvent.contentOffset.x / step);
+          if (now === scrolledTo) return;
+          setPage(now);
+          onPage?.(now);
+        }}
         scrollEventThrottle={64}
         // Exactly as tall as the photos: a ScrollView grows to fill what it's in otherwise, which (in the new post sheet)
         // pushed the dots away and laid the caption over the song.
         style={{ width, height, flexGrow: 0, flexShrink: 0 }}
-        contentContainerStyle={{ gap: PHOTO_GAP }}
+        contentContainerStyle={{ gap: PHOTO_GAP, alignItems: "center" }}
       >
         {photos.map((p, i) => (
-          <View key={i} style={card}>
-            <Image
-              source={{ uri: uri(p) }}
-              contentFit="cover"
-              style={StyleSheet.absoluteFill}
-              transition={150}
-            />
+          <PhotoCard
+            key={i}
+            photo={p}
+            style={[card, { height: photoHeight(p, width) }]}
+            cardRef={i === page ? ref : undefined}
+            onDisplay={() => onShown?.(i, true)}
+            zoomKey={zoomId ? `${zoomId}-${i}` : undefined}
+          >
             {overlay?.(i)}
-          </View>
+          </PhotoCard>
         ))}
       </ScrollView>
-      <View style={{ flexDirection: "row", justifyContent: "center", gap: 5 }}>
+      <Animated.View style={[{ flexDirection: "row", justifyContent: "center", gap: 5 }, dotsStyle]}>
         {photos.map((_, i) => (
           <View
             key={i}
@@ -119,7 +289,7 @@ export function Photos({ photos, width, overlay }: { photos: Photo[]; width: num
             }}
           />
         ))}
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -221,13 +391,29 @@ export function PostMedia({
   width,
   onLongPress,
   onMore,
+  photoRef,
+  showPage,
+  onPage,
+  zoomId,
+  aboveStyle,
+  belowStyle,
+  onPhotoShown,
 }: {
   post: PostContent;
   width: number;
   onLongPress?: () => void;
   onMore?: () => void;
+  photoRef?: (photo: ViewInstance | null) => void;
+  showPage?: ShowPage;
+  onPage?: (page: number) => void;
+  /** Whose photos they are, if they can be pinched to zoom. */
+  zoomId?: string;
+  /** What's above and below a photo post's photos (see PostView's `rest`). */
+  aboveStyle?: MovingStyle;
+  belowStyle?: MovingStyle;
+  /** See Photos' `onShown`. */
+  onPhotoShown?: (page: number, shown: boolean) => void;
 }) {
-  const { colors, type } = useTheme();
   if (post.kind === "song")
     return (
       <SongCard
@@ -246,6 +432,22 @@ export function PostMedia({
         {onMore ? <MoreButton onPress={onMore} /> : null}
       </View>
     ) : null;
+  return (
+    <View style={{ gap: 6 }}>
+      {post.song || post.location ? (
+        <Animated.View style={aboveStyle}>
+          <PhotosTopline post={post} onLongPress={onLongPress} />
+        </Animated.View>
+      ) : null}
+      <Photos ref={photoRef} photos={post.photos} width={width} showPage={showPage} onPage={onPage} dotsStyle={belowStyle} onShown={onPhotoShown} zoomId={zoomId} />
+    </View>
+  );
+}
+
+/** What's above a photo post's photos: its song, and where they were taken. Nothing, if it has neither. */
+export function PhotosTopline({ post, onLongPress }: { post: PhotoPost; onLongPress?: () => void }) {
+  const { colors, type } = useTheme();
+  if (!post.song && !post.location) return null;
   return (
     <View style={{ gap: 6 }}>
       {post.song ? <PhotoSong song={post.song} onLongPress={onLongPress} /> : null}
@@ -275,7 +477,6 @@ export function PostMedia({
           </RNText>
         </View>
       ) : null}
-      <Photos photos={post.photos} width={width} />
     </View>
   );
 }
@@ -325,6 +526,9 @@ export const timeOf = (at: number) =>
   new Date(at)
     .toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
     .replace(/\s?([AP])M$/i, (_, m: string) => `${m.toLowerCase()}m`);
+
+/** The day and time a post was posted, as under it: "Nov 20 · 3:11pm" (with the year, if it's not this year's). */
+export const whenOf = (at: number) => `${dateOf(at)} · ${timeOf(at)}`;
 
 /**
  * Under every post (Figma 92:162): the note written with it, if any, the time it was posted,
@@ -408,38 +612,96 @@ function MoreButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-/** A post in the feed: its song or photos, then its caption. Holding it opens its menu; ⋮ shows the same choices as a sheet. */
+/**
+ * A post in the feed: its song or photos, then its caption. Holding it opens its menu; ⋮ shows the same choices as a sheet.
+ * `photoRef` is a photo post's photo showing, to find where it is on screen; several go to `showPage` (see Photos). `onPress` hears a
+ * tap on the post, with the photo showing (and which it is) if it has photos; a song (its card, or the one above photos or a
+ * note) and ⋮ keep their taps for themselves.
+ */
 export function PostView({
   post,
   width,
   choices,
+  photoRef,
+  showPage,
+  onPress,
+  rest,
+  onPhotoShown,
 }: {
   post: Post;
   width: number;
   choices: PostChoices;
+  photoRef?: (photo: ViewInstance | null) => void;
+  showPage?: ShowPage;
+  /**
+   * How much of everything but its photos shows, 0 to 1, while it's being brought on or taken off around them (opening it
+   * from the map, or going back): what's above them settles down into place as it fades in, and what's below settles up.
+   */
+  rest?: SharedValue<number>;
+  onPress?: (photo: ViewInstance | null, page: number) => void;
+  /** See Photos' `onShown`. */
+  onPhotoShown?: (page: number, shown: boolean) => void;
 }) {
   const { ref, open, opened, menu } = usePostMenu(choices);
+  // The photo showing, and which it is, for `onPress`, and for `photoRef` too.
+  const photo = useRef<ViewInstance | null>(null);
+  const page = useRef(showPage?.page ?? 0);
+  const setPhoto = (el: ViewInstance | null) => {
+    photo.current = el;
+    photoRef?.(el);
+  };
   const more = () => showActionSheet(choices);
+  // Always set, even when it's not being brought on (fully shown then): an animated style that stops setting something
+  // leaves it as it last was, so after going back to the map (when it's faded away) it would stay hidden.
+  const aboveStyle = useAnimatedStyle(() => {
+    const shown = rest ? rest.value : 1;
+    return { opacity: shown, transform: [{ translateY: -(1 - shown) * AROUND_DRIFT }] };
+  });
+  const belowStyle = useAnimatedStyle(() => {
+    const shown = rest ? rest.value : 1;
+    return { opacity: shown, transform: [{ translateY: (1 - shown) * AROUND_DRIFT }] };
+  });
   // A note with a song has its ⋮ up beside the song, at the top of the post, rather than beside its words.
   const moreOnSong = post.kind === "note" && post.song !== undefined;
   const body = (lifted: boolean) => (
     <>
-      <PostMedia post={post} width={width} onLongPress={lifted ? undefined : open} onMore={moreOnSong ? more : undefined} />
+      <PostMedia
+        post={post}
+        width={width}
+        onLongPress={lifted ? undefined : open}
+        onMore={moreOnSong ? more : undefined}
+        photoRef={lifted ? undefined : setPhoto}
+        showPage={showPage}
+        onPage={lifted ? undefined : (now) => void (page.current = now)}
+        aboveStyle={lifted ? undefined : aboveStyle}
+        belowStyle={lifted ? undefined : belowStyle}
+        onPhotoShown={lifted ? undefined : onPhotoShown}
+        // Pinched to zoom in the feed, not in the copy lifted with its menu.
+        zoomId={lifted ? undefined : post.id}
+      />
       {/* Lifted, a song or photos show on their own; a note keeps its words, which are all it has. */}
       {lifted && post.kind !== "note" ? null : (
-        <PostCaption
-          text={textOf(post)}
-          time={lifted ? undefined : timeOf(post.createdAt)}
-          muted={post.kind === "note"}
-          onMore={moreOnSong ? undefined : more}
-        />
+        <Animated.View style={lifted ? undefined : belowStyle}>
+          <PostCaption
+            text={textOf(post)}
+            time={lifted ? undefined : whenOf(post.createdAt)}
+            muted={post.kind === "note"}
+            onMore={moreOnSong ? undefined : more}
+          />
+        </Animated.View>
       )}
     </>
   );
   return (
     <>
       {/* Hidden while it's lifted, so only the copy above the blur shows. */}
-      <Pressable ref={ref} onLongPress={open} delayLongPress={350} style={{ opacity: opened ? 0 : 1 }}>
+      <Pressable
+        ref={ref}
+        onPress={onPress ? () => onPress(photo.current, page.current) : undefined}
+        onLongPress={open}
+        delayLongPress={350}
+        style={{ opacity: opened ? 0 : 1 }}
+      >
         {body(false)}
       </Pressable>
       {menu(<View>{body(true)}</View>)}
