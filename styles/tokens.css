@@ -54,6 +54,8 @@
   --board-scrim: rgba(0,0,0,.55);
   /* iOS "systemRed" on dark: destructive actions on the board (deleting a collection) */
   --on-board-danger: #FF453A;
+  /* iOS "systemBlue" on dark: the circle on something chosen, as when selecting in Photos */
+  --on-board-selected: #0A84FF;
   /* The photo map's colour filters: each circle runs between its two colours */
   --swatch-red: #E8453C; --swatch-orange: #F29A38;
   --swatch-yellow: #F5D04C;

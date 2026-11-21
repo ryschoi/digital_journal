@@ -37,7 +37,9 @@ export function CollectionGrid({ collections, posts }: { collections: Collection
   const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
   const { ask, prompt } = useNamePrompt();
   const gap = space[4];
-  const size = (width - PAD * 2 - gap * (COLUMNS - 1)) / COLUMNS;
+  // The same margins as the calendar above it.
+  const margin = PAD - space[2];
+  const size = (width - margin * 2 - gap * (COLUMNS - 1)) / COLUMNS;
 
   const open = (id: string) => router.push({ pathname: '/collection/[id]', params: { id } });
   // Once it's made, it opens, ready for posts to be added to it. It's put in the shared journal first, so its screen finds
@@ -71,7 +73,7 @@ export function CollectionGrid({ collections, posts }: { collections: Collection
   };
 
   return (
-    <View style={{ paddingHorizontal: PAD, gap: space[4] }}>
+    <View style={{ paddingHorizontal: margin, gap: space[4] }}>
       <RNText style={[type.boardDateStrong, { color: colors.onBoard }]}>Collections</RNText>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
         {collections.map((c) => {

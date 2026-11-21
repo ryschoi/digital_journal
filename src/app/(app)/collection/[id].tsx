@@ -6,9 +6,11 @@ import {
   Alert,
   type GestureResponderEvent,
   Platform,
+  ScrollView,
   Text as RNText,
   View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BoardHeader, useHeaderHeight } from "@/components/BoardHeader";
 import { PostMap } from "@/components/calendar/PhotoMap";
@@ -16,7 +18,6 @@ import { postsIn } from "@/components/collections/CollectionCover";
 import { CollectionInfo } from "@/components/collections/CollectionInfo";
 import {
   LinerNotes,
-  type Detent,
   type LinerNotesHandle,
 } from "@/components/collections/LinerNotes";
 import { PostPicker } from "@/components/collections/PostPicker";
@@ -24,7 +25,11 @@ import { CircleButton } from "@/components/feed/CircleButton";
 import { Icon } from "@/components/feed/Icon";
 import { deleteCollection, setInCollection } from "@/posts/posts";
 import { forgetCollection, useJournal } from "@/posts/usePosts";
-import { hasLinerNotes } from "@/components/collections/LinerNotesContent";
+import {
+  hasLinerNotes,
+  linerPosts,
+  Tracklist,
+} from "@/components/collections/LinerNotesContent";
 import { useTheme } from "@/theme/useTheme";
 
 /** How long after leaving a deleted collection's screen it's deleted: about as long as going back takes. */
@@ -53,12 +58,14 @@ function askToRemove(onRemove: () => void) {
 
 /**
  * A collection, the whole screen: its photos gathered in a round cluster on a map like the Photos page's, newest in the middle,
- * and its songs and notes in liner notes pulled up over the bottom of it, under a header with its name and a back arrow. Hold a
- * post to take it out of the collection; + chooses posts to add, from all of them.
+ * and its songs and notes in liner notes pulled up over the bottom of it, under a header with its name and a back arrow. Without
+ * any photos there's no map, so its songs and notes are the screen itself, not a sheet; the sheet comes once a photo's added.
+ * Hold a post to take it out of the collection; + chooses posts to add, from all of them.
  */
 export default function CollectionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { colors, type } = useTheme();
+  const { colors, space, type } = useTheme();
+  const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const { posts, collections, loading } = useJournal();
   const collection = collections.find((c) => c.id === id);
@@ -114,12 +121,16 @@ export default function CollectionScreen() {
   );
 
   const hasPhotos = shown.some((p) => p.kind === "photo");
-  // How it opens: on the photos, with the liner notes down, if there are any photos. Without, the liner notes (songs, notes,
-  // or both) are what there is to see, so they open all the way up.
-  const openingDetent = useMemo<Detent>(() => {
-    if (hasPhotos) return "closed";
-    return hasLinerNotes(shown) ? "full" : "closed";
-  }, [hasPhotos, shown]);
+  // Without photos, the songs and notes are listed on the screen itself.
+  const listed = !hasPhotos && hasLinerNotes(shown);
+  const { songs, notes } = useMemo(() => linerPosts(shown), [shown]);
+  // Going somewhere waits for the liner notes to be put away; without them (no photos) there's nothing to wait for.
+  const go = (where: "back" | "pick") => {
+    if (hasPhotos) return setAway(where);
+    if (where === "pick") return setPicking(true);
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  };
 
   const onHold = (postId: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -146,7 +157,23 @@ export default function CollectionScreen() {
           paddingTop: hasPhotos ? 0 : headerHeight,
         }}
       >
-        {loading ? null : (
+        {loading ? null : listed ? (
+          <ScrollView
+            contentContainerStyle={{
+              paddingTop: space[5],
+              paddingBottom: insets.bottom + space[6],
+            }}
+            showsVerticalScrollIndicator={false}
+          >
+            <Tracklist
+              songs={songs}
+              notes={notes}
+              onHold={(postId) =>
+                askToRemove(() => void setInCollection(id, postId, false))
+              }
+            />
+          </ScrollView>
+        ) : (
           <PostMap
             posts={shown}
             scrollBar={false}
@@ -160,19 +187,18 @@ export default function CollectionScreen() {
         )}
       </View>
 
-      <LinerNotes
-        // Put on screen afresh once the posts have loaded, so it starts where `initial` says for them. After that it stays
-        // where it's left, whatever's added or taken out.
-        key={loading ? "loading" : "loaded"}
-        initial={openingDetent}
-        ref={liner}
-        posts={loading ? [] : shown}
-        onHold={(postId) =>
-          askToRemove(() => void setInCollection(id, postId, false))
-        }
-        visible={focused && !picking && away === null}
-        onDismiss={gone}
-      />
+      {/* Only over the photos: it starts down, on them, and stays where it's left, whatever's added or taken out. */}
+      {!loading && hasPhotos ? (
+        <LinerNotes
+          ref={liner}
+          posts={shown}
+          onHold={(postId) =>
+            askToRemove(() => void setInCollection(id, postId, false))
+          }
+          visible={focused && !picking && away === null}
+          onDismiss={gone}
+        />
+      ) : null}
 
       <View
         pointerEvents="box-none"
@@ -186,7 +212,7 @@ export default function CollectionScreen() {
                 systemImage="plus"
                 materialIcon="add"
                 label="Add posts"
-                onPress={() => setAway("pick")}
+                onPress={() => go("pick")}
               />
             ) : undefined
           }
@@ -195,7 +221,7 @@ export default function CollectionScreen() {
               systemImage="chevron.left"
               materialIcon="arrow_back"
               label="Back"
-              onPress={() => setAway("back")}
+              onPress={() => go("back")}
             />
           }
           // Tap the name for its popover: rename it, see what's in it, choose its cover.
