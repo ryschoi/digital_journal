@@ -1,24 +1,26 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler';
 import Animated, {
+  cancelAnimation,
   Easing,
-  Keyframe,
-  LayoutAnimationConfig,
   runOnJS,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
+  withSequence,
   withTiming,
+  type SharedValue,
 } from 'react-native-reanimated';
 
 import { GAP, useHeaderHeight } from '@/components/BoardHeader';
 import { CalendarHeader, type PhotosView } from '@/components/calendar/CalendarHeader';
 import type { Month } from '@/components/calendar/MonthView';
-import { CLOSE_FADE_MS, PhotoMap, type StartAt } from '@/components/calendar/PhotoMap';
+import { AROUND_MS, PhotoMap, type StartAt } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
-import { Feed, type FeedFocus, type PhotoRect } from '@/components/feed/Feed';
+import { Feed, type FeedFocus, type FeedStage, type PhotoRect } from '@/components/feed/Feed';
 import { Profile } from '@/components/profile/Profile';
 import { byDay, dayKey } from '@/posts/days';
 import { useJournal } from '@/posts/usePosts';
@@ -52,25 +54,50 @@ const PHOTOS = 1;
 const PAGES = 3;
 
 /**
- * Switching the Posts page between the map and the feed: the one being left lifts a little towards you as it fades, and
- * the new one settles up into place under it, so it reads as one becoming the other rather than a cut. (Reduce Motion
- * turns it off, as all layout animations do.)
+ * Switching the Posts page between the map and the feed from the header: the one being left lifts a little towards you as
+ * it fades, and the new one settles up into place under it, so it reads as one becoming the other rather than a cut. Both
+ * stay drawn all along (one unseen), so switching only moves and fades them, never builds one while it's animating.
  */
-const VIEW_IN = new Keyframe({
-  0: { opacity: 0, transform: [{ translateY: 18 }, { scale: 0.97 }] },
-  100: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }], easing: Easing.out(Easing.cubic) },
-})
-  .duration(360)
-  .delay(70);
-const VIEW_OUT = new Keyframe({
-  0: { opacity: 1, transform: [{ scale: 1 }] },
-  100: { opacity: 0, transform: [{ scale: 1.03 }], easing: Easing.in(Easing.quad) },
-}).duration(220);
+const LIFT_IN = { duration: 320, easing: Easing.out(Easing.cubic) };
+const LIFT_IN_DELAY_MS = 50;
+const LIFT_OUT = { duration: 200, easing: Easing.in(Easing.quad) };
+/** If the feed hasn't found the post's photo by then, it just fades in (or out). */
+const OPEN_GIVE_UP_MS = 4000;
+/** The feed's built unseen this long after the app opens, so it's ready before it's first switched to. */
+const FEED_EARLY_MS = 600;
 
-/** How long the feed takes to fade in over the map, opening a post tapped there. */
-const OPEN_FADE_MS = 220;
-/** If the feed hasn't found the post's photo by then, it just fades in. */
-const OPEN_GIVE_UP_MS = 1500;
+/** How one of the two is drawn: how much it shows, how much bigger, and how far down. */
+type Look = { opacity: SharedValue<number>; scale: SharedValue<number>; y: SharedValue<number> };
+function useLook(shown: boolean): Look {
+  const opacity = useSharedValue(shown ? 1 : 0);
+  const scale = useSharedValue(1);
+  const y = useSharedValue(0);
+  return useMemo(() => ({ opacity, scale, y }), [opacity, scale, y]);
+}
+const lookStyle = (look: Look) => {
+  'worklet';
+  return { opacity: look.opacity.value, transform: [{ translateY: look.y.value }, { scale: look.scale.value }] };
+};
+/** Shown at once, as it is (the other's laid over it). */
+const showNow = (look: Look) => {
+  cancelAnimation(look.opacity);
+  look.opacity.set(1);
+  look.scale.set(1);
+  look.y.set(0);
+};
+const hideNow = (look: Look) => {
+  cancelAnimation(look.opacity);
+  look.opacity.set(0);
+};
+
+/** The same function each render, always calling the latest `fn`, so what it's handed to needn't draw again. */
+function useStable<A extends unknown[], R>(fn: (...args: A) => R) {
+  const latest = useRef(fn);
+  useLayoutEffect(() => {
+    latest.current = fn;
+  });
+  return useCallback((...args: A) => latest.current(...args), []);
+}
 
 /**
  * The app's pages side by side, swiped between: the calendar, every photo, and
@@ -93,64 +120,117 @@ export function Home() {
   // Counts taps on the month and year while on the calendar, each one going back to this month.
   const [toThisMonth, setToThisMonth] = useState(0);
   const [photosView, setPhotosView] = useState<PhotosView>('map');
-  // Opening a post tapped on the map: the feed opens unseen over the map, centred on the post, and says where its photo is
-  // (`to`); the map glides its photo to exactly there; then the feed fades in, so the photo stays put while the posts
-  // around it appear.
+  const mapLook = useLook(true);
+  const feedLook = useLook(false);
+  const mapStyle = useAnimatedStyle(() => lookStyle(mapLook));
+  const feedStyle = useAnimatedStyle(() => lookStyle(feedLook));
+  // The feed's built unseen soon after the app opens (or as soon as it's needed), then kept.
+  const [feedBuilt, setFeedBuilt] = useState(false);
+  useEffect(() => {
+    const later = setTimeout(() => setFeedBuilt(true), FEED_EARLY_MS);
+    return () => clearTimeout(later);
+  }, []);
+  // From the header: the one being left lifts away, the other settles in.
+  const lift = (to: PhotosView) => {
+    const [coming, going] = to === 'feed' ? [feedLook, mapLook] : [mapLook, feedLook];
+    const from = (start: number, end: number) =>
+      withSequence(withTiming(start, { duration: 0 }), withDelay(LIFT_IN_DELAY_MS, withTiming(end, LIFT_IN)));
+    coming.opacity.set(from(0, 1));
+    coming.scale.set(from(0.97, 1));
+    coming.y.set(from(18, 0));
+    going.opacity.set(withTiming(0, LIFT_OUT));
+    going.scale.set(withTiming(1.03, LIFT_OUT));
+  };
+  // Where the map is when it's shown again (see StartAt); `n` counts them.
+  const [mapStart, setMapStart] = useState<StartAt | null>(null);
+  const showMapAt = (at: Omit<StartAt, 'n'>) => setMapStart((m) => ({ ...at, n: (m?.n ?? 0) + 1 }));
+  // Opening a post tapped on the map (see AROUND_MS for the order): the feed, already built and unseen over the map,
+  // scrolls to the post, centred, with everything but its photo hidden, and says where its photo is (`to`). The map's other
+  // photos fade away as it glides its photo to exactly there. Then the feed's shown, at once: only its photo shows, right
+  // over the map's, on the same board, so nothing changes; and everything else in the feed fades in around it.
   const [opening, setOpening] = useState<{ postId: string; to: PhotoRect | null } | null>(null);
-  const feedShows = useSharedValue(1);
-  const feedFade = useAnimatedStyle(() => ({ opacity: feedShows.value }));
+  // Going back to the map from a post tapped in the feed (see `closePost`).
+  const [closing, setClosing] = useState(false);
+  // The post being brought on or taken off around its photo, and how much of everything else in the feed shows meanwhile.
+  const [staged, setStaged] = useState<string | null>(null);
+  const around = useSharedValue(1);
+  const stage = useMemo<FeedStage | null>(() => (staged ? { postId: staged, rest: around } : null), [staged, around]);
   const giveUp = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(giveUp.current), []);
   const opened = () => {
     clearTimeout(giveUp.current);
     setPhotosView('feed');
     setOpening(null);
+    setStaged(null);
   };
-  const revealFeed = () => {
+  const revealFeed = useStable(() => {
     clearTimeout(giveUp.current);
-    feedShows.set(
-      withTiming(1, { duration: OPEN_FADE_MS }, (done) => {
-        if (done) runOnJS(opened)();
+    showNow(feedLook);
+    around.set(
+      withTiming(1, { duration: AROUND_MS, easing: Easing.out(Easing.cubic) }, (done) => {
+        if (!done) return;
+        // Under the feed now, so it can go at once.
+        mapLook.opacity.set(0);
+        runOnJS(opened)();
       }),
     );
-  };
-  const openPost = (id: string) => {
+  });
+  const openPost = useStable((id: string, photo: number) => {
     const post = posts.find((p) => p.id === id);
-    if (!post || opening) return;
-    feedShows.set(0);
-    setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, n: (f?.n ?? 0) + 1 }));
+    if (!post || opening || closing) return;
+    setFeedBuilt(true);
+    hideNow(feedLook);
+    cancelAnimation(around);
+    around.set(0);
+    setStaged(id);
+    setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo, n: (f?.n ?? 0) + 1 }));
     setOpening({ postId: id, to: null });
     giveUp.current = setTimeout(revealFeed, OPEN_GIVE_UP_MS);
-  };
-  // Going back to the map from a post tapped in the feed, the other way round: the map opens under the feed with the post's
-  // photo exactly where it is in the feed, the feed fades away, and the map glides back out. A post with no photo on the map
-  // goes back as the header does, to the photos from around then.
-  const [mapStart, setMapStart] = useState<StartAt | null>(null);
-  const [closing, setClosing] = useState(false);
+  });
+  const onFocusPhoto = useStable((to: PhotoRect) => {
+    setOpening((o) => (o && !o.to ? { ...o, to } : o));
+    // Still shown if the map's glide never gets there.
+    clearTimeout(giveUp.current);
+    giveUp.current = setTimeout(revealFeed, OPEN_GIVE_UP_MS);
+  });
+  const openTo = useMemo(() => (opening?.to ? { postId: opening.postId, ...opening.to } : null), [opening]);
+
+  // Going back, the other way round: everything around the post's photo in the feed fades away, while the map, under the
+  // feed, puts the post's photo exactly where it is in the feed, with its other photos hidden. Once both are done the feed's
+  // hidden at once (only its photo was showing, right over the map's), and the map glides back out, its other photos fading
+  // back in as it settles. A post with no photo on the map goes back as the header does, to the photos from around then.
+  const closeSteps = useRef({ placed: false, cleared: false });
   const closed = () => {
     clearTimeout(giveUp.current);
+    hideNow(feedLook);
     setClosing(false);
+    setStaged(null);
   };
-  const hideFeed = () => {
-    clearTimeout(giveUp.current);
-    feedShows.set(
-      withTiming(0, { duration: CLOSE_FADE_MS }, (done) => {
-        if (done) runOnJS(closed)();
-      }),
-    );
+  const closeStep = (step: 'placed' | 'cleared') => {
+    closeSteps.current[step] = true;
+    if (closeSteps.current.placed && closeSteps.current.cleared) closed();
   };
-  const closePost = (postId: string, photo: PhotoRect | null) => {
+  const onPlaced = useStable(() => closeStep('placed'));
+  const closePost = useStable((postId: string, photo: PhotoRect | null, page: number) => {
     if (opening || closing) return;
     const post = posts.find((p) => p.id === postId);
     const from = post?.kind === 'photo' ? photo : null;
-    setMapStart({ postId, from });
-    if (from) {
-      feedShows.set(1);
-      setClosing(true);
-      giveUp.current = setTimeout(hideFeed, OPEN_GIVE_UP_MS);
-    }
+    showMapAt({ postId, photo: page, from });
     setPhotosView('map');
-  };
+    if (!from) return lift('map');
+    closeSteps.current = { placed: false, cleared: false };
+    // Shown under the feed, which hides it until its photo's in place.
+    showNow(mapLook);
+    setClosing(true);
+    setStaged(postId);
+    cancelAnimation(around);
+    around.set(
+      withTiming(0, { duration: AROUND_MS, easing: Easing.in(Easing.quad) }, (done) => {
+        if (done) runOnJS(closeStep)('cleared');
+      }),
+    );
+    giveUp.current = setTimeout(closed, OPEN_GIVE_UP_MS);
+  });
   // Mid-way between them, neither can be tapped into the other.
   const between = opening !== null || closing;
   const fill = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as const;
@@ -179,13 +259,17 @@ export function Home() {
   const home = useMemo<HomeActions>(
     () => ({
       openDay: (day) => {
+        setFeedBuilt(true);
         setFocus((f) => ({ day, n: (f?.n ?? 0) + 1 }));
+        // Off screen, so at once.
+        showNow(feedLook);
+        hideNow(mapLook);
         setPhotosView('feed');
         pager.current?.scrollTo({ x: PHOTOS * width, animated: true });
       },
       setLocked,
     }),
-    [pager, width],
+    [pager, width, feedLook, mapLook],
   );
 
   return (
@@ -212,51 +296,34 @@ export function Home() {
               <View style={{ width }}>
                 <Profile days={days} posts={posts} collections={collections} active={page === CALENDAR} onMonth={setMonth} toThisMonth={toThisMonth} />
               </View>
-              {/* Both views are laid over each other while one turns into the other (switched from the header, or opening a
-                  post, or going back from one). Not on opening the app, only on switching. The feed is over the map. */}
+              {/* Both views are always there, laid over each other (the feed over the map); only the one showing can be
+                  touched, and neither while one's turning into the other. */}
               <View style={{ width, overflow: 'hidden' }}>
-                <LayoutAnimationConfig skipEntering>
-                  {photosView === 'map' ? (
-                    // Opening a post, the feed fades in over it, so it goes without animating out.
-                    <Animated.View key="map" entering={closing ? undefined : VIEW_IN} exiting={opening ? undefined : VIEW_OUT} style={fill}>
-                      <PhotoMap
-                        posts={posts}
-                        collections={collections}
-                        topInset={headerHeight}
-                        onOpenPost={openPost}
-                        openTo={opening?.to ? { postId: opening.postId, ...opening.to } : null}
-                        onOpened={revealFeed}
-                        startAt={mapStart}
-                        onPlaced={hideFeed}
-                      />
-                    </Animated.View>
-                  ) : null}
-                  {photosView === 'feed' || between ? (
-                    <Animated.View
-                      key="feed"
-                      entering={opening ? undefined : VIEW_IN}
-                      // Going back to a photo on the map, it fades away over it, so it goes without animating out.
-                      exiting={closing ? undefined : VIEW_OUT}
-                      // Untouchable over the map while it fades in or away.
-                      pointerEvents={between ? 'none' : 'auto'}
-                      style={[fill, between ? feedFade : null]}
-                    >
-                      <Feed
-                        posts={posts}
-                        collections={collections}
-                        focus={focus}
-                        topInset={headerHeight + GAP}
-                        onFocusPhoto={(to) => {
-                          setOpening((o) => (o && !o.to ? { ...o, to } : o));
-                          // Still fades in if the map's glide never finishes.
-                          clearTimeout(giveUp.current);
-                          giveUp.current = setTimeout(revealFeed, OPEN_GIVE_UP_MS);
-                        }}
-                        onTapPost={closePost}
-                      />
-                    </Animated.View>
-                  ) : null}
-                </LayoutAnimationConfig>
+                <Animated.View pointerEvents={photosView === 'map' && !between ? 'auto' : 'none'} style={[fill, mapStyle]}>
+                  <PhotoMap
+                    posts={posts}
+                    collections={collections}
+                    topInset={headerHeight}
+                    onOpenPost={openPost}
+                    openTo={openTo}
+                    onOpened={revealFeed}
+                    startAt={mapStart}
+                    onPlaced={onPlaced}
+                  />
+                </Animated.View>
+                {feedBuilt ? (
+                  <Animated.View pointerEvents={photosView === 'feed' && !between ? 'auto' : 'none'} style={[fill, feedStyle]}>
+                    <Feed
+                      posts={posts}
+                      collections={collections}
+                      focus={focus}
+                      topInset={headerHeight + GAP}
+                      onFocusPhoto={onFocusPhoto}
+                      onTapPost={closePost}
+                      stage={stage}
+                    />
+                  </Animated.View>
+                ) : null}
               </View>
               <View style={{ width, paddingTop: headerHeight }}>
                 <SongStack posts={posts} />
@@ -270,14 +337,15 @@ export function Home() {
             onThisMonth={() => setToThisMonth((n) => n + 1)}
             view={photosView}
             onView={(view) => {
-              // Switched by hand, the feed opens on the newest post (not a day last opened from the calendar).
-              clearTimeout(giveUp.current);
-              feedShows.set(1);
-              setClosing(false);
-              setMapStart(null);
-              setOpening(null);
-              setFocus(null);
+              // Switched by hand, the feed opens on the newest post (not a day last opened from the calendar), and the map
+              // as it opens.
+              if (view === photosView || between) return;
+              setStaged(null);
+              setFeedBuilt(true);
+              if (view === 'feed') setFocus((f) => ({ day: dayKey(), n: (f?.n ?? 0) + 1 }));
+              else showMapAt({});
               setPhotosView(view);
+              lift(view);
             }}
           />
         </View>

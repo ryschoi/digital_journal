@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { BlurTargetView } from "expo-blur";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Linking,
   Pressable,
@@ -174,7 +174,7 @@ function StackedCover({
  * already scrolled past pile up toward the bottom left. Scroll to bring older
  * songs forward; tap the front one to open it in its app, or any other to bring it forward.
  */
-export function SongStack({ posts }: { posts: Post[] }) {
+export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const [size, setSize] = useState<{ width: number; height: number } | null>(
@@ -437,4 +437,4 @@ export function SongStack({ posts }: { posts: Post[] }) {
       ) : null}
     </View>
   );
-}
+});

@@ -11,7 +11,7 @@ import { useTheme } from '@/theme/useTheme';
 import { GlassButton } from './Glass';
 import { Icon } from './Icon';
 import { PhotoSongField } from './PhotoSongField';
-import { photoHeight, Photos, PostMedia } from './PostView';
+import { Photos, photosHeight, PostMedia } from './PostView';
 import { SheetToolbar } from './SheetToolbar';
 import { SizeSwitch } from './SizeSwitch';
 
@@ -125,7 +125,7 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
               }
             />
             {/* In the photo's bottom-right corner (above the dots, when there are several). */}
-            <View style={{ position: 'absolute', right: 8, top: photoHeight(photos[0], previewWidth) - 36 - 8 }}>
+            <View style={{ position: 'absolute', right: 8, top: photosHeight(photos, previewWidth) - 36 - 8 }}>
               <GlassButton
                 icon={<Icon ios="plus" material="add" size={16} color={colors.onBoard} />}
                 onPress={() => void addPhotos()}

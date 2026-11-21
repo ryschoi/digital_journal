@@ -24,9 +24,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BOTTOM_SPACE, FEED_PAD, PAD } from '@/components/BoardHeader';
+import { BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP as FEED_GAP, PAD } from '@/components/BoardHeader';
 import { showActionSheet, type PostChoices } from '@/components/feed/postActions';
-import { COVER_RADIUS, PhotosTopline, photoUri, PostCaption, timeOf } from '@/components/feed/PostView';
+import { aroundPhotosGuess, PHOTO_RADIUS, PhotosTopline, photosHeight, photoUri, PostCaption, whenOf } from '@/components/feed/PostView';
 import { usePostActions } from '@/components/feed/usePostActions';
 import { Text } from '@/components/ui';
 import { hasHue, HUES, measureOld, paletteOf, type Hue } from '@/posts/colors';
@@ -155,17 +155,45 @@ function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => bo
  * A photo on the map: its centre (the map's middle is 0, 0) and size. `postZoom` is how far in the map is zoomed for it to
  * show as its post (see PostMap), once the screen's size is known.
  */
-type Placed = MapItem & { x: number; y: number; width: number; height: number; postZoom?: number };
+type Placed = MapItem & { x: number; y: number; width: number; height: number; postZoom?: number; feedY?: number };
+
+/** Which of its post's photos a photo on the map is, from its key (see `itemsOf`). */
+const photoIndexOf = (key: string, postId: string) => Number(key.slice(postId.length + 1)) || 0;
 
 /** Where a post's photo is in the feed, from its top left (which is the map's too), for opening it there. */
 export type OpenTo = { postId: string; x: number; y: number; width: number };
 /**
- * Where the map starts, coming back from a post tapped in the feed: with its photo exactly where it was there (`from`), to
- * glide back out from once the feed's faded away; or, for a post without a photo on the map, on the photo nearest it in time.
+ * Where the map is when it's shown again (`n` counts them): coming back from a post tapped in the feed, with its photo
+ * exactly where it was there (`from`), to glide back out from as the feed fades away (`photo` is which of its photos was
+ * showing); for a post without a photo on the map, on the photo nearest it in time; or, without a post (from the header),
+ * as it opens, with the newest at the top.
  */
-export type StartAt = { postId: string; from: { x: number; y: number; width: number } | null };
-/** How long the feed takes to fade away, going back to the map; the map waits that long before gliding out. */
-export const CLOSE_FADE_MS = 200;
+export type StartAt = { n: number; postId?: string; photo?: number; from?: { x: number; y: number; width: number } | null };
+/**
+ * Opening a post from the map goes in this order: the other photos fade away as the tapped one glides to where it is in
+ * the feed; once it's there, everything else in the feed fades in around it at once (see Home). Going back is the same
+ * the other way round: everything around it in the feed fades away, the photo glides back out, and the other photos
+ * fade back in around it as it settles.
+ *
+ * How long everything around the photo in the feed takes to fade in or away.
+ */
+export const AROUND_MS = 180;
+/** How long the other photos take to fade away as one's opened, and back in as it's gone back to. */
+const OTHERS_OUT_MS = 150;
+const OTHERS_IN_MS = 200;
+/** How long the photo glides to where it is in the feed, easing out; and the least it takes to finish once that's known. */
+const OPEN_GLIDE_MS = 320;
+const OPEN_SETTLE_MS = 150;
+/** How long it glides back out, going back. */
+const CLOSE_GLIDE_MS = 380;
+/**
+ * A photo under a finger shrinks a little, to show it can be tapped: once the finger's rested on it a moment (not at once,
+ * so dragging the map doesn't set it off), or, for a quick tap, as it's let go. Then it springs back.
+ */
+const PRESSED = 0.96;
+const PRESS_AFTER_MS = 70;
+const PRESS_IN = { duration: 140, easing: Easing.out(Easing.quad) };
+const PRESS_OUT = { duration: 220, easing: Easing.out(Easing.cubic) };
 
 /** Repeatable random numbers in [0, 1), the same for the same seed. */
 function random(seed: number) {
@@ -337,7 +365,26 @@ function atPostLevel(photo: Placed, view: Camera, middle: { x: number; y: number
 }
 
 /** The point of the map at the middle of the screen (negated, in the map's own units), and how far it's zoomed. */
-type Camera = { x: SharedValue<number>; y: SharedValue<number>; zoom: SharedValue<number>; grow: number };
+/**
+ * Where the map's looking, and how big photos grow in the middle. `others` is how much the photos show other than `lone`
+ * (one being opened in the feed, or gone back to), 0 to 1.
+ */
+type Camera = {
+  x: SharedValue<number>;
+  y: SharedValue<number>;
+  zoom: SharedValue<number>;
+  grow: number;
+  others: SharedValue<number>;
+  lone: SharedValue<string | null>;
+  /** The photo under a finger, and how big it's drawn for that (see PRESSED). */
+  pressed: SharedValue<string | null>;
+  press: SharedValue<number>;
+};
+/** How much a photo (and its date) shows, for the others fading while one's opened or gone back to. */
+const showing = (photo: Placed, view: Camera) => {
+  'worklet';
+  return view.lone.value === photo.key ? 1 : view.others.value;
+};
 
 /** A photo's date, and its caption if `withCaption`, laid out as in the feed (without ⋮), as wide as it's drawn and right under it, the same size however big it's drawn. */
 function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed; view: Camera; middle: { x: number; y: number }; reach: number; withCaption: boolean }) {
@@ -345,6 +392,8 @@ function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed
     const { x, y, scale } = drawn(photo, view, middle, reach);
     return {
       width: photo.width * scale,
+      // With the others, even under the one on its own: only the photo itself moves alone.
+      opacity: view.others.value,
       transform: [{ translateX: x - (photo.width * scale) / 2 }, { translateY: y + (photo.height * scale) / 2 }],
     };
   });
@@ -361,7 +410,8 @@ function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed
  * its corners round off into the feed's as it's zoomed in towards that. `onPostLevel` hears when it's zoomed in far enough
  * to show as its post, and when it's not any more.
  */
-function MapPhoto({
+/** Drawn again only when what it's handed changes; the camera moving it doesn't need React at all. */
+const MapPhoto = memo(function MapPhoto({
   photo,
   view,
   middle,
@@ -397,14 +447,16 @@ function MapPhoto({
   );
   const style = useAnimatedStyle(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
+    const press = view.pressed.value === photo.key ? view.press.value : 1;
     return {
-      transform: [{ translateX: x - photo.width / 2 }, { translateY: y - photo.height / 2 }, { scale }],
+      opacity: showing(photo, view),
+      transform: [{ translateX: x - photo.width / 2 }, { translateY: y - photo.height / 2 }, { scale: scale * press }],
     };
   });
   // Its corners round off as it grows towards showing as its post, as if it's being shaped into the feed's, and are the feed's
   // by then. On screen, that is: it's scaled, so its own radius is divided by how much.
   const corners = useAnimatedStyle(() => ({
-    borderRadius: isPost ? (COVER_RADIUS * towardsPost(photo, view.zoom.value)) / drawn(photo, view, middle, reach).scale : 0,
+    borderRadius: isPost ? (PHOTO_RADIUS * towardsPost(photo, view.zoom.value)) / drawn(photo, view, middle, reach).scale : 0,
   }));
   // What it shows beneath it, for how big it's drawn.
   const [shows, setShows] = useState<'nothing' | 'date' | 'caption'>('nothing');
@@ -450,7 +502,7 @@ function MapPhoto({
       {shows !== 'nothing' && !asPost ? <MapCaption photo={photo} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} /> : null}
     </>
   );
-}
+});
 
 /**
  * A photo zoomed in on, shown as its post is in the feed: its song (and where it was taken) above it, and under it the
@@ -499,7 +551,7 @@ function FocusedPost({
       >
         <PostCaption
           text={textOf(post)}
-          time={`${dateOf(post.createdAt)} · ${timeOf(post.createdAt)}`}
+          time={whenOf(post.createdAt)}
           lines={CAPTION_LINES}
           onMore={choices ? () => showActionSheet(choices) : undefined}
         />
@@ -669,7 +721,7 @@ function ScrubBar({
 const COLOR_FILTERS = false;
 
 /** `onOpenPost`, `openTo` and `onOpened`: opening a tapped photo's post in the feed (see PostMap). */
-export function PhotoMap({
+export const PhotoMap = memo(function PhotoMap({
   posts,
   collections,
   topInset = 0,
@@ -682,7 +734,7 @@ export function PhotoMap({
   posts: Post[];
   collections: Collection[];
   topInset?: number;
-  onOpenPost?: (postId: string) => void;
+  onOpenPost?: (postId: string, photo: number) => void;
   openTo?: OpenTo | null;
   onOpened?: () => void;
   startAt?: StartAt | null;
@@ -723,7 +775,7 @@ export function PhotoMap({
       {sheets}
     </View>
   );
-}
+});
 
 /** How many old photos are measured at once, and how long after opening it starts (so it doesn't slow the app's start). */
 const MEASURE_AT_ONCE = 4;
@@ -890,11 +942,11 @@ export function PostMap({
   topInset?: number;
   /** A post's menu, for the ⋮ of a photo zoomed in on. */
   choicesFor?: (post: Post) => PostChoices;
-  /** Hears which photo post's photo was tapped, to open it in the feed. */
-  onOpenPost?: (postId: string) => void;
+  /** Hears which photo post's photo was tapped (and which of its photos it is), to open it in the feed. */
+  onOpenPost?: (postId: string, photo: number) => void;
   /** Where that photo is in the feed, from the map's top left, once it's known. */
   openTo?: OpenTo | null;
-  /** Hears the photo's glided there. */
+  /** Hears the photo's glided there, for the feed to take over around it. */
   onOpened?: () => void;
   /** Where it starts, coming back from the feed (see StartAt). */
   startAt?: StartAt | null;
@@ -930,7 +982,17 @@ export function PostMap({
   // Where the map was before a tap zoomed in on a photo, so a later tap can go back; whether it's been dragged since; and
   // which photo it's zoomed in on now. A pinch forgets it, as the zoom is then the person's own.
   const beforeTap = useSharedValue<{ x: number; y: number; zoom: number; moved: boolean; on: string } | null>(null);
-  const view = { x, y, zoom, grow };
+  // The same objects each render, so the photos handed them aren't drawn again for nothing.
+  const others = useSharedValue(1);
+  const lone = useSharedValue<string | null>(null);
+  const pressed = useSharedValue<string | null>(null);
+  const press = useSharedValue(1);
+  // Whether the touch on it became a tap, which springs it back itself.
+  const tapped = useSharedValue(false);
+  const view = useMemo(
+    () => ({ x, y, zoom, grow, others, lone, pressed, press }),
+    [x, y, zoom, grow, others, lone, pressed, press],
+  );
 
   // The photos on screen zoomed in at least as far as a tap takes them, which show as their posts do in the feed. They only
   // get there once a tap's glide has finished, so what's around them fades in where it belongs; zooming in further keeps
@@ -956,12 +1018,16 @@ export function PostMap({
     () => (onOpenPost ? new Set(placed.filter((p) => byId.get(p.postId)?.kind === 'photo').map((p) => p.key)) : new Set<string>()),
     [placed, byId, onOpenPost],
   );
-  // The photo being opened in the feed, which glides to where it is there once that's known.
-  const [openingKey, setOpeningKey] = useState<string | null>(null);
+  // The photo being opened in the feed, which glides to where it is there once that's known. It's over once the map's shown
+  // again (another `startAt`).
+  const [openingFrom, setOpeningFrom] = useState<{ key: string; n: number } | null>(null);
+  const openingKey = openingFrom && openingFrom.n === (startAt?.n ?? 0) ? openingFrom.key : null;
   const opening = useSharedValue<string | null>(null);
+  const openedAt = useRef(0);
   const startOpening = (key: string, postId: string) => {
-    setOpeningKey(key);
-    onOpenPost?.(postId);
+    openedAt.current = Date.now();
+    setOpeningFrom({ key, n: startAt?.n ?? 0 });
+    onOpenPost?.(postId, photoIndexOf(key, postId));
   };
   // Aside for the scroll bar: zoomed in on a photo, or opening or closing one.
   const aside = useDerivedValue(() => beforeTap.value ?? opening.value ?? closing.value);
@@ -969,22 +1035,38 @@ export function PostMap({
   // How tall the part of the map that's in the clear is, between `topInset` and the room kept at the bottom (which the map runs under), and
   // its middle.
   const span = size ? size.height - insets.bottom - BOTTOM_SPACE - SWIPE_ROOM - topInset : 0;
-  const middle = size ? { x: size.width / 2, y: topInset + span / 2 } : { x: 0, y: 0 };
+  const middleX = size ? size.width / 2 : 0;
+  const middleY = size ? topInset + span / 2 : 0;
+  const middle = useMemo(() => ({ x: middleX, y: middleY }), [middleX, middleY]);
   // Photos shrink back to their smallest by about a screen's width from the middle.
   const reach = size ? size.width * 0.8 : 1;
   // How far in each photo shows as its post: where a tap takes it, in the middle and about filling the screen, with room for
   // its caption below, and at least far enough in that its caption shows (the floor for small photos that would otherwise
   // stop short of it).
+  // Where a photo's middle will be in the feed, opened from here: its post centred in what's clear there (the newest can't
+  // be brought further down than the top), guessed from what's around its photos.
+  const feedYGuess = (p: Placed) => {
+    const post = byId.get(p.postId);
+    if (!size || post?.kind !== 'photo') return undefined;
+    const feedWidth = size.width - FEED_PAD * 2;
+    const { above, below } = aroundPhotosGuess(post, feedWidth);
+    const feedTop = topInset + FEED_GAP;
+    const centred = clearMiddleOf(feedTop, size.height, insets.bottom) + (above - below) / 2;
+    const atTop = feedTop + above + photosHeight(post.photos, feedWidth) / 2;
+    return posts[0]?.id === post.id ? Math.max(centred, atTop) : centred;
+  };
   const onMap = useMemo(
     () =>
       !size
         ? placed
         : placed.map((p) => {
-            // One opened in the feed shows as its post at the feed's width, which is where it glides to.
-            if (opens.has(p.key)) return { ...p, postZoom: (size.width - FEED_PAD * 2) / (p.width * grow) };
+            // One opened in the feed shows as its post at the feed's width, which is where it glides to; `feedY` is a guess at
+            // how far down its middle will be there, to set off towards before the feed says exactly.
+            if (opens.has(p.key)) return { ...p, postZoom: (size.width - FEED_PAD * 2) / (p.width * grow), feedY: feedYGuess(p) };
             const fit = Math.min((size.width - TAP_MARGIN * 2) / (p.width * grow), (span - PAD * 2 - BOTTOM_SPACE_BELOW * 2) / (p.height * grow));
             return { ...p, postZoom: Math.min(MAX_ZOOM, Math.max(CAPTION_FROM / (p.width * grow), fit)) };
           }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [placed, size, span, grow, opens],
   );
   // Zoomed all the way out, the whole map fits on screen, centred.
@@ -1047,10 +1129,13 @@ export function PostMap({
 
   // A timeline opens with the newest photo at the top of the screen, just under the header (it can still be pulled down to
   // the middle).
-  useEffect(() => {
-    if (round || !size || !placed[0] || startAt) return;
+  const topY = () => {
     const first = placed[0];
-    y.set(Math.max(-oldest, Math.min(0, topInset + PAD + (first.height * grow) / 2 - middle.y - first.y)));
+    return first ? Math.max(-oldest, Math.min(0, topInset + PAD + (first.height * grow) / 2 - middle.y - first.y)) : 0;
+  };
+  useEffect(() => {
+    if (round || !size || !placed[0] || startAt?.postId) return;
+    y.set(topY());
     // Once, when it's first laid out on screen, and again if its posts change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [round, size !== null, placed]);
@@ -1067,25 +1152,54 @@ export function PostMap({
   // its middle there (zoomed in to where it shows as its post, it's drawn `grow` times its size), and once the feed's faded
   // away it glides back out to the map as it opens, still in the middle. A post with no photo here starts on the photo
   // nearest it in time.
-  const started = useRef(false);
+  const arrived = useRef(0);
   useEffect(() => {
-    const post = startAt ? byId.get(startAt.postId) : undefined;
-    if (!startAt || !post || !size || started.current) return;
-    started.current = true;
-    const p = startAt.from ? onMap.find((q) => q.postId === startAt.postId) : undefined;
+    if (!startAt || !size || arrived.current === startAt.n) return;
+    arrived.current = startAt.n;
+    cancelAnimation(x);
+    cancelAnimation(y);
+    cancelAnimation(zoom);
+    beforeTap.set(null);
+    opening.set(null);
+    cancelAnimation(others);
+    others.set(1);
+    lone.set(null);
+    const post = startAt.postId ? byId.get(startAt.postId) : undefined;
+    // From the header: as it opens.
+    if (!post) {
+      if (round) return;
+      zoom.set(1);
+      x.set(clampX(0, 1));
+      y.set(topY());
+      return;
+    }
+    const p = startAt.from
+      ? (onMap.find((q) => q.key === `${startAt.postId}-${startAt.photo}`) ?? onMap.find((q) => q.postId === startAt.postId))
+      : undefined;
     if (p && startAt.from) {
       const from = startAt.from;
       const at = from.width / (p.width * grow);
       const cx = from.x + from.width / 2;
       const cy = from.y + (p.height * grow * at) / 2;
-      const glide = { duration: 400, easing: Easing.inOut(Easing.cubic) };
+      const glide = { duration: CLOSE_GLIDE_MS, easing: Easing.inOut(Easing.cubic) };
+      // Once everything around it in the feed has faded away, it glides back out.
       const out = (start: number, end: number, then?: (done?: boolean) => void) =>
-        withSequence(withTiming(start, { duration: 0 }), withDelay(CLOSE_FADE_MS, withTiming(end, glide, then)));
+        withSequence(withTiming(start, { duration: 0 }), withDelay(AROUND_MS, withTiming(end, glide, then)));
       closing.set(p.key);
+      // On its own until it's nearly settled, then the others fade back in around it.
+      lone.set(p.key);
+      others.set(
+        withSequence(
+          withTiming(0, { duration: 0 }),
+          withDelay(AROUND_MS + CLOSE_GLIDE_MS - OTHERS_IN_MS, withTiming(1, { duration: OTHERS_IN_MS })),
+        ),
+      );
       zoom.set(out(at, 1));
       x.set(out((cx - middle.x) / at - p.x, clampX(-p.x, 1)));
       y.set(
+        // A worklet, as it's run on the UI thread when the glide ends: handed through `out`, it isn't made one by itself.
         out((cy - middle.y) / at - p.y, clampY(-p.y, 1), (done) => {
+          'worklet';
           if (done) closing.set(null);
         }),
       );
@@ -1096,11 +1210,12 @@ export function PostMap({
       (best, q) => (!best || Math.abs(q.createdAt - post.createdAt) < Math.abs(best.createdAt - post.createdAt) ? q : best),
       undefined,
     );
+    zoom.set(1);
     if (nearest) {
       x.set(clampX(-nearest.x, 1));
       y.set(clampY(-nearest.y, 1));
     }
-    // Once, when it's first laid out on screen.
+    // Once each time it's shown again, as soon as it's laid out.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startAt, size]);
 
@@ -1190,14 +1305,15 @@ export function PostMap({
     },
   });
 
-  // The photo being opened glides to exactly where it is in the feed: as wide as it is there (wherever it is, at the zoom it
-  // shows as its post it's drawn `grow` times its size), with its middle on its middle there. Not held in by the map's
-  // edges, so it gets there even at either end.
+  // The photo being opened is steered to exactly where it is in the feed, in what's left of its glide: as wide as it is
+  // there (wherever it is, at the zoom it shows as its post it's drawn `grow` times its size), with its middle on its middle
+  // there. Not held in by the map's edges, so it gets there even at either end.
   useEffect(() => {
     const p = openTo && openingKey ? onMap.find((q) => q.key === openingKey) : undefined;
     if (!openTo || !p || !onOpened) return;
     const to = openTo.width / (p.width * grow);
-    const glide = { duration: 350, easing: Easing.inOut(Easing.cubic) };
+    const left = Math.max(OPEN_SETTLE_MS, OPEN_GLIDE_MS - (Date.now() - openedAt.current));
+    const glide = { duration: left, easing: Easing.out(Easing.cubic) };
     const cx = openTo.x + openTo.width / 2;
     const cy = openTo.y + (p.height * grow * to) / 2;
     cancelAnimation(x);
@@ -1205,19 +1321,39 @@ export function PostMap({
     cancelAnimation(zoom);
     zoom.set(withTiming(to, glide));
     x.set(withTiming((cx - middle.x) / to - p.x, glide));
-    y.set(
-      withTiming((cy - middle.y) / to - p.y, glide, (done) => {
-        if (done) runOnJS(onOpened)();
-      }),
-    );
+    y.set(withTiming((cy - middle.y) / to - p.y, glide));
+    // Once it's there, the feed takes over around it.
+    const reveal = setTimeout(onOpened, left);
+    return () => clearTimeout(reveal);
     // Once, when where it's going is known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openTo, openingKey]);
 
   const tap = useTapGesture({
+    // A finger resting on a photo still taps it.
+    maxDuration: 1500,
+    onBegin: (e) => {
+      'worklet';
+      tapped.set(false);
+      const hit = onMap.find((p) => {
+        const d = drawn(p, view, middle, reach);
+        return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
+      });
+      if (!hit || opening.value) return;
+      pressed.set(hit.key);
+      press.set(withDelay(PRESS_AFTER_MS, withTiming(PRESSED, PRESS_IN)));
+    },
+    onFinalize: () => {
+      'worklet';
+      // Not a tap (it became a drag, or was held too long): it just springs back.
+      if (!tapped.value) press.set(withTiming(1, PRESS_OUT));
+    },
     onDeactivate: (e) => {
       'worklet';
       if (e.canceled) return;
+      // Pressed in, if it wasn't yet (a quick tap), then back out.
+      tapped.set(true);
+      press.set(withSequence(withTiming(PRESSED, { duration: 60 }), withTiming(1, PRESS_OUT)));
       const glide = { duration: 350 };
       // The photo under the finger, as drawn.
       const hit = onMap.find((p) => {
@@ -1241,10 +1377,19 @@ export function PostMap({
       cancelAnimation(x);
       cancelAnimation(y);
       cancelAnimation(zoom);
-      // Opening in the feed: it glides once the feed says where it's going (see `openTo`).
+      // Opening in the feed: it sets off at once towards the middle, as wide as it is in the feed, and is steered to exactly
+      // where it is there once the feed says (see `openTo`).
       if (opens.has(hit.key)) {
         if (opening.value) return;
         opening.set(hit.key);
+        // The others fade away, leaving it on its own.
+        lone.set(hit.key);
+        others.set(withTiming(0, { duration: OTHERS_OUT_MS }));
+        const wide = hit.postZoom ?? 1;
+        const setOff = { duration: OPEN_GLIDE_MS, easing: Easing.out(Easing.cubic) };
+        zoom.set(withTiming(wide, setOff));
+        x.set(withTiming(-hit.x, setOff));
+        y.set(withTiming(((hit.feedY ?? middle.y) - middle.y) / wide - hit.y, setOff));
         runOnJS(startOpening)(hit.key, hit.postId);
         return;
       }
@@ -1300,7 +1445,7 @@ export function PostMap({
                   view={view}
                   middle={middle}
                   reach={reach}
-                  asPost={asPosts.has(p.key) && isPhotoPost(p)}
+                  asPost={asPosts.has(p.key) && isPhotoPost(p) && !opens.has(p.key)}
                   isPost={isPhotoPost(p)}
                   onPostLevel={onPostLevel}
                 />
@@ -1309,10 +1454,11 @@ export function PostMap({
           </GestureDetector>
         ) : null}
 
-        {/* Not while opening one in the feed, which brings its own. */}
-        {size && !openingKey
+        {/* Not for one a tap opens in the feed (the Posts page), which shows it there instead: zooming in and out past them,
+            going back from the feed, would flash their details. */}
+        {size
           ? onMap.map((p) => {
-              const post = asPosts.has(p.key) ? byId.get(p.postId) : undefined;
+              const post = asPosts.has(p.key) && !opens.has(p.key) ? byId.get(p.postId) : undefined;
               return post?.kind === 'photo' ? (
                 <FocusedPost
                   key={p.key}

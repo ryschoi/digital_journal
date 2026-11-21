@@ -1,10 +1,10 @@
 import { BlurTargetView } from 'expo-blur';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Platform, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
-import Animated, { FadeIn, FadeOut, useSharedValue } from 'react-native-reanimated';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Alert, FlatList, Platform, StyleSheet, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
+import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BoardHeader, BOTTOM_SPACE, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
+import { BoardHeader, BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
 import { useHomeLock } from '@/components/home/Home';
 import { ScrollBar } from '@/components/ScrollBar';
 import { Text } from '@/components/ui';
@@ -35,15 +35,36 @@ const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
 /** Where the feed's asked to scroll to: a post, if it's given and still there, otherwise a day. `n` counts asks, so asking for the same place again scrolls again. */
 /**
  * Where the feed opens: on a day, or on a post (`postId`). With `centered`, the post is in the middle of what's clear of the
- * header and the bottom, rather than at the top under the header, and where its photo ends up is told (see `onFocusPhoto`).
+ * header and the bottom, rather than at the top under the header, and where its photo ends up is told (see `onFocusPhoto`);
+ * `photo` is which of its photos shows.
  */
-export type FeedFocus = { day: string; postId?: string; centered?: boolean; n: number };
+export type FeedFocus = { day: string; postId?: string; centered?: boolean; photo?: number; n: number };
 /** Where a photo is on screen, from the top left of the feed. */
 export type PhotoRect = { x: number; y: number; width: number; height: number };
 
-/** How often, and how many times at most, the focused post's photo is looked for once it's scrolled to. */
-const FIND_EVERY_MS = 32;
-const FIND_TRIES = 40;
+/**
+ * A post being brought on or taken off around its photos (opening it from the map, or going back to it there), and how
+ * much of everything else shows meanwhile, 0 to 1: the posts above and below, what's around its photos, and the scroll bar and +.
+ */
+export type FeedStage = { postId: string; rest: SharedValue<number> };
+/** How far the posts above and below travel as they fade in: down into place above, up into place below. */
+const ROW_DRIFT = 12;
+
+/** One post in the list: above (-1) or below (1) one being brought on (see FeedStage), it fades and drifts with `rest`. */
+function StagedRow({ rest, side, children }: { rest?: SharedValue<number>; side: number; children: ReactNode }) {
+  // Always set, fully shown when it's not being brought on or taken off: an animated style that stops setting something
+  // leaves it as it last was, so a post faded away going back to the map would stay hidden, and open as a blank space.
+  const style = useAnimatedStyle(() => {
+    const shown = rest && side !== 0 ? rest.value : 1;
+    return { opacity: shown, transform: [{ translateY: side * (1 - shown) * ROW_DRIFT }] };
+  });
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+/** How many frames at most the focused post's photo is looked for once it's scrolled to (it's looked for every frame). */
+const FIND_TRIES = 240;
+/** If the post still isn't drawn after this many frames, it's jumped to again (more of what's above it is known by then). */
+const JUMP_AGAIN_EVERY = 8;
 
 type Row = { post: Post; day: string; firstOfDay: boolean };
 
@@ -54,13 +75,14 @@ type Row = { post: Post; day: string; firstOfDay: boolean };
  * to a day (from the calendar), or the nearest day before it with posts. With `topInset`, it's under another header that tall (the
  * Posts page's), so it has none of its own.
  */
-export function Feed({
+export const Feed = memo(function Feed({
   posts,
   collections,
   focus,
   topInset,
   onFocusPhoto,
   onTapPost,
+  stage,
 }: {
   posts: Post[];
   collections: Collection[];
@@ -68,8 +90,10 @@ export function Feed({
   topInset?: number;
   /** Where a `centered` post's (first) photo ended up, once it's stopped moving. */
   onFocusPhoto?: (rect: PhotoRect) => void;
-  /** Hears a tap on a post, with where its (first) photo is if it has one. */
-  onTapPost?: (postId: string, photo: PhotoRect | null) => void;
+  /** Hears a tap on a post, with where the photo showing is, and which of its photos it is, if it has any. */
+  onTapPost?: (postId: string, photo: PhotoRect | null, page: number) => void;
+  /** A post being brought on or taken off around its photos (see FeedStage). */
+  stage?: FeedStage | null;
 }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
@@ -125,10 +149,19 @@ export function Feed({
   const lastJump = useRef<{ index: number; viewOffset: number; viewPosition: number } | null>(null);
   const root = useRef<ViewInstance>(null);
   const focusPhoto = useRef<ViewInstance>(null);
+  const focusRow = useRef<ViewInstance>(null);
+  // Which posts' photos are drawn on screen right now (`postId-page`): a post opened from the map is only shown once its
+  // photo is, or there'd be a hole where it goes until it's decoded.
+  const drawnPhotos = useRef(new Set<string>());
+  const photoShown = useCallback((key: string, shown: boolean) => {
+    if (shown) drawnPhotos.current.add(key);
+    else drawnPhotos.current.delete(key);
+  }, []);
+  const centering = useRef(false);
   const centeredId = focus?.centered ? focus.postId : undefined;
   // Looking for it isn't stopped by the posts reloading meanwhile, only by another ask or the feed going.
-  const finding = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(finding.current), []);
+  const finding = useRef<number | undefined>(undefined);
+  useEffect(() => () => cancelAnimationFrame(finding.current ?? 0), []);
   useEffect(() => {
     if (!focus || focus.n === focused.current) return;
     // Centring needs to know how tall it is.
@@ -140,41 +173,64 @@ export function Feed({
     // Centred: a row's middle goes half way down plus `viewOffset`, and the post is below the row's room above it.
     const row = rows[index];
     const roomAbove = index === 0 ? 0 : row.firstOfDay ? DAY_GAP : GAP * 2;
-    const clearMiddle = (headerHeight + viewHeight - insets.bottom - BOTTOM_SPACE) / 2;
+    const clearMiddle = clearMiddleOf(headerHeight, viewHeight, insets.bottom);
+    centering.current = focus.centered === true;
     lastJump.current = focus.centered
       ? { index, viewPosition: 0.5, viewOffset: clearMiddle - viewHeight / 2 - roomAbove / 2 }
       : { index, viewPosition: 0, viewOffset: headerHeight };
-    list.current?.scrollToIndex({ ...lastJump.current, animated: false });
+    const jump = lastJump.current;
+    list.current?.scrollToIndex({ ...jump, animated: false });
     if (!focus.centered) return;
-    // Then where its photo is, once it's been drawn there and stopped moving (a far post lands roughly first, then exactly).
-    clearTimeout(finding.current);
+    // Then where it really landed: a post far down lands only roughly at first, as the heights of those above it aren't
+    // known until they're drawn. Once it's held still for a frame it's moved to exactly the middle (or as near as the
+    // feed's ends allow), and once it's held still there, where its photo is is told.
+    cancelAnimationFrame(finding.current ?? 0);
     let tries = 0;
-    let before: PhotoRect | null = null;
+    let missing = 0;
+    let corrected = false;
+    let before: number | null = null;
+    const again = () => void (finding.current = requestAnimationFrame(look));
     const look = () => {
       if (++tries > FIND_TRIES) return;
       const photo = focusPhoto.current;
-      if (!photo || !root.current) return void (finding.current = setTimeout(look, FIND_EVERY_MS));
-      root.current.measureInWindow((rootX, rootY) =>
-        photo.measureInWindow((x, y, width, height) => {
-          const rect = { x: x - rootX, y: y - rootY, width, height };
-          const still = before && Math.abs(before.x - rect.x) < 0.5 && Math.abs(before.y - rect.y) < 0.5 && width > 0;
-          before = rect;
-          if (still) onFocusPhoto?.(rect);
-          else finding.current = setTimeout(look, FIND_EVERY_MS);
+      const post = focusRow.current;
+      const feed = root.current;
+      if (!photo || !post || !feed) {
+        if (++missing % JUMP_AGAIN_EVERY === 0) list.current?.scrollToIndex({ ...jump, animated: false });
+        return again();
+      }
+      feed.measureInWindow((feedX, feedY) =>
+        post.measureInWindow((_, postY, __, postHeight) => {
+          const top = postY - feedY;
+          const still = before !== null && Math.abs(before - top) < 0.5;
+          before = top;
+          if (!still) return again();
+          const off = top + roomAbove + (postHeight - roomAbove) / 2 - clearMiddle;
+          if (!corrected && Math.abs(off) > 0.5) {
+            corrected = true;
+            before = null;
+            list.current?.scrollToOffset({ offset: Math.max(0, scrollY.value + off), animated: false });
+            return again();
+          }
+          // Only once its photo's drawn.
+          if (!drawnPhotos.current.has(`${row.post.id}-${focus.photo ?? 0}`)) return again();
+          photo.measureInWindow((x, y, width, height) =>
+            onFocusPhoto?.({ x: x - feedX, y: y - feedY, width, height }),
+          );
         }),
       );
     };
-    finding.current = setTimeout(look, FIND_EVERY_MS);
+    again();
     // `onFocusPhoto` is only heard, not a reason to look again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, rows, headerHeight, viewHeight, insets.bottom]);
 
-  const tapPost = (postId: string, photo: ViewInstance | null) => {
+  const tapPost = (postId: string, photo: ViewInstance | null, page: number) => {
     if (!onTapPost) return;
     const feed = root.current;
-    if (!photo || !feed) return onTapPost(postId, null);
+    if (!photo || !feed) return onTapPost(postId, null, page);
     feed.measureInWindow((feedX, feedY) =>
-      photo.measureInWindow((x, y, width, height) => onTapPost(postId, { x: x - feedX, y: y - feedY, width, height })),
+      photo.measureInWindow((x, y, width, height) => onTapPost(postId, { x: x - feedX, y: y - feedY, width, height }, page)),
     );
   };
 
@@ -203,6 +259,10 @@ export function Feed({
   const startSong = (song: SongInfo) => setDraft({ content: { kind: 'song', song } });
 
   const postWidth = width - FEED_PAD * 2;
+  const stagedIndex = useMemo(() => (stage ? rows.findIndex((r) => r.post.id === stage.postId) : -1), [stage, rows]);
+  const rest = stage?.rest;
+  // Always set, for the same reason as StagedRow's.
+  const restFade = useAnimatedStyle(() => ({ opacity: rest ? rest.value : 1 }));
 
   return (
     <View ref={root} style={{ flex: 1, backgroundColor: colors.board }}>
@@ -212,15 +272,23 @@ export function Feed({
           data={rows}
           keyExtractor={(r) => r.post.id}
           renderItem={({ item, index }) => (
-            <View style={{ paddingHorizontal: FEED_PAD, paddingTop: index === 0 ? 0 : item.firstOfDay ? DAY_GAP : GAP * 2 }}>
-              <PostView
-                post={item.post}
-                width={postWidth}
-                choices={choicesFor(item.post)}
-                photoRef={item.post.id === centeredId ? (el) => void (focusPhoto.current = el) : undefined}
-                onPress={onTapPost ? (photo) => tapPost(item.post.id, photo) : undefined}
-              />
-            </View>
+            <StagedRow rest={rest} side={stagedIndex < 0 ? 0 : Math.sign(index - stagedIndex)}>
+              <View
+                ref={item.post.id === centeredId ? (el) => void (focusRow.current = el) : undefined}
+                style={{ paddingHorizontal: FEED_PAD, paddingTop: index === 0 ? 0 : item.firstOfDay ? DAY_GAP : GAP * 2 }}
+              >
+                <PostView
+                  post={item.post}
+                  width={postWidth}
+                  choices={choicesFor(item.post)}
+                  photoRef={item.post.id === centeredId ? (el) => void (focusPhoto.current = el) : undefined}
+                  showPage={item.post.id === centeredId && focus ? { page: focus.photo ?? 0, n: focus.n } : undefined}
+                  onPress={onTapPost ? (photo, page) => tapPost(item.post.id, photo, page) : undefined}
+                  rest={index === stagedIndex ? rest : undefined}
+                  onPhotoShown={(page, shown) => photoShown(`${item.post.id}-${page}`, shown)}
+                />
+              </View>
+            </StagedRow>
           )}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={VIEWABILITY}
@@ -233,10 +301,15 @@ export function Feed({
           // Posts are different heights, so a jump from the calendar lands roughly, then exactly.
           onScrollToIndexFailed={({ index, averageItemLength }) => {
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+            // Centring, it's put exactly in place as it's drawn (see the focus above).
+            if (centering.current) return;
             const jump = lastJump.current?.index === index ? lastJump.current : { index, viewPosition: 0, viewOffset: headerHeight };
             setTimeout(() => list.current?.scrollToIndex({ ...jump, animated: false }), 100);
           }}
           contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom + BOTTOM_SPACE + space[5] }}
+          // What's on screen stays put as posts above it are drawn (until then their heights are only guessed), so a post
+          // opened from the map doesn't shift once it's there.
+          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
           // Photo posts are heavy, so only a few screens' worth are kept drawn.
           windowSize={7}
           initialNumToRender={4}
@@ -249,14 +322,16 @@ export function Feed({
       </BlurTargetView>
 
       {/* Below the header, and clear of the + at the bottom. No date beside it: the header shows that. */}
-      <ScrollBar
-        scrollY={scrollY}
-        contentHeight={contentHeight}
-        viewHeight={viewHeight}
-        scrollTo={(offset) => list.current?.scrollToOffset({ offset, animated: false })}
-        top={headerHeight}
-        bottom={insets.bottom + BOTTOM_SPACE}
-      />
+      <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, restFade]}>
+        <ScrollBar
+          scrollY={scrollY}
+          contentHeight={contentHeight}
+          viewHeight={viewHeight}
+          scrollTo={(offset) => list.current?.scrollToOffset({ offset, animated: false })}
+          top={headerHeight}
+          bottom={insets.bottom + BOTTOM_SPACE}
+        />
+      </Animated.View>
 
       {topInset !== undefined ? null : (
         <BoardHeader
@@ -301,7 +376,7 @@ export function Feed({
       <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
 
       {/* Above the fan, so it can close it again. */}
-      <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }}>
+      <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }, restFade]}>
         <GlassButton
           icon={
             fanOpen ? (
@@ -313,7 +388,7 @@ export function Feed({
           onPress={() => setFanOpen(!fanOpen)}
           accessibilityLabel={fanOpen ? 'Close' : 'New post'}
         />
-      </View>
+      </Animated.View>
 
       {sheets}
 
@@ -327,4 +402,4 @@ export function Feed({
       />
     </View>
   );
-}
+});
