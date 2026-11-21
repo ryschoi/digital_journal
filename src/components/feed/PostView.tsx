@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Linking,
   Pressable,
@@ -43,12 +43,15 @@ const PHOTO_GAP = 8;
 /**
  * One photo, or several to swipe through, each its own rounded card at the
  * first one's shape, with dots for where you are. Their swipe blocks the pages',
- * so a sideways swipe moves the photos, not to the calendar.
+ * so a sideways swipe moves the photos, not to the calendar. `overlay` draws
+ * something over each photo (in the post sheet, its remove button).
  */
-export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
+export function Photos({ photos, width, overlay }: { photos: Photo[]; width: number; overlay?: (index: number) => ReactNode }) {
   const { colors } = useTheme();
   const pagerGesture = usePagerGesture();
-  const [page, setPage] = useState(0);
+  const [scrolledTo, setPage] = useState(0);
+  // Still a photo after one's removed.
+  const page = Math.min(scrolledTo, photos.length - 1);
   const height = photoHeight(photos[0], width);
   const card = {
     width,
@@ -67,6 +70,7 @@ export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
           style={StyleSheet.absoluteFill}
           transition={150}
         />
+        {overlay?.(0)}
       </View>
     );
   }
@@ -97,6 +101,7 @@ export function Photos({ photos, width }: { photos: Photo[]; width: number }) {
               style={StyleSheet.absoluteFill}
               transition={150}
             />
+            {overlay?.(i)}
           </View>
         ))}
       </ScrollView>

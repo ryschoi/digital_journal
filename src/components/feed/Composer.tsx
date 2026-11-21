@@ -3,7 +3,7 @@ import { Alert, Modal, ScrollView, TextInput, useWindowDimensions, View, type Te
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD, PAD } from '@/components/BoardHeader';
-import { pickPhotos } from '@/posts/photo';
+import { MAX_PHOTOS, pickPhotos } from '@/posts/photo';
 import type { SongInfo } from '@/posts/song';
 import { textOf, type Photo, type PostContent, type SongSize } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
@@ -41,8 +41,8 @@ function withTyped(content: PostContent, text: string, location: string, size: S
 
 /**
  * A sheet for writing a post: the song or photos at the top, as they'll look
- * in the feed, and the note to go with them; or just the note. Photos can be
- * picked again from the button on them. Editing never changes the date.
+ * in the feed, and the note to go with them; or just the note. More photos can be
+ * added from the button on them, and each one removed from its corner. Editing never changes the date.
  */
 export function Composer({ draft, onPost, onClose }: { draft: Draft | null; onPost: (draft: Draft) => void; onClose: () => void }) {
   return (
@@ -72,10 +72,16 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
   // The photos' preview is smaller than in the feed, to leave room for the rows below it.
   const previewWidth = Math.round((width - PHOTO_SHEET_PAD * 2) * PREVIEW_SCALE);
 
-  async function repick() {
+  // The system picker can't open with these already selected, so what's picked is added after them rather than replacing them.
+  async function addPhotos() {
+    const room = MAX_PHOTOS - photos.length;
+    if (room <= 0) {
+      Alert.alert(`A post holds up to ${MAX_PHOTOS} photos`, 'Remove one to add another.');
+      return;
+    }
     try {
-      const picked = await pickPhotos();
-      if (picked.length > 0) setPhotos(picked);
+      const picked = await pickPhotos(room);
+      if (picked.length > 0) setPhotos((now) => [...now, ...picked].slice(0, MAX_PHOTOS));
     } catch (e) {
       Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));
     }
@@ -100,13 +106,30 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
           contentContainerStyle={{ paddingHorizontal: PHOTO_SHEET_PAD, paddingTop: space[6], paddingBottom: insets.bottom + PAD }}
         >
           <View style={{ alignSelf: 'center' }}>
-            <Photos photos={photos} width={previewWidth} />
+            <Photos
+              photos={photos}
+              width={previewWidth}
+              // A photo post keeps at least one.
+              overlay={
+                photos.length > 1
+                  ? (i) => (
+                      <View style={{ position: 'absolute', top: 8, right: 8 }}>
+                        <GlassButton
+                          icon={<Icon ios="xmark" material="close" size={14} color={colors.onBoard} />}
+                          onPress={() => setPhotos((now) => now.filter((_, j) => j !== i))}
+                          accessibilityLabel={`Remove photo ${i + 1}`}
+                        />
+                      </View>
+                    )
+                  : undefined
+              }
+            />
             {/* In the photo's bottom-right corner (above the dots, when there are several). */}
             <View style={{ position: 'absolute', right: 8, top: photoHeight(photos[0], previewWidth) - 36 - 8 }}>
               <GlassButton
-                icon={<Icon ios="photo.on.rectangle" material="photo_library" size={16} color={colors.onBoard} />}
-                onPress={() => void repick()}
-                accessibilityLabel="Choose different photos"
+                icon={<Icon ios="plus" material="add" size={16} color={colors.onBoard} />}
+                onPress={() => void addPhotos()}
+                accessibilityLabel="Add photos"
               />
             </View>
             {/* The song, centered under the photos: the one added, or what's playing and a paste button to add one. */}
