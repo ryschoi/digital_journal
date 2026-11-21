@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP as FEED_GAP, PAD } from '@/components/BoardHeader';
 import { showActionSheet, type PostChoices } from '@/components/feed/postActions';
 import { aroundPhotosGuess, PHOTO_RADIUS, PhotosTopline, photosHeight, photoUri, PostCaption, whenOf } from '@/components/feed/PostView';
+import { NewPost } from '@/components/feed/NewPost';
 import { usePostActions } from '@/components/feed/usePostActions';
 import { Text } from '@/components/ui';
 import { hasHue, HUES, measureOld, paletteOf, type Hue } from '@/posts/colors';
@@ -388,17 +389,23 @@ const showing = (photo: Placed, view: Camera) => {
 
 /** A photo's date, and its caption if `withCaption`, laid out as in the feed (without ⋮), as wide as it's drawn and right under it, the same size however big it's drawn. */
 function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed; view: Camera; middle: { x: number; y: number }; reach: number; withCaption: boolean }) {
+  // It fades in as it appears, and is hidden whenever the others are (opening a photo in the feed), even if it appears
+  // meanwhile. (Faded in by its style, not an entering animation: that would show it whatever its style says.)
+  const appear = useSharedValue(0);
+  useEffect(() => {
+    appear.set(withTiming(1, { duration: 150 }));
+  }, [appear]);
   const style = useAnimatedStyle(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
     return {
       width: photo.width * scale,
       // With the others, even under the one on its own: only the photo itself moves alone.
-      opacity: view.others.value,
+      opacity: appear.value * view.others.value,
       transform: [{ translateX: x - (photo.width * scale) / 2 }, { translateY: y + (photo.height * scale) / 2 }],
     };
   });
   return (
-    <Animated.View pointerEvents="none" entering={FadeIn.duration(150)} exiting={FadeOut.duration(150)} style={[style, { position: 'absolute', left: 0, top: 0 }]}>
+    <Animated.View pointerEvents="none" exiting={FadeOut.duration(150)} style={[style, { position: 'absolute', left: 0, top: 0 }]}>
       {/* Flush with the photo's left edge; just the date sits tighter, close under it. */}
       <PostCaption text={withCaption ? (photo.note?.trim() ?? '') : ''} time={dateOf(photo.createdAt)} lines={CAPTION_LINES} compact={!withCaption} flush />
     </Animated.View>
@@ -741,8 +748,8 @@ export const PhotoMap = memo(function PhotoMap({
   onPlaced?: () => void;
 }) {
   const [hue, setHue] = useState<Hue | null>(null);
-  // A photo zoomed in on has its post's ⋮, as in the feed.
-  const { choicesFor, sheets } = usePostActions({ posts, collections });
+  // Its + posts from here, in the post sheet (`sheets`), as the feed's does.
+  const { choicesFor, sheets, draft, setDraft } = usePostActions({ posts, collections });
   const { version, measuring } = useMeasured(posts, COLOR_FILTERS);
   const keep = useMemo(() => {
     if (!hue) return undefined;
@@ -771,7 +778,9 @@ export const PhotoMap = memo(function PhotoMap({
         onPlaced={onPlaced}
         empty={!hue ? 'Loading...' : measuring ? `Looking for ${label}…` : `No ${label} photos yet.`}
       />
-      {showFilters ? <ColorFilters hue={hue} onHue={setHue} /> : null}
+      {/* The colour button takes the +'s place while it's there. Not faded with the map's photos: it's the same + as the
+          feed's, in the same place, so it stays put as one turns into the other. */}
+      {showFilters ? <ColorFilters hue={hue} onHue={setHue} /> : <NewPost setDraft={setDraft} writing={draft !== null} />}
       {sheets}
     </View>
   );

@@ -1,32 +1,20 @@
 import { BlurTargetView } from 'expo-blur';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, FlatList, Platform, StyleSheet, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
-import Animated, { FadeIn, FadeOut, useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import { FlatList, StyleSheet, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
-import { useHomeLock } from '@/components/home/Home';
 import { ScrollBar } from '@/components/ScrollBar';
 import { Text } from '@/components/ui';
 import { dayKey, parseDayKey } from '@/posts/days';
-import { pickPhotos, takePhoto } from '@/posts/photo';
-import type { SongInfo } from '@/posts/song';
 import type { Collection, Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { AddFan, NEW_POST_GAP, type AddOption } from './AddFan';
-import { Glass, GlassButton } from './Glass';
-import { Icon } from './Icon';
+import { NewPost } from './NewPost';
 import { PostView } from './PostView';
-import { Chip, PlusMark, songLabel, useNowPlaying } from './SongChip';
-import { SongSheet } from './SongSheet';
-import { promptForSong } from './songActions';
 import { usePostActions } from './usePostActions';
 
-/** Whether the song playing on Spotify shows above the + to post in one tap. Hidden for now (and Spotify's not asked while it is). */
-const NOW_PLAYING_CHIP = false;
-/** The + button's size (GlassButton). */
-const PLUS_SIZE = 36;
 /** Extra room above the first post of each day, so days read as groups. */
 const DAY_GAP = 40;
 /** A post counts as at the top once a little of it shows under the header. */
@@ -104,7 +92,6 @@ export const Feed = memo(function Feed({
   const blurTarget = useRef<ViewInstance>(null);
   const list = useRef<FlatList<Row>>(null);
 
-  const [fanOpen, setFanOpen] = useState(false);
   // A new post goes to the top.
   const { choicesFor, sheets, draft, setDraft } = usePostActions({
     posts,
@@ -113,12 +100,6 @@ export const Feed = memo(function Feed({
       if (isNew) list.current?.scrollToOffset({ offset: 0, animated: true });
     },
   });
-  // Android and web ask for a song link in a sheet; iOS uses the system prompt.
-  const [songSheet, setSongSheet] = useState(false);
-  // The fan spins with a sideways swipe, so the pages stay put while it's open.
-  useHomeLock(fanOpen);
-  // What's playing on Spotify, offered above the + to post in one tap. Not asked while writing a post (that sheet asks itself).
-  const nowPlaying = useNowPlaying(NOW_PLAYING_CHIP && draft === null);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -234,29 +215,6 @@ export const Feed = memo(function Feed({
     );
   };
 
-  async function choose(option: AddOption) {
-    setFanOpen(false);
-    if (option === 'note') return setDraft({ content: { kind: 'note', text: '' } });
-    if (option === 'song') return Platform.OS === 'ios' ? void askForSong() : setSongSheet(true);
-    try {
-      const photos = option === 'camera' ? await takePhoto() : await pickPhotos();
-      if (photos.length > 0) setDraft({ content: { kind: 'photo', photos } });
-    } catch (e) {
-      Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  // iOS: the system text prompt, as when adding a bookmark in Safari.
-  async function askForSong() {
-    try {
-      const song = await promptForSong();
-      if (song) startSong(song);
-    } catch (e) {
-      Alert.alert("Couldn't add the song", e instanceof Error ? e.message : String(e));
-    }
-  }
-
-  const startSong = (song: SongInfo) => setDraft({ content: { kind: 'song', song } });
 
   const postWidth = width - FEED_PAD * 2;
   const stagedIndex = useMemo(() => (stage ? rows.findIndex((r) => r.post.id === stage.postId) : -1), [stage, rows]);
@@ -350,56 +308,8 @@ export const Feed = memo(function Feed({
         />
       )}
 
-      {/* The song playing right now, just above the +: tap to post it. Only while it's playing, and out of the way of the fan. */}
-      {NOW_PLAYING_CHIP && nowPlaying.song && nowPlaying.live && !fanOpen ? (
-        <Animated.View
-          entering={FadeIn.duration(250)}
-          exiting={FadeOut.duration(200)}
-          pointerEvents="box-none"
-          style={{ position: 'absolute', left: FEED_PAD, right: FEED_PAD, bottom: insets.bottom + NEW_POST_GAP + PLUS_SIZE + space[3], alignItems: 'center' }}
-        >
-          {/* Frosted, as it floats over the posts. */}
-          <Glass style={{ borderRadius: 100, maxWidth: '100%' }}>
-            <Chip
-              key={nowPlaying.song.url}
-              song={nowPlaying.song}
-              live
-              label={nowPlaying.song.title}
-              trailing={<PlusMark />}
-              onPress={() => startSong(nowPlaying.song!)}
-              accessibilityLabel={`Post now playing: ${songLabel(nowPlaying.song)}`}
-            />
-          </Glass>
-        </Animated.View>
-      ) : null}
-
-      <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
-
-      {/* Above the fan, so it can close it again. */}
-      <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }, restFade]}>
-        <GlassButton
-          icon={
-            fanOpen ? (
-              <Icon ios="xmark" material="close" size={16} color={colors.onBoard} />
-            ) : (
-              <Icon ios="plus" material="add" size={16} color={colors.onBoard} />
-            )
-          }
-          onPress={() => setFanOpen(!fanOpen)}
-          accessibilityLabel={fanOpen ? 'Close' : 'New post'}
-        />
-      </Animated.View>
-
+      <NewPost setDraft={setDraft} writing={draft !== null} style={restFade} />
       {sheets}
-
-      <SongSheet
-        visible={songSheet}
-        onSubmit={(song) => {
-          setSongSheet(false);
-          startSong(song);
-        }}
-        onClose={() => setSongSheet(false)}
-      />
     </View>
   );
 });
