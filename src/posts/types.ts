@@ -1,5 +1,6 @@
 import type { Palette } from './palette';
 import type { SongInfo } from './song';
+import type { Scene } from './subjects';
 
 /**
  * A post is one note, song or set of photos, posted whenever. Songs and photos
@@ -17,6 +18,8 @@ export type Photo = {
    * `colors`, measured a different way, may also be in some photos' entries; it's ignored.)
    */
   palette?: Palette;
+  /** What's in it (food, people, and so on), for sorting by subject. Only photos picked on iOS have one; see `scene.ts`. */
+  scene?: Scene;
 };
 
 export type NotePost = {
