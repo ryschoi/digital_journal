@@ -30,6 +30,12 @@ const TRACK_GRAB = 16;
 const JUMP_AFTER = 4;
 /** The label beside the handle is no wider than this; longer words are cut short. */
 const LABEL_WIDEST = 220;
+/**
+ * Where the Posts page's scroll bars run (the map's and the feed's), down the right edge: this far below the header, and
+ * down to this far above the bottom of the screen (beside the + in the middle there, not above it).
+ */
+export const BAR_DROP = 24;
+export const BAR_BOTTOM = 12;
 /** How long the label stays after scrolling stops. */
 const LINGER_MS = 1200;
 /**
@@ -38,6 +44,8 @@ const LINGER_MS = 1200;
  */
 const DOT = 3;
 const DOT_NOW = 5.5;
+/** The most fainter dots drawn for those still to come (see `more`); past that, they'd only run together. */
+const MORE_DOTS = 300;
 /** The handle's right edge sits this far in from the bar's. */
 const HANDLE_INSET = 4;
 
@@ -46,8 +54,43 @@ const HANDLE_INSET = 4;
  * note says what's shown while the handle's beside it: its own date in place of the bar's `label`, and its words under it.
  */
 export type ScrollMark =
-  | { at: number; kind: 'photo' }
+  | { at: number; kind: 'photo' | 'post' }
   | { at: number; kind: 'song' | 'note'; label: string; date: string };
+/**
+ * A scroll bar by post, the same wherever the posts are shown (the map, the feed): a dot for each, evenly down it in order,
+ * and where it is is which post it's at. `n` posts' dots.
+ */
+export const postMarks = (n: number): ScrollMark[] =>
+  Array.from({ length: n }, (_, k) => ({ at: n > 1 ? k / (n - 1) : 0, kind: 'post' as const }));
+
+/**
+ * How far along by post (0 to 1) something is that's scrolled `v` along, where `targets` are how far it's scrolled to be
+ * at each post (in order, never going back): between two posts' places, as far between them.
+ */
+export function alongPosts(targets: number[], v: number) {
+  'worklet';
+  const n = targets.length;
+  if (n < 2 || v <= targets[0]) return 0;
+  for (let k = 0; k < n - 1; k++) {
+    if (v <= targets[k + 1]) {
+      const span = targets[k + 1] - targets[k];
+      return (k + (span > 0 ? (v - targets[k]) / span : 0)) / (n - 1);
+    }
+  }
+  return 1;
+}
+
+/** And back: how far to scroll to be `at` (0 to 1) along by post, between the places of the posts either side. */
+export function scrolledFor(targets: number[], at: number) {
+  'worklet';
+  const n = targets.length;
+  if (n === 0) return 0;
+  if (n === 1) return targets[0];
+  const f = Math.min(1, Math.max(0, at)) * (n - 1);
+  const k = Math.min(n - 2, Math.floor(f));
+  return targets[k] + (targets[k + 1] - targets[k]) * (f - k);
+}
+
 /** How many lines of a note's words show beside the handle (a song's title and artist get one). */
 const NOTE_LINES = 3;
 
@@ -64,11 +107,17 @@ export function ScrollBar({
   label,
   top = 0,
   bottom = 0,
+  marks,
+  more,
 }: {
   scrollY: { readonly value: number };
   contentHeight: number;
   viewHeight: number;
   scrollTo: (offset: number) => void;
+  /** Dots down the bar (see EdgeScrollBar), each where it's scrolled to (0 to 1) to be at the top. */
+  marks?: ScrollMark[];
+  /** How many more are still to come (see EdgeScrollBar). */
+  more?: number;
   /** Shown beside the handle while it's moving. Left out, there's just the handle. */
   label?: string;
   /** Room kept clear above and below its track. */
@@ -89,6 +138,8 @@ export function ScrollBar({
       label={label}
       top={top}
       bottom={bottom}
+      marks={marks}
+      more={more}
     />
   );
 }
@@ -112,6 +163,7 @@ export function EdgeScrollBar({
   onFinalize,
   marks,
   onSideways,
+  more = 0,
 }: {
   along: { readonly value: number };
   scrubTo: (at: number) => void;
@@ -134,13 +186,24 @@ export function EdgeScrollBar({
    * far, and how fast), instead of moving through. Worklets.
    */
   onSideways?: { update: (dx: number) => void; end: (dx: number, velocityX: number) => void };
+  /**
+   * How many more there are to mark that aren't there yet (still being read, on opening). The bar is for all of them
+   * meanwhile: what's there takes the top of it, as much as its share, and the rest have fainter dots, evenly down the rest.
+   */
+  more?: number;
 }) {
   const { colors, type } = useTheme();
+  // How much of the bar what's there takes: all of it, unless there are more to come.
+  const reach = more > 0 && marks && marks.length > 0 ? marks.length / (marks.length + more) : 1;
+  const moreDots = reach < 1 ? Math.min(more, MORE_DOTS) : 0;
   const track = height - top - bottom - HANDLE_HEIGHT;
   const dragging = useSharedValue(false);
 
   // Seen while it's moving, then fading away a little after it stops, as iOS's does.
   const shown = useSharedValue(0);
+  // The label only while the bar itself is being used (dragged, or touched down the edge), not as what it's beside is
+  // scrolled: then it'd only cover what's being looked at.
+  const labelOn = useSharedValue(0);
   useAnimatedReaction(
     () => along.value,
     (now, before) => {
@@ -178,17 +241,19 @@ export function EdgeScrollBar({
       dragging.set(true);
       from.set(along.value);
       shown.set(withTiming(1, { duration: 100 }));
+      labelOn.set(withTiming(1, { duration: 100 }));
       onBegin?.();
       runOnJS(setActive)(true);
     },
     onUpdate: (e) => {
       "worklet";
-      scrubTo(Math.min(1, Math.max(0, from.value + e.translationY / track)));
+      scrubTo(Math.min(1, Math.max(0, from.value + e.translationY / (track * reach))));
     },
     onFinalize: () => {
       "worklet";
       dragging.set(false);
       shown.set(withDelay(LINGER_MS, withTiming(0, { duration: 300 })));
+      labelOn.set(withDelay(LINGER_MS, withTiming(0, { duration: 300 })));
       onFinalize?.();
       runOnJS(setActive)(false);
     },
@@ -196,7 +261,8 @@ export function EdgeScrollBar({
   // Anywhere down the edge: it jumps to where the finger is (the handle's middle under it), then follows it.
   const toFinger = (y: number) => {
     "worklet";
-    return Math.min(1, Math.max(0, (y - top - HANDLE_HEIGHT / 2) / track));
+    // Below what's there (more still to come), as far down as there is.
+    return Math.min(1, Math.max(0, (y - top - HANDLE_HEIGHT / 2) / track / reach));
   };
   // Whether the touch on the edge became a swipe sideways (see `onSideways`).
   const sideways = useSharedValue(false);
@@ -213,6 +279,7 @@ export function EdgeScrollBar({
       sideways.set(false);
       dragging.set(true);
       shown.set(withTiming(1, { duration: 100 }));
+      labelOn.set(withTiming(1, { duration: 100 }));
       onBegin?.();
       scrubTo(toFinger(e.y));
       runOnJS(setActive)(true);
@@ -231,6 +298,7 @@ export function EdgeScrollBar({
       }
       dragging.set(false);
       shown.set(withDelay(LINGER_MS, withTiming(0, { duration: 300 })));
+      labelOn.set(withDelay(LINGER_MS, withTiming(0, { duration: 300 })));
       onFinalize?.();
       runOnJS(setActive)(false);
     },
@@ -240,21 +308,21 @@ export function EdgeScrollBar({
   // seen moving while the spot that catches a touch stayed where it first was (it couldn't be grabbed on the map, which opens
   // with it at the bottom).
   const at = useAnimatedStyle(() => ({
-    top: top + Math.min(1, Math.max(0, along.value)) * track,
+    top: top + Math.min(1, Math.max(0, along.value)) * reach * track,
   }));
   const visible = useDerivedValue(() => withTiming(hidden?.value ? 0 : 1, { duration: 150 }));
   const whole = useAnimatedStyle(() => ({ opacity: visible.value }));
   const handle = useAnimatedStyle(() => ({
     opacity: 0.35 + 0.65 * shown.value,
   }));
-  const labelStyle = useAnimatedStyle(() => ({ opacity: shown.value * (labelShows?.value ?? 1) }));
+  const labelStyle = useAnimatedStyle(() => ({ opacity: labelOn.value * (labelShows?.value ?? 1) }));
 
   // Always there, quietly, and clearer while the bar's moving.
   const marksStyle = useAnimatedStyle(() => ({ opacity: 0.55 + 0.45 * shown.value }));
 
   // The song or note the handle's beside (the nearest, if it's beside several), or -1. Photos are on the map already.
   const [near, setNear] = useState(-1);
-  const markAt = useMemo(() => (marks ?? []).map((m) => (m.kind === 'photo' ? Infinity : m.at)), [marks]);
+  const markAt = useMemo(() => (marks ?? []).map((m) => ('label' in m ? m.at : Infinity)), [marks]);
   const tick = () => void Haptics.selectionAsync();
   useAnimatedReaction(
     () => {
@@ -292,11 +360,15 @@ export function EdgeScrollBar({
       return nearest;
     },
     (now, before) => {
-      if (now !== before) runOnJS(setCurrent)(now);
+      if (now === before) return;
+      runOnJS(setCurrent)(now);
+      // A tick each time it reaches another dot, while the bar's being used to move (not as what's beside it is scrolled).
+      if (before !== null && now >= 0 && dragging.value) runOnJS(tick)();
     },
   );
   const dotted = marks !== undefined && marks.length > 0;
-  const nearMark = near >= 0 && marks?.[near]?.kind !== 'photo' ? (marks?.[near] as Extract<ScrollMark, { label: string }>) : undefined;
+  const nearMarked = near >= 0 ? marks?.[near] : undefined;
+  const nearMark = nearMarked && 'label' in nearMarked ? nearMarked : undefined;
 
   if (track <= 0) return null;
 
@@ -324,18 +396,34 @@ export function EdgeScrollBar({
                   position: "absolute",
                   // Centred where the handle's bar would be.
                   right: HANDLE_INSET + HANDLE_WIDTH / 2 - size / 2,
-                  top: top + Math.min(1, Math.max(0, m.at)) * track + HANDLE_HEIGHT / 2 - size / 2,
+                  top: top + Math.min(1, Math.max(0, m.at)) * reach * track + HANDLE_HEIGHT / 2 - size / 2,
                   width: size,
                   height: size,
                   borderRadius: size / 2,
                   // Over the dots either side of it, which it's big enough to overlap.
                   zIndex: now ? 1 : 0,
                   // Photos quiet; songs and notes, which aren't on the map, bright; where it is now, brightest.
-                  backgroundColor: now || m.kind !== "photo" ? colors.onBoard : colors.onBoardMuted,
+                  backgroundColor: now || "label" in m ? colors.onBoard : colors.onBoardMuted,
                 }}
               />
             );
           })}
+          {/* Those still to come, fainter, evenly down the rest of the bar. */}
+          {Array.from({ length: moreDots }, (_, k) => (
+            <View
+              key={`more${k}`}
+              style={{
+                position: "absolute",
+                right: HANDLE_INSET + HANDLE_WIDTH / 2 - DOT / 2,
+                top: top + (reach + ((1 - reach) * (k + 1)) / moreDots) * track + HANDLE_HEIGHT / 2 - DOT / 2,
+                width: DOT,
+                height: DOT,
+                borderRadius: DOT / 2,
+                backgroundColor: colors.onBoardMuted,
+                opacity: 0.4,
+              }}
+            />
+          ))}
         </Animated.View>
       ) : null}
       <GestureDetector gesture={drag}>

@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP as FEED_GAP, PAD } from '@/components/BoardHeader';
 import { showActionSheet, type PostChoices } from '@/components/feed/postActions';
 import { aroundPhotosGuess, PHOTO_RADIUS, PhotosTopline, photosHeight, photoUri, PostCaption, whenOf } from '@/components/feed/PostView';
+import { LoadingMore } from '@/components/feed/LoadingMore';
 import { NewPost } from '@/components/feed/NewPost';
 import { usePostActions } from '@/components/feed/usePostActions';
 import { Text } from '@/components/ui';
@@ -35,7 +36,7 @@ import { dayKey } from '@/posts/days';
 import { textOf, type Collection, type Photo, type PhotoPost, type Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { EdgeScrollBar, type ScrollMark } from '@/components/ScrollBar';
+import { alongPosts, BAR_BOTTOM, BAR_DROP, EdgeScrollBar, postMarks, scrolledFor, type ScrollMark } from '@/components/ScrollBar';
 
 import { dateOf } from './Scrubber';
 
@@ -185,19 +186,8 @@ type Placed = MapItem & {
  * them and the words beside them; the room kept clear for the scroll bar; and how far a swipe goes to line them all up.
  */
 const STACK_WIDTH = 0.46;
-/**
- * Where the scroll bar runs, down the right edge: this far below the header, and down to this far above the bottom of the
- * screen (beside the + in the middle there, not above it).
- */
-const BAR_DROP = 24;
-const BAR_BOTTOM = 12;
 /** Whether the photos can be lined up in a column at all. (Set false to hide it.) */
 const STACK_VIEW = false;
-/**
- * Whether the songs and notes, which aren't on the map, are marked on its scroll bar too (with their words beside the
- * handle). Set false, it marks only the photo posts.
- */
-const SONG_NOTE_MARKS = false;
 const STACK_LEFT = 16;
 const STACK_GAP = 10;
 const STACK_WORDS_GAP = 16;
@@ -213,6 +203,19 @@ const STACK_WORDS_APART = 12;
 
 /** A song or note beside the column of photos, where it is down the column (before it's lined up with the map). */
 type StackWordsItem = { key: string; kind: 'song' | 'note'; label: string; date: string; top: number };
+
+/** "Loading older posts", on the map `below` (down the map) the oldest photo shown, moving with it. */
+function MapLoadingMore({ view, middle, below }: { view: Camera; middle: { x: number; y: number }; below: number }) {
+  const style = useAnimatedStyle(() => ({
+    opacity: view.others.value,
+    transform: [{ translateX: view.x.value * view.zoom.value }, { translateY: middle.y + (view.y.value + below) * view.zoom.value }],
+  }));
+  return (
+    <Animated.View pointerEvents="none" style={[style, { position: 'absolute', left: 0, right: 0, top: 0 }]}>
+      <LoadingMore />
+    </Animated.View>
+  );
+}
 
 /** A song or a note beside the column, shown as far as the photos are lined up (and with the others). */
 function StackWord({ item, view, middle, left, width }: { item: StackWordsItem; view: Camera; middle: { x: number; y: number }; left: number; width: number }) {
@@ -251,6 +254,27 @@ function stack(placed: Placed[], sx: number, width: number): Placed[] {
     return { ...p, sx, sy: y, sscale: width / p.width };
   });
 }
+
+/**
+ * What the map's worklets need of a photo: where it is and how big, never its picture. Whatever a worklet uses is copied to
+ * the UI thread, again each time it's made anew (each time what has it draws again), and a photo's picture is hundreds of
+ * KB of base64: handed over with every photo, over and over, they ran the UI thread out of memory and closed the app.
+ */
+type Geo = Pick<Placed, 'key' | 'postId' | 'createdAt' | 'x' | 'y' | 'width' | 'height' | 'postZoom' | 'feedY' | 'sx' | 'sy' | 'sscale'>;
+const geoOf = (p: Placed): Geo => ({
+  key: p.key,
+  postId: p.postId,
+  createdAt: p.createdAt,
+  x: p.x,
+  y: p.y,
+  width: p.width,
+  height: p.height,
+  postZoom: p.postZoom,
+  feedY: p.feedY,
+  sx: p.sx,
+  sy: p.sy,
+  sscale: p.sscale,
+});
 
 /** Which of its post's photos a photo on the map is, from its key (see `itemsOf`). */
 const photoIndexOf = (key: string, postId: string) => Number(key.slice(postId.length + 1)) || 0;
@@ -421,7 +445,7 @@ function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] 
 
 /** Where a photo is on the map, between where it's scattered and where it is in the single column (see Camera's `stacked`). */
 // Defined before what uses it (`drawn`): worklets aren't hoisted.
-function placeOf(photo: Placed, view: Camera) {
+function placeOf(photo: Geo, view: Camera) {
   'worklet';
   const t = view.stacked.value;
   if (t <= 0 || photo.sx === undefined || photo.sy === undefined) return { x: photo.x, y: photo.y };
@@ -439,7 +463,7 @@ const STEADY_FROM = 0.75;
 
 /** How far a photo's zoomed in towards showing as its post: 0 until `STEADY_FROM` of the way there, then 1 once it's there. */
 // Defined before what uses it: worklets aren't hoisted.
-function towardsPost(photo: Placed, zoom: number) {
+function towardsPost(photo: Geo, zoom: number) {
   'worklet';
   return photo.postZoom ? interpolate(zoom, [photo.postZoom * STEADY_FROM, photo.postZoom], [0, 1], Extrapolation.CLAMP) : 0;
 }
@@ -449,7 +473,7 @@ function towardsPost(photo: Placed, zoom: number) {
  * Zoomed in to where it shows as its post, it's drawn as big as it is in the middle wherever it is, so it doesn't shrink
  * as it's dragged away; it eases into that on the way in.
  */
-function drawn(photo: Placed, view: Camera, middle: { x: number; y: number }, reach: number) {
+function drawn(photo: Geo, view: Camera, middle: { x: number; y: number }, reach: number) {
   'worklet';
   const zoom = view.zoom.value;
   const at = placeOf(photo, view);
@@ -466,7 +490,7 @@ function drawn(photo: Placed, view: Camera, middle: { x: number; y: number }, re
 }
 
 /** Whether a photo is zoomed in as far as it shows as its post, and on screen. */
-function atPostLevel(photo: Placed, view: Camera, middle: { x: number; y: number }, reach: number) {
+function atPostLevel(photo: Geo, view: Camera, middle: { x: number; y: number }, reach: number) {
   'worklet';
   if (!photo.postZoom || view.zoom.value < photo.postZoom - 0.001) return false;
   const { x, y, scale } = drawn(photo, view, middle, reach);
@@ -498,13 +522,15 @@ type Camera = {
 
 
 /** How much a photo (and its date) shows, for the others fading while one's opened or gone back to. */
-const showing = (photo: Placed, view: Camera) => {
+const showing = (photo: Geo, view: Camera) => {
   'worklet';
   return view.lone.value === photo.key ? 1 : view.others.value;
 };
 
 /** A photo's date, and its caption if `withCaption`, laid out as in the feed (without ⋮), as wide as it's drawn and right under it, the same size however big it's drawn. */
-function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed; view: Camera; middle: { x: number; y: number }; reach: number; withCaption: boolean }) {
+function MapCaption({ photo: full, view, middle, reach, withCaption }: { photo: Placed; view: Camera; middle: { x: number; y: number }; reach: number; withCaption: boolean }) {
+  // Its worklets only get where it is (see Geo).
+  const photo = useMemo(() => geoOf(full), [full]);
   // It fades in as it appears, and is hidden whenever the others are (opening a photo in the feed), even if it appears
   // meanwhile. (Faded in by its style, not an entering animation: that would show it whatever its style says.)
   const appear = useSharedValue(0);
@@ -515,16 +541,18 @@ function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed
     const { x, y, scale } = drawn(photo, view, middle, reach);
     return {
       width: photo.width * scale,
-      // With the others, even under the one on its own: only the photo itself moves alone.
-      // Not in the column, where they're all as wide and the words beside them say when.
-      opacity: appear.value * view.others.value * (1 - view.stacked.value),
       transform: [{ translateX: x - (photo.width * scale) / 2 }, { translateY: y + (photo.height * scale) / 2 }],
     };
   });
+  // With the others, even under the one on its own: only the photo itself moves alone. Not in the column, where they're
+  // all as wide and the words beside them say when. Set on a view inside, as the fade out as it goes sets the outer one's.
+  const shows = useAnimatedStyle(() => ({ opacity: appear.value * view.others.value * (1 - view.stacked.value) }));
   return (
     <Animated.View pointerEvents="none" exiting={FadeOut.duration(150)} style={[style, { position: 'absolute', left: 0, top: 0 }]}>
-      {/* Flush with the photo's left edge; just the date sits tighter, close under it. */}
-      <PostCaption text={withCaption ? (photo.note?.trim() ?? '') : ''} time={dateOf(photo.createdAt)} lines={CAPTION_LINES} compact={!withCaption} flush />
+      <Animated.View style={shows}>
+        {/* Flush with the photo's left edge; just the date sits tighter, close under it. */}
+        <PostCaption text={withCaption ? (full.note?.trim() ?? '') : ''} time={dateOf(photo.createdAt)} lines={CAPTION_LINES} compact={!withCaption} flush />
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -536,7 +564,7 @@ function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed
  */
 /** Drawn again only when what it's handed changes; the camera moving it doesn't need React at all. */
 const MapPhoto = memo(function MapPhoto({
-  photo,
+  photo: full,
   view,
   middle,
   reach,
@@ -552,6 +580,8 @@ const MapPhoto = memo(function MapPhoto({
   isPost: boolean;
   onPostLevel: (key: string, at: boolean) => void;
 }) {
+  // Its worklets only get where it is (see Geo); its picture's drawn from `full`.
+  const photo = useMemo(() => geoOf(full), [full]);
   useAnimatedReaction(
     () => atPostLevel(photo, view, middle, reach),
     (now, before) => {
@@ -620,21 +650,21 @@ const MapPhoto = memo(function MapPhoto({
             boxShadow: shadow.high,
           },
           // A song's a disc, so its shadow's round, and the hole through it shows what's behind.
-          photo.look.kind === 'song' ? { borderRadius: photo.width / 2, backgroundColor: 'transparent' } : null,
+          full.look.kind === 'song' ? { borderRadius: photo.width / 2, backgroundColor: 'transparent' } : null,
         ]}
       >
-        {photo.look.kind === 'image' ? (
+        {full.look.kind === 'image' ? (
           // Clipped inside, rather than on the card itself, which would cut off its shadow.
           <Animated.View style={[StyleSheet.absoluteFill, corners, { overflow: 'hidden' }]}>
-            <Image source={{ uri: photo.look.uri }} contentFit="cover" allowDownscaling={!sharp} transition={150} style={StyleSheet.absoluteFill} />
+            <Image source={{ uri: full.look.uri }} contentFit="cover" allowDownscaling={!sharp} transition={150} style={StyleSheet.absoluteFill} />
           </Animated.View>
-        ) : photo.look.kind === 'song' ? (
-          <SongDisc uri={photo.look.uri} size={photo.width} />
+        ) : full.look.kind === 'song' ? (
+          <SongDisc uri={full.look.uri} size={photo.width} />
         ) : (
-          <NoteCard text={photo.look.text} width={photo.width} height={photo.height} />
+          <NoteCard text={full.look.text} width={photo.width} height={photo.height} />
         )}
       </Animated.View>
-      {shows !== 'nothing' && !asPost ? <MapCaption photo={photo} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} /> : null}
+      {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} /> : null}
     </>
   );
 });
@@ -646,7 +676,7 @@ const MapPhoto = memo(function MapPhoto({
  * take their own taps instead of the map's. `height` is the map's.
  */
 function FocusedPost({
-  photo,
+  photo: full,
   post,
   view,
   middle,
@@ -662,6 +692,8 @@ function FocusedPost({
   height: number;
   choices?: PostChoices;
 }) {
+  // Its worklets only get where the photo is (see Geo).
+  const photo = useMemo(() => geoOf(full), [full]);
   // Sat on the photo's top edge, 6pt above it, as in the feed.
   const above = useAnimatedStyle(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
@@ -766,8 +798,7 @@ function NoteCard({ text, width, height }: { text: string; width: number; height
 function ScrubBar({
   view,
   photos,
-  ends,
-  stackEnds,
+  targets,
   fits,
   focused,
   height,
@@ -776,19 +807,21 @@ function ScrubBar({
   onScrub,
   marks,
   onSideways,
+  more,
 }: {
   view: Camera;
-  photos: Placed[];
-  /** As `ends`, with the photos lined up in their single column (see Camera's `stacked`), before it's moved to line up. */
-  stackEnds: { oldest: number; newest: number };
+  /** Where each photo is (not its picture: see Geo). */
+  photos: Geo[];
+  /** How far down the map (as it's scrolled, `-view.y`) each post is, in order: where the bar is is which post it's at. */
+  targets: number[];
   /** What's marked along the bar: the songs and notes, which aren't on the map (see EdgeScrollBar). */
   marks?: ScrollMark[];
   /** A swipe sideways from the bar (see EdgeScrollBar). */
   onSideways?: { update: (dx: number) => void; end: (dx: number, velocityX: number) => void };
+  /** How many more are still to come (see EdgeScrollBar). */
+  more?: number;
   /** Whether a tap has zoomed in on a photo; the bar steps aside meanwhile. */
   focused: { readonly value: unknown };
-  /** The map's up-and-down position with the newest photo in the middle, and with the oldest. */
-  ends: { oldest: number; newest: number };
   /** Whether the whole map fits on screen at a zoom, top to bottom, so there's nowhere to move. */
   fits: (zoom: number) => boolean;
   height: number;
@@ -797,27 +830,16 @@ function ScrubBar({
   /** As a drag on the bar starts. A worklet. */
   onScrub: () => void;
 }) {
-  // Its ends now: as scattered, as lined up, or between, as far as they're lined up.
-  const endsNow = () => {
-    'worklet';
-    const t = view.stacked.value;
-    const shift = view.stackShift.value;
-    const newest = ends.newest + (stackEnds.newest - shift - ends.newest) * t;
-    const oldest = ends.oldest + (stackEnds.oldest - shift - ends.oldest) * t;
-    return { newest, span: newest - oldest };
-  };
-  // How far down the map is, 0 (newest) to 1 (oldest).
-  const along = useDerivedValue(() => {
-    const { newest, span } = endsNow();
-    return span > 0 ? Math.min(1, Math.max(0, (newest - view.y.value) / span)) : 0;
-  });
+  // Which post it's at, 0 (newest) to 1 (oldest), between the places of the posts either side, as the feed's bar is.
+  const along = useDerivedValue(() => alongPosts(targets, -view.y.value));
   const scrubTo = (at: number) => {
     'worklet';
-    const { newest, span } = endsNow();
     cancelAnimation(view.y);
-    view.y.set(newest - at * span);
+    view.y.set(-scrolledFor(targets, at));
   };
-  // While the bar's being dragged, a tick each time another photo reaches the middle, as the song covers do.
+  // While the bar's being dragged, a tick each time another photo reaches the middle, as the song covers do. With dots on
+  // the bar, it ticks at each of those instead (see EdgeScrollBar).
+  const dotted = (marks?.length ?? 0) > 0;
   const scrubbing = useSharedValue(false);
   const tick = () => void Haptics.selectionAsync();
   const hidden = useDerivedValue(() => fits(view.zoom.value) || focused.value !== null);
@@ -843,7 +865,7 @@ function ScrubBar({
       if (now === before) return;
       nearest.set(now);
       runOnJS(setMiddlemost)(now);
-      if (before !== null && scrubbing.value) runOnJS(tick)();
+      if (before !== null && scrubbing.value && !dotted) runOnJS(tick)();
     },
   );
   // Not while the photo in the middle is big enough to show its own caption and date.
@@ -873,6 +895,7 @@ function ScrubBar({
       }}
       marks={marks}
       onSideways={onSideways}
+      more={more}
     />
   );
 }
@@ -891,10 +914,14 @@ export const PhotoMap = memo(function PhotoMap({
   onOpened,
   startAt,
   onPlaced,
+  loadingMore,
+  waiting,
 }: {
   posts: Post[];
   collections: Collection[];
   topInset?: number;
+  loadingMore?: boolean;
+  waiting?: number;
   onOpenPost?: (postId: string, photo: number) => void;
   openTo?: OpenTo | null;
   onOpened?: () => void;
@@ -930,6 +957,8 @@ export const PhotoMap = memo(function PhotoMap({
         onOpened={onOpened}
         startAt={startAt}
         onPlaced={onPlaced}
+        loadingMore={loadingMore}
+        waiting={waiting}
         empty={!hue ? 'Loading...' : measuring ? `Looking for ${label}…` : `No ${label} photos yet.`}
       />
       {/* The colour button takes the +'s place while it's there. Not faded with the map's photos: it's the same + as the
@@ -1063,36 +1092,6 @@ function ColorFilters({ hue, onHue }: { hue: Hue | null; onHue: (hue: Hue | null
   );
 }
 
-/**
- * Every post marked on the scroll bar, for the photos laid out as they are (`yOf`, down the map): a photo post where its
- * (first) photo is; a song or a note, which aren't on the map, where it would be, as far down as its time is between the
- * photos posted just before and after it (or at the end, past the first or last).
- */
-function marksOf(posts: Post[], photos: Placed[], yOf: (p: Placed) => number): ScrollMark[] | undefined {
-  if (photos.length < 2) return undefined;
-  const newest = yOf(photos[0]);
-  const oldest = yOf(photos[photos.length - 1]);
-  if (oldest <= newest) return undefined;
-  const along = (y: number) => (y - newest) / (oldest - newest);
-  const photoY = new Map<string, number>();
-  photos.forEach((p) => {
-    if (!photoY.has(p.postId)) photoY.set(p.postId, yOf(p));
-  });
-  return posts.flatMap((p): ScrollMark[] => {
-    if (p.kind === 'photo') {
-      const y = photoY.get(p.id);
-      return y === undefined ? [] : [{ at: along(y), kind: 'photo' }];
-    }
-    if (!SONG_NOTE_MARKS) return [];
-    const at = along(yAtTime(photos, yOf, p.createdAt));
-    const date = dateOf(p.createdAt);
-    // A song by its title and artist; a note by its words (as many lines as show).
-    if (p.kind === 'song') return [{ at, date, kind: 'song', label: songWords(p.song) }];
-    if (p.kind === 'note') return [{ at, date, kind: 'note', label: textOf(p).trim() }];
-    return [];
-  });
-}
-
 /** How far down the photos (`yOf`, newest first) something posted at `t` would be, between those posted just before and after. */
 function yAtTime(photos: Placed[], yOf: (p: Placed) => number, t: number) {
   const i = photos.findIndex((p) => p.createdAt <= t);
@@ -1133,6 +1132,8 @@ export function PostMap({
   onOpened,
   startAt,
   onPlaced,
+  loadingMore = false,
+  waiting = 0,
 }: {
   posts: Post[];
   everything?: boolean;
@@ -1158,6 +1159,10 @@ export function PostMap({
   startAt?: StartAt | null;
   /** Hears it's started with the photo where it was in the feed, so the feed can fade away. */
   onPlaced?: () => void;
+  /** Whether older posts are still being read (on opening); it says so below the oldest photo. */
+  loadingMore?: boolean;
+  /** How many more entries are still being read meanwhile, for the scroll bar to have dots for them already. */
+  waiting?: number;
 }) {
   const { colors, space } = useTheme();
   const pagerGesture = usePagerGesture();
@@ -1287,6 +1292,8 @@ export function PostMap({
     },
     [stackable, size, onMapBase],
   );
+  // What the gestures' worklets get of the photos: where each is, not its picture (see Geo).
+  const onMapGeo = useMemo(() => onMap.map(geoOf), [onMap]);
   const stackNewest = 0;
   const stackOldest = onMap.at(-1)?.sy ?? 0;
   // Whether they're lined up now. It's over once the map's shown again (another `startAt`), which starts it scattered.
@@ -1330,16 +1337,25 @@ export function PostMap({
   // Every post marked on the scroll bar: a photo post where its (first) photo is; a song or a note, which aren't on the map,
   // where it would be, as far down as its time is between the photos posted just before and after it (or at the end, past
   // the first or last).
-  // Marked for the map as it is, scattered or lined up.
-  const scatteredMarks = useMemo(
-    () => (everything || round || keep ? undefined : marksOf(posts, placed, (p) => p.y)),
-    [posts, placed, everything, round, keep],
-  );
-  const stackedMarks = useMemo(
-    () => (stackable ? marksOf(posts, onMap, (p) => p.sy ?? p.y) : undefined),
-    [posts, onMap, stackable],
-  );
-  const marks = stackMode ? stackedMarks : scatteredMarks;
+  // The scroll bar by post, as the feed's is: a dot for every post, evenly down it, and where each is on the map (a photo
+  // post at its photo; a song or a note, which aren't on it, where the photos from around then are).
+  const marks = useMemo(() => (everything || round || keep || posts.length < 2 ? undefined : postMarks(posts.length)), [posts.length, everything, round, keep]);
+  const postTargets = useMemo(() => {
+    if (!marks || placed.length === 0) return [];
+    const photoY = new Map<string, number>();
+    placed.forEach((p) => {
+      if (!photoY.has(p.postId)) photoY.set(p.postId, p.y);
+    });
+    // Never back up the map from one post to the next, so the bar only ever moves one way.
+    const targets: number[] = [];
+    posts.forEach((p, i) => {
+      const y = photoY.get(p.id) ?? yAtTime(placed, (q) => q.y, p.createdAt);
+      targets.push(i === 0 ? y : Math.max(targets[i - 1], y));
+    });
+    return targets;
+  }, [marks, posts, placed]);
+  // Dots already for the posts still being read.
+  const moreMarks = waiting;
   // How far the map can be dragged, at a zoom; it stops dead there. Up and down: until the oldest or newest photo is in the
   // middle of the screen. Sideways: only until the screen's edges reach a little past the leftmost and rightmost photos, so
   // there's never just empty board on screen. Either way, if it all fits, it stays centred.
@@ -1404,9 +1420,10 @@ export function PostMap({
   useEffect(() => {
     if (round || !size || !placed[0] || startAt?.postId) return;
     y.set(topY());
-    // Once, when it's first laid out on screen, and again if its posts change.
+    // Once, when it's first laid out on screen, and again when there's a newer photo (one just posted). Not as older ones
+    // arrive while the journal's still being read on opening, which would pull it back up if it's been scrolled meanwhile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [round, size !== null, placed]);
+  }, [round, size !== null, placed[0]?.key]);
 
   // Start inside the window, and stay in it when the photos or screen change.
   const [lowestX, highestX] = boundsAt(1, 0).x;
@@ -1613,7 +1630,7 @@ export function PostMap({
     onBegin: (e) => {
       'worklet';
       tapped.set(false);
-      const hit = onMap.find((p) => {
+      const hit = onMapGeo.find((p) => {
         const d = drawn(p, view, middle, reach);
         return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
       });
@@ -1634,7 +1651,7 @@ export function PostMap({
       press.set(withSequence(withTiming(PRESSED, { duration: 60 }), withTiming(1, PRESS_OUT)));
       const glide = { duration: 350 };
       // The photo under the finger, as drawn.
-      const hit = onMap.find((p) => {
+      const hit = onMapGeo.find((p) => {
         const d = drawn(p, view, middle, reach);
         return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
       });
@@ -1690,7 +1707,7 @@ export function PostMap({
     minDuration: 400,
     onActivate: (e) => {
       'worklet';
-      const hit = onMap.find((p) => {
+      const hit = onMapGeo.find((p) => {
         const d = drawn(p, view, middle, reach);
         return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
       });
@@ -1713,9 +1730,9 @@ export function PostMap({
         cancelAnimation(zoom);
         cancelAnimation(stacked);
         beforeTap.set(null);
-        let anchor: Placed | undefined;
+        let anchor: Geo | undefined;
         let best = Infinity;
-        for (const p of onMap) {
+        for (const p of onMapGeo) {
           const d = Math.hypot(p.x + x.value, p.y + y.value);
           if (d < best) {
             best = d;
@@ -1766,9 +1783,9 @@ export function PostMap({
       if (!fromWordsEdge.value) return;
       cancelAnimation(y);
       cancelAnimation(stacked);
-      let anchor: Placed | undefined;
+      let anchor: Geo | undefined;
       let best = Infinity;
-      for (const p of onMap) {
+      for (const p of onMapGeo) {
         const at = placeOf(p, view);
         const d = Math.hypot(at.x + x.value, at.y + y.value);
         if (d < best) {
@@ -1838,6 +1855,11 @@ export function PostMap({
           </GestureDetector>
         ) : null}
 
+        {/* Below the oldest photo shown, while older ones are still being read. */}
+        {size && loadingMore && !round && placed.length > 0 ? (
+          <MapLoadingMore view={view} middle={middle} below={oldest + ((placed.at(-1)?.height ?? 0) * grow) / 2 + DATE_ROOM} />
+        ) : null}
+
         {/* The songs and notes beside the photos lined up in a column (unseen until they are). */}
         {size && stackable
           ? stackWords.map((item) => <StackWord key={item.key} item={item} view={view} middle={middle} left={wordsLeft} width={wordsWidth} />)
@@ -1882,9 +1904,8 @@ export function PostMap({
         {scrollBar && size && placed.length > 1 ? (
           <ScrubBar
             view={view}
-            photos={onMap}
-            ends={{ oldest: -oldest, newest: -newest }}
-            stackEnds={{ oldest: -stackOldest, newest: -stackNewest }}
+            photos={onMapGeo}
+            targets={postTargets}
             fits={fits}
             focused={aside}
             height={size.height}
@@ -1892,6 +1913,7 @@ export function PostMap({
             bottom={insets.bottom + BAR_BOTTOM}
             onScrub={scrubbed}
             marks={marks}
+            more={moreMarks}
             // Only to line them up; once they are, they're put back from the words' edge (see `unstack`).
             onSideways={stackable && !stackMode ? stackOut : undefined}
           />

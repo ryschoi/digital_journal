@@ -1,16 +1,18 @@
 import { BlurTargetView } from 'expo-blur';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, StyleSheet, Text as RNText, useWindowDimensions, View, type ListViewToken, type ViewInstance } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import { FlatList, StyleSheet, Text as RNText, useWindowDimensions, View, type LayoutChangeEvent, type ListViewToken, type StyleProp, type ViewInstance, type ViewStyle } from 'react-native';
+import Animated, { runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
-import { ScrollBar } from '@/components/ScrollBar';
+import { alongPosts, BAR_BOTTOM, BAR_DROP, EdgeScrollBar, postMarks, scrolledFor } from '@/components/ScrollBar';
+import { dateOf } from '@/components/calendar/Scrubber';
 import { Text } from '@/components/ui';
 import { dayKey, parseDayKey } from '@/posts/days';
 import type { Collection, Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
+import { LoadingMore } from './LoadingMore';
 import { NewPost } from './NewPost';
 import { usePhotoZoom } from './PhotoZoom';
 import { PostView } from './PostView';
@@ -56,6 +58,8 @@ const FIND_TRIES = 240;
 const JUMP_AGAIN_EVERY = 8;
 
 type Row = { post: Post; day: string; firstOfDay: boolean };
+/** What the list hands each row's wrapper (its `CellRendererComponent`); React Native doesn't export the type itself. */
+type CellProps = { item: Row; onLayout?: (event: LayoutChangeEvent) => void; style: StyleProp<ViewStyle> | undefined; children: ReactNode };
 
 /**
  * Your posts, newest first, one after another. The header shows the day of
@@ -72,6 +76,8 @@ export const Feed = memo(function Feed({
   onFocusPhoto,
   onTapPost,
   stage,
+  loadingMore = false,
+  waiting = 0,
 }: {
   posts: Post[];
   collections: Collection[];
@@ -83,6 +89,10 @@ export const Feed = memo(function Feed({
   onTapPost?: (postId: string, photo: PhotoRect | null, page: number) => void;
   /** A post being brought on or taken off around its photos (see FeedStage). */
   stage?: FeedStage | null;
+  /** Whether older posts are still being read (on opening); it says so after the last one. */
+  loadingMore?: boolean;
+  /** How many more are still being read meanwhile, for the scroll bar to have dots for them already. */
+  waiting?: number;
 }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
@@ -125,6 +135,59 @@ export const Feed = memo(function Feed({
   const scrollY = useSharedValue(0);
   const [viewHeight, setViewHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
+  // Where each post's row starts down the list, as it's laid out, for its dot on the scroll bar. Gathered a frame at a time.
+  const laidOut = useRef(new Map<string, number>());
+  const [rowTops, setRowTops] = useState<ReadonlyMap<string, number>>(new Map());
+  const gathering = useRef<number | null>(null);
+  useEffect(() => () => cancelAnimationFrame(gathering.current ?? 0), []);
+  const noteRowTop = useCallback((id: string, y: number) => {
+    if (laidOut.current.get(id) === y) return;
+    laidOut.current.set(id, y);
+    gathering.current ??= requestAnimationFrame(() => {
+      gathering.current = null;
+      setRowTops(new Map(laidOut.current));
+    });
+  }, []);
+  // Each row as the list lays it out, telling where it is. The same component every time, or the rows would be rebuilt.
+  const Cell = useCallback(
+    ({ item, onLayout, style, children }: CellProps) => (
+      <View
+        style={style}
+        onLayout={(e) => {
+          onLayout?.(e);
+          noteRowTop(item.post.id, e.nativeEvent.layout.y);
+        }}
+      >
+        {children}
+      </View>
+    ),
+    [noteRowTop],
+  );
+  // A dot on the scroll bar for every post, where it's scrolled to to be at the top (under the header), as on the map. Ones
+  // not laid out yet are guessed from how tall the rest are on average, until they are.
+  // The scroll bar by post, as the map's is: a dot for every post, evenly down it, and where it is is which post's at the
+  // top. Each post's place is how far the feed's scrolled for it to be at the top, under the header (guessed from how tall
+  // the rest are on average, for ones not laid out yet). The last few can't be scrolled that far, so they share the last
+  // stretch, evenly, down to the end.
+  const range = contentHeight - viewHeight;
+  const scrollMarks = useMemo(() => (range > 0 && rows.length > 1 ? postMarks(rows.length) : undefined), [range, rows.length]);
+  const targets = useMemo(() => {
+    if (!scrollMarks) return [];
+    const average = Math.max(1, (contentHeight - headerHeight - insets.bottom - BOTTOM_SPACE - space[5]) / rows.length);
+    // Never back from one post to the next, so the bar only ever moves one way.
+    const raw: number[] = [];
+    rows.forEach((r, i) => {
+      const top = (rowTops.get(r.post.id) ?? headerHeight + i * average) - headerHeight;
+      raw.push(i === 0 ? Math.max(0, top) : Math.max(raw[i - 1], top));
+    });
+    const unreachable = raw.findIndex((t) => t >= range);
+    if (unreachable < 0) return raw;
+    const from = unreachable === 0 ? 0 : raw[unreachable - 1];
+    const tail = raw.length - unreachable;
+    return raw.map((t, i) => (i < unreachable ? t : from + ((range - from) * (i - unreachable + 1)) / tail));
+  }, [scrollMarks, rows, rowTops, contentHeight, range, headerHeight, insets.bottom, space]);
+  const along = useDerivedValue(() => alongPosts(targets, scrollY.value));
+  const scrollToOffset = (offset: number) => list.current?.scrollToOffset({ offset, animated: false });
   const date = parseDayKey(shownDay);
   const thisYear = date.getFullYear() === new Date().getFullYear();
 
@@ -232,6 +295,7 @@ export const Feed = memo(function Feed({
           ref={list}
           data={rows}
           keyExtractor={(r) => r.post.id}
+          CellRendererComponent={Cell}
           renderItem={({ item, index }) => (
             <StagedRow rest={rest} side={stagedIndex < 0 ? 0 : Math.sign(index - stagedIndex)}>
               <View
@@ -275,6 +339,7 @@ export const Feed = memo(function Feed({
           // Photo posts are heavy, so only a few screens' worth are kept drawn.
           windowSize={7}
           initialNumToRender={4}
+          ListFooterComponent={loadingMore && rows.length > 0 ? <LoadingMore /> : undefined}
           ListEmptyComponent={
             <Text style={{ color: colors.onBoardMuted, textAlign: 'center', paddingHorizontal: PAD, paddingTop: space[7] }}>
               Loading...
@@ -285,14 +350,22 @@ export const Feed = memo(function Feed({
 
       {/* Below the header, and clear of the + at the bottom. No date beside it: the header shows that. */}
       <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, restFade]}>
-        <ScrollBar
-          scrollY={scrollY}
-          contentHeight={contentHeight}
-          viewHeight={viewHeight}
-          scrollTo={(offset) => list.current?.scrollToOffset({ offset, animated: false })}
-          top={headerHeight}
-          bottom={insets.bottom + BOTTOM_SPACE}
-        />
+        {scrollMarks && viewHeight > 0 ? (
+          <EdgeScrollBar
+            along={along}
+            scrubTo={(at) => {
+              'worklet';
+              runOnJS(scrollToOffset)(scrolledFor(targets, at));
+            }}
+            height={viewHeight}
+            // As the map's: dots for its handle, and the day at the top beside it while it's used.
+            marks={scrollMarks}
+            more={waiting}
+            label={dateOf(parseDayKey(shownDay).getTime())}
+            top={headerHeight - (topInset !== undefined ? GAP : 0) + BAR_DROP}
+            bottom={insets.bottom + BAR_BOTTOM}
+          />
+        ) : null}
       </Animated.View>
 
       {topInset !== undefined ? null : (

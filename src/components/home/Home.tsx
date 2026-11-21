@@ -111,7 +111,7 @@ export function Home() {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const headerHeight = useHeaderHeight();
-  const { posts, collections } = useJournal();
+  const { posts, collections, loadingMore, waiting } = useJournal();
   const days = useMemo(() => byDay(posts), [posts]);
   // The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again.
   const [focus, setFocus] = useState<FeedFocus | null>(null);
@@ -312,6 +312,8 @@ export function Home() {
                       onOpened={revealFeed}
                       startAt={mapStart}
                       onPlaced={onPlaced}
+                      loadingMore={loadingMore}
+                      waiting={waiting}
                     />
                   </Animated.View>
                   {feedBuilt ? (
@@ -324,6 +326,8 @@ export function Home() {
                         onFocusPhoto={onFocusPhoto}
                         onTapPost={closePost}
                         stage={stage}
+                        loadingMore={loadingMore}
+                        waiting={waiting}
                       />
                     </Animated.View>
                   ) : null}

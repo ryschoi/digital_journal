@@ -78,30 +78,16 @@ export function forgetDecrypted() {
   decrypted.clear();
 }
 
-/** Every post, newest first, and every collection, newest first. */
-export async function listJournal(): Promise<{ posts: Post[]; collections: Collection[] }> {
-  const read = async () => {
-    const stamps = await localStore.listActiveStamps();
-    const stale = stamps.filter((s) => decrypted.get(s.id)?.updatedAt !== s.updatedAt).map((s) => s.id);
-    for (const row of stale.length ? await localStore.getMany(stale) : []) {
-      if (row.deleted) continue;
-      try {
-        const content = decrypt(row);
-        const times = { id: row.id, createdAt: row.createdAt, updatedAt: row.updatedAt };
-        const entry: Decrypted = !('kind' in content)
-          ? { kind: 'old', value: { row: { id: row.id, createdAt: row.createdAt }, content } }
-          : content.kind === 'collection'
-            ? { kind: 'collection', value: { ...content, ...times } }
-            : { kind: 'post', value: { ...content, ...times } };
-        decrypted.set(row.id, { updatedAt: row.updatedAt, entry });
-      } catch {
-        console.warn(`Could not decrypt entry ${row.id}`);
-      }
-    }
-    // Ones deleted since aren't kept.
-    const active = new Set(stamps.map((s) => s.id));
-    for (const id of decrypted.keys()) if (!active.has(id)) decrypted.delete(id);
-
+/**
+ * Every post, newest first, and every collection, newest first. Read newest first, a batch at a time; with many to read (on
+ * opening), `onFirst` hears the newest few before the rest are read, so they can be shown straight away, and how many
+ * entries are still to read (posts or collections: which, isn't known until they're read).
+ */
+export async function listJournal(onFirst?: (journal: Journal, waiting: number) => void): Promise<Journal> {
+  const began = Date.now();
+  const took = { stamps: 0, read: 0, decrypt: 0, first: 0, entries: 0, decrypted: 0 };
+  // The journal from what's been decrypted so far, newest first.
+  const gather = (stamps: { id: string }[]) => {
     const posts: Post[] = [];
     const collections: Collection[] = [];
     const old: { row: Pick<LocalEntry, 'id' | 'createdAt'>; content: OldContent }[] = [];
@@ -113,14 +99,79 @@ export async function listJournal(): Promise<{ posts: Post[]; collections: Colle
     }
     return { posts, collections, old };
   };
-  let { posts, collections, old } = await read();
+  const read = async (first?: (journal: Journal, waiting: number) => void) => {
+    let at = Date.now();
+    const stamps = await localStore.listActiveStamps();
+    took.stamps += Date.now() - at;
+    took.entries = stamps.length;
+    // Newest first, as the stamps are, in batches: the first (about a screen's worth) can be shown before the rest are
+    // read, and between batches the app gets to draw and answer touches.
+    const stale = stamps.filter((s) => decrypted.get(s.id)?.updatedAt !== s.updatedAt).map((s) => s.id);
+    for (let i = 0; i < stale.length; ) {
+      const size = i === 0 ? FIRST_BATCH : BATCH;
+      const batch = stale.slice(i, i + size);
+      i += size;
+      at = Date.now();
+      const rows = await localStore.getMany(batch);
+      took.read += Date.now() - at;
+      at = Date.now();
+      for (const row of rows) {
+        if (row.deleted) continue;
+        try {
+          const content = decrypt(row);
+          const times = { id: row.id, createdAt: row.createdAt, updatedAt: row.updatedAt };
+          const entry: Decrypted = !('kind' in content)
+            ? { kind: 'old', value: { row: { id: row.id, createdAt: row.createdAt }, content } }
+            : content.kind === 'collection'
+              ? { kind: 'collection', value: { ...content, ...times } }
+              : { kind: 'post', value: { ...content, ...times } };
+          decrypted.set(row.id, { updatedAt: row.updatedAt, entry });
+          took.decrypted++;
+        } catch {
+          console.warn(`Could not decrypt entry ${row.id}`);
+        }
+      }
+      took.decrypt += Date.now() - at;
+      if (i < stale.length) {
+        // The newest, shown while the rest are read.
+        if (first && took.first === 0) {
+          const { posts, collections } = gather(stamps.filter((s) => decrypted.has(s.id)));
+          took.first = Date.now() - began;
+          first(sorted({ posts, collections }), stale.length - i);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
+    // Ones deleted since aren't kept.
+    const active = new Set(stamps.map((s) => s.id));
+    for (const id of decrypted.keys()) if (!active.has(id)) decrypted.delete(id);
+    return gather(stamps);
+  };
+  let { posts, collections, old } = await read(onFirst);
   if (old.length > 0) {
     converting ??= convert(old).finally(() => (converting = null));
     await converting;
     ({ posts, collections } = await read());
   }
-  return { posts: posts.sort((a, b) => b.createdAt - a.createdAt), collections: collections.sort((a, b) => b.createdAt - a.createdAt) };
+  // How long opening took, and where (counts and times only, never what's in the journal). Only while developing.
+  if (__DEV__ && took.decrypted > 0) {
+    console.log(
+      `[journal] ${took.entries} entries, ${took.decrypted} decrypted · list ${took.stamps}ms · read ${took.read}ms · decrypt ${took.decrypt}ms` +
+        (took.first ? ` · first shown at ${took.first}ms` : '') +
+        ` · all at ${Date.now() - began}ms`,
+    );
+  }
+  return sorted({ posts, collections });
 }
+
+type Journal = { posts: Post[]; collections: Collection[] };
+/** How many entries are read and decrypted first on opening, before the rest, so the newest show straight away; and how many at a time after that. */
+const FIRST_BATCH = 16;
+const BATCH = 24;
+const sorted = ({ posts, collections }: Journal): Journal => ({
+  posts: posts.sort((a, b) => b.createdAt - a.createdAt),
+  collections: collections.sort((a, b) => b.createdAt - a.createdAt),
+});
 
 /** Every post, newest first. */
 export const listPosts = async () => (await listJournal()).posts;
