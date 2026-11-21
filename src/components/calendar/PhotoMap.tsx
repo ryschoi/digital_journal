@@ -95,6 +95,12 @@ const TAP_MARGIN = 16;
 /** A photo drawn more than this much bigger than its map size is kept at full size, so it isn't blurry. */
 const SHARP_FROM = 1.15;
 /**
+ * How far off screen a photo can be and still be kept at full size (so it's sharp as it comes on); and how much further
+ * down the screen goes below twice the middle of its clear part (the bottom room it runs on under).
+ */
+const SHARP_MARGIN = 80;
+const SHARP_BELOW = 160;
+/**
  * The bigger a photo's drawn, the more it shows beneath it, as in the feed: less
  * than `DATE_FROM` wide (the least that fits the date), nothing; then the date it
  * was posted; from `CAPTION_FROM`, about when it fills the screen, its post's
@@ -179,6 +185,19 @@ type Placed = MapItem & {
  * them and the words beside them; the room kept clear for the scroll bar; and how far a swipe goes to line them all up.
  */
 const STACK_WIDTH = 0.46;
+/**
+ * Where the scroll bar runs, down the right edge: this far below the header, and down to this far above the bottom of the
+ * screen (beside the + in the middle there, not above it).
+ */
+const BAR_DROP = 24;
+const BAR_BOTTOM = 12;
+/** Whether the photos can be lined up in a column at all. (Set false to hide it.) */
+const STACK_VIEW = false;
+/**
+ * Whether the songs and notes, which aren't on the map, are marked on its scroll bar too (with their words beside the
+ * handle). Set false, it marks only the photo posts.
+ */
+const SONG_NOTE_MARKS = false;
 const STACK_LEFT = 16;
 const STACK_GAP = 10;
 const STACK_WORDS_GAP = 16;
@@ -544,8 +563,19 @@ const MapPhoto = memo(function MapPhoto({
   // than its map size, it's kept at full size instead, so it stays sharp. Only then, as keeping every photo at full size would
   // take a lot of memory.
   const [sharp, setSharp] = useState(false);
+  // Only while it's on screen and seen, though: zooming in (as a tap does, gliding a photo to the feed) draws every photo on
+  // the map bigger, and keeping them all at full size at once, most of them off screen or faded away, takes more memory
+  // than the phone will give (it closes the app).
   useAnimatedReaction(
-    () => drawn(photo, view, middle, reach).scale > SHARP_FROM,
+    () => {
+      const d = drawn(photo, view, middle, reach);
+      if (d.scale <= SHARP_FROM) return false;
+      // Faded away (another being opened in the feed, or gone back to).
+      if (view.lone.value !== null && view.lone.value !== photo.key && view.others.value < 0.05) return false;
+      const halfW = (photo.width * d.scale) / 2 + SHARP_MARGIN;
+      const halfH = (photo.height * d.scale) / 2 + SHARP_MARGIN;
+      return d.x + halfW > 0 && d.x - halfW < middle.x * 2 && d.y + halfH > 0 && d.y - halfH < middle.y * 2 + SHARP_BELOW;
+    },
     (now, before) => {
       if (now !== before) runOnJS(setSharp)(now);
     },
@@ -1053,6 +1083,7 @@ function marksOf(posts: Post[], photos: Placed[], yOf: (p: Placed) => number): S
       const y = photoY.get(p.id);
       return y === undefined ? [] : [{ at: along(y), kind: 'photo' }];
     }
+    if (!SONG_NOTE_MARKS) return [];
     const at = along(yAtTime(photos, yOf, p.createdAt));
     const date = dateOf(p.createdAt);
     // A song by its title and artist; a note by its words (as many lines as show).
@@ -1247,7 +1278,7 @@ export function PostMap({
     [placed, size, span, grow, opens],
   );
   // The Posts map's photos, also lined up in a single column (see `stack`), its middle `STACK_AT` across the screen.
-  const stackable = onOpenPost !== undefined && !round && !everything && !keep;
+  const stackable = STACK_VIEW && onOpenPost !== undefined && !round && !everything && !keep;
   const onMap = useMemo(
     () => {
       if (!stackable || !size) return onMapBase;
@@ -1857,8 +1888,8 @@ export function PostMap({
             fits={fits}
             focused={aside}
             height={size.height}
-            top={topInset}
-            bottom={insets.bottom + BOTTOM_SPACE}
+            top={topInset + BAR_DROP}
+            bottom={insets.bottom + BAR_BOTTOM}
             onScrub={scrubbed}
             marks={marks}
             // Only to line them up; once they are, they're put back from the words' edge (see `unstack`).

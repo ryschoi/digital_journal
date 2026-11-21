@@ -328,6 +328,8 @@ export function EdgeScrollBar({
                   width: size,
                   height: size,
                   borderRadius: size / 2,
+                  // Over the dots either side of it, which it's big enough to overlap.
+                  zIndex: now ? 1 : 0,
                   // Photos quiet; songs and notes, which aren't on the map, bright; where it is now, brightest.
                   backgroundColor: now || m.kind !== "photo" ? colors.onBoard : colors.onBoardMuted,
                 }}
