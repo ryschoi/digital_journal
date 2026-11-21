@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Linking,
   Pressable,
@@ -9,8 +9,8 @@ import {
   type ScrollViewInstance,
   type ViewInstance,
 } from "react-native";
-import { ScrollView } from "react-native-gesture-handler";
-import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import { GestureDetector, ScrollView, usePinchGesture } from "react-native-gesture-handler";
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
 
 import { RADIUS } from "@/components/BoardHeader";
 import { dateOf } from "@/components/calendar/Scrubber";
@@ -27,6 +27,7 @@ import {
 import { useTheme } from "@/theme/useTheme";
 
 import { Icon } from "./Icon";
+import { usePhotoZoom, ZOOM_MOST, ZOOM_SETTLE } from "./PhotoZoom";
 import { showActionSheet, type PostChoices } from "./postActions";
 import { usePostMenu } from "./PostMenu";
 
@@ -63,6 +64,95 @@ type MovingStyle = ComponentProps<typeof Animated.View>["style"];
 /** How far what's around a post's photos travels as it fades in: down into place above them, up into place below. */
 const AROUND_DRIFT = 6;
 
+/**
+ * One photo's card. With `zoomKey`, it can be pinched to zoom: it grows from where it is, over everything (see
+ * PhotoZoomProvider), and settles back when it's let go. `cardRef` is the card, to find where it is.
+ */
+function PhotoCard({
+  photo,
+  style,
+  cardRef,
+  onDisplay,
+  zoomKey,
+  children,
+}: {
+  photo: Photo;
+  style: ComponentProps<typeof View>["style"];
+  cardRef?: (card: ViewInstance | null) => void;
+  onDisplay: () => void;
+  zoomKey?: string;
+  children?: ReactNode;
+}) {
+  const zoom = usePhotoZoom();
+  const card = useRef<ViewInstance | null>(null);
+  const setCard = (el: ViewInstance | null) => {
+    card.current = el;
+    cardRef?.(el);
+  };
+  // Without anywhere to zoom (or not zoomable), the pinch is off; these just stand in.
+  const ownScale = useSharedValue(1);
+  const ownTx = useSharedValue(0);
+  const ownTy = useSharedValue(0);
+  const ownFx = useSharedValue(0);
+  const ownFy = useSharedValue(0);
+  const scale = zoom?.scale ?? ownScale;
+  const tx = zoom?.tx ?? ownTx;
+  const ty = zoom?.ty ?? ownTy;
+  const fx = zoom?.fx ?? ownFx;
+  const fy = zoom?.fy ?? ownFy;
+  const zoomable = zoom !== null && zoomKey !== undefined;
+  const lift = () =>
+    card.current?.measureInWindow((x, y, width, height) =>
+      zoom?.show({ uri: uri(photo), frame: { x, y, width, height }, key: zoomKey ?? "" }),
+    );
+  const drop = () => zoom?.hide();
+  const pinch = usePinchGesture({
+    enabled: zoomable,
+    onActivate: (e) => {
+      "worklet";
+      fx.set(e.focalX);
+      fy.set(e.focalY);
+      tx.set(0);
+      ty.set(0);
+      scale.set(1);
+      runOnJS(lift)();
+    },
+    onUpdate: (e) => {
+      "worklet";
+      // Not smaller than it is; a little give past the most.
+      scale.set(Math.max(1, e.scale > ZOOM_MOST ? ZOOM_MOST + (e.scale - ZOOM_MOST) * 0.3 : e.scale));
+      tx.set(e.focalX - fx.value);
+      ty.set(e.focalY - fy.value);
+    },
+    onDeactivate: () => {
+      "worklet";
+      tx.set(withTiming(0, ZOOM_SETTLE));
+      ty.set(withTiming(0, ZOOM_SETTLE));
+      scale.set(
+        withTiming(1, ZOOM_SETTLE, (done) => {
+          if (done) runOnJS(drop)();
+        }),
+      );
+    },
+  });
+  const body = (
+    // Hidden while its copy's over everything, or it'd show around the copy as that moves.
+    <View ref={setCard} style={[style, zoomable && zoom.covered === zoomKey ? { opacity: 0 } : null]}>
+      <Image
+        source={{ uri: uri(photo) }}
+        contentFit="cover"
+        style={StyleSheet.absoluteFill}
+        // Shown as soon as it's decoded, without fading in: one opened from the map is shown over the map's copy then,
+        // and a fade would let the empty card show through. (Changing it once it's shown can leave it blank.)
+        transition={0}
+        onDisplay={onDisplay}
+      />
+      {children}
+    </View>
+  );
+  return zoomable ? <GestureDetector gesture={pinch}>{body}</GestureDetector> : body;
+}
+
 /** Which of several photos to show; `n` counts asks, so asking for the same one again goes back to it. */
 export type ShowPage = { page: number; n: number };
 
@@ -88,16 +178,19 @@ export function Photos({
   onPage,
   dotsStyle,
   onShown,
+  zoomId,
 }: {
   photos: Photo[];
   width: number;
   overlay?: (index: number) => ReactNode;
-  ref?: Ref<ViewInstance>;
+  ref?: (photo: ViewInstance | null) => void;
   showPage?: ShowPage;
   onPage?: (page: number) => void;
   dotsStyle?: MovingStyle;
   /** Hears each photo's been drawn on screen (decoded, which takes a moment the first time), and that it's gone again. */
   onShown?: (page: number, shown: boolean) => void;
+  /** Whose photos they are, if they can be pinched to zoom (see PhotoCard). */
+  zoomId?: string;
 }) {
   const { colors } = useTheme();
   const pagerGesture = usePagerGesture();
@@ -135,18 +228,15 @@ export function Photos({
   };
   if (photos.length === 1) {
     return (
-      <View ref={ref} style={[card, { height }]}>
-        <Image
-          source={{ uri: uri(photos[0]) }}
-          contentFit="cover"
-          style={StyleSheet.absoluteFill}
-          // Shown as soon as it's decoded, without fading in: one opened from the map is shown over the map's copy then,
-          // and a fade would let the empty card show through. (Changing it once it's shown can leave it blank.)
-          transition={0}
-          onDisplay={() => onShown?.(0, true)}
-        />
+      <PhotoCard
+        photo={photos[0]}
+        style={[card, { height }]}
+        cardRef={ref}
+        onDisplay={() => onShown?.(0, true)}
+        zoomKey={zoomId ? `${zoomId}-0` : undefined}
+      >
         {overlay?.(0)}
-      </View>
+      </PhotoCard>
     );
   }
   return (
@@ -173,16 +263,16 @@ export function Photos({
         contentContainerStyle={{ gap: PHOTO_GAP, alignItems: "center" }}
       >
         {photos.map((p, i) => (
-          <View key={i} ref={i === page ? ref : undefined} style={[card, { height: photoHeight(p, width) }]}>
-            <Image
-              source={{ uri: uri(p) }}
-              contentFit="cover"
-              style={StyleSheet.absoluteFill}
-              transition={0}
-              onDisplay={() => onShown?.(i, true)}
-            />
+          <PhotoCard
+            key={i}
+            photo={p}
+            style={[card, { height: photoHeight(p, width) }]}
+            cardRef={i === page ? ref : undefined}
+            onDisplay={() => onShown?.(i, true)}
+            zoomKey={zoomId ? `${zoomId}-${i}` : undefined}
+          >
             {overlay?.(i)}
-          </View>
+          </PhotoCard>
         ))}
       </ScrollView>
       <Animated.View style={[{ flexDirection: "row", justifyContent: "center", gap: 5 }, dotsStyle]}>
@@ -304,6 +394,7 @@ export function PostMedia({
   photoRef,
   showPage,
   onPage,
+  zoomId,
   aboveStyle,
   belowStyle,
   onPhotoShown,
@@ -312,9 +403,11 @@ export function PostMedia({
   width: number;
   onLongPress?: () => void;
   onMore?: () => void;
-  photoRef?: Ref<ViewInstance>;
+  photoRef?: (photo: ViewInstance | null) => void;
   showPage?: ShowPage;
   onPage?: (page: number) => void;
+  /** Whose photos they are, if they can be pinched to zoom. */
+  zoomId?: string;
   /** What's above and below a photo post's photos (see PostView's `rest`). */
   aboveStyle?: MovingStyle;
   belowStyle?: MovingStyle;
@@ -346,7 +439,7 @@ export function PostMedia({
           <PhotosTopline post={post} onLongPress={onLongPress} />
         </Animated.View>
       ) : null}
-      <Photos ref={photoRef} photos={post.photos} width={width} showPage={showPage} onPage={onPage} dotsStyle={belowStyle} onShown={onPhotoShown} />
+      <Photos ref={photoRef} photos={post.photos} width={width} showPage={showPage} onPage={onPage} dotsStyle={belowStyle} onShown={onPhotoShown} zoomId={zoomId} />
     </View>
   );
 }
@@ -583,6 +676,8 @@ export function PostView({
         aboveStyle={lifted ? undefined : aboveStyle}
         belowStyle={lifted ? undefined : belowStyle}
         onPhotoShown={lifted ? undefined : onPhotoShown}
+        // Pinched to zoom in the feed, not in the copy lifted with its menu.
+        zoomId={lifted ? undefined : post.id}
       />
       {/* Lifted, a song or photos show on their own; a note keeps its words, which are all it has. */}
       {lifted && post.kind !== "note" ? null : (

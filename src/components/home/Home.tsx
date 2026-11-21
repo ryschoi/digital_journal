@@ -21,6 +21,7 @@ import type { Month } from '@/components/calendar/MonthView';
 import { AROUND_MS, PhotoMap, type StartAt } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
 import { Feed, type FeedFocus, type FeedStage, type PhotoRect } from '@/components/feed/Feed';
+import { PhotoZoomProvider } from '@/components/feed/PhotoZoom';
 import { Profile } from '@/components/profile/Profile';
 import { byDay, dayKey } from '@/posts/days';
 import { useJournal } from '@/posts/usePosts';
@@ -276,78 +277,81 @@ export function Home() {
     <HomeContext.Provider value={home}>
       <PagerContext.Provider value={pagerContext}>
         <View style={{ flex: 1, backgroundColor: colors.board }}>
-          <GestureDetector gesture={pagerGesture}>
-            <Animated.ScrollView
-              ref={pager}
-              horizontal
-              pagingEnabled
-              bounces={false}
-              scrollEnabled={!locked}
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              // Opens on the photos.
-              contentOffset={{ x: PHOTOS * width, y: 0 }}
-              onScroll={onScroll}
-              scrollEventThrottle={16}
-              style={{ flex: 1 }}
-            >
-              {/* The pages start under the header. The profile, the photos and the feed run on up under it (behind its blur)
-                  as they scroll, rather than being cut off below it; the songs stay below it. */}
-              <View style={{ width }}>
-                <Profile days={days} posts={posts} collections={collections} active={page === CALENDAR} onMonth={setMonth} toThisMonth={toThisMonth} />
-              </View>
-              {/* Both views are always there, laid over each other (the feed over the map); only the one showing can be
-                  touched, and neither while one's turning into the other. */}
-              <View style={{ width, overflow: 'hidden' }}>
-                <Animated.View pointerEvents={photosView === 'map' && !between ? 'auto' : 'none'} style={[fill, mapStyle]}>
-                  <PhotoMap
-                    posts={posts}
-                    collections={collections}
-                    topInset={headerHeight}
-                    onOpenPost={openPost}
-                    openTo={openTo}
-                    onOpened={revealFeed}
-                    startAt={mapStart}
-                    onPlaced={onPlaced}
-                  />
-                </Animated.View>
-                {feedBuilt ? (
-                  <Animated.View pointerEvents={photosView === 'feed' && !between ? 'auto' : 'none'} style={[fill, feedStyle]}>
-                    <Feed
+          {/* A photo pinched to zoom grows over all of it, the header too. */}
+          <PhotoZoomProvider>
+            <GestureDetector gesture={pagerGesture}>
+              <Animated.ScrollView
+                ref={pager}
+                horizontal
+                pagingEnabled
+                bounces={false}
+                scrollEnabled={!locked}
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                // Opens on the photos.
+                contentOffset={{ x: PHOTOS * width, y: 0 }}
+                onScroll={onScroll}
+                scrollEventThrottle={16}
+                style={{ flex: 1 }}
+              >
+                {/* The pages start under the header. The profile, the photos and the feed run on up under it (behind its blur)
+                    as they scroll, rather than being cut off below it; the songs stay below it. */}
+                <View style={{ width }}>
+                  <Profile days={days} posts={posts} collections={collections} active={page === CALENDAR} onMonth={setMonth} toThisMonth={toThisMonth} />
+                </View>
+                {/* Both views are always there, laid over each other (the feed over the map); only the one showing can be
+                    touched, and neither while one's turning into the other. */}
+                <View style={{ width, overflow: 'hidden' }}>
+                  <Animated.View pointerEvents={photosView === 'map' && !between ? 'auto' : 'none'} style={[fill, mapStyle]}>
+                    <PhotoMap
                       posts={posts}
                       collections={collections}
-                      focus={focus}
-                      topInset={headerHeight + GAP}
-                      onFocusPhoto={onFocusPhoto}
-                      onTapPost={closePost}
-                      stage={stage}
+                      topInset={headerHeight}
+                      onOpenPost={openPost}
+                      openTo={openTo}
+                      onOpened={revealFeed}
+                      startAt={mapStart}
+                      onPlaced={onPlaced}
                     />
                   </Animated.View>
-                ) : null}
-              </View>
-              <View style={{ width, paddingTop: headerHeight }}>
-                <SongStack posts={posts} />
-              </View>
-            </Animated.ScrollView>
-          </GestureDetector>
+                  {feedBuilt ? (
+                    <Animated.View pointerEvents={photosView === 'feed' && !between ? 'auto' : 'none'} style={[fill, feedStyle]}>
+                      <Feed
+                        posts={posts}
+                        collections={collections}
+                        focus={focus}
+                        topInset={headerHeight + GAP}
+                        onFocusPhoto={onFocusPhoto}
+                        onTapPost={closePost}
+                        stage={stage}
+                      />
+                    </Animated.View>
+                  ) : null}
+                </View>
+                <View style={{ width, paddingTop: headerHeight }}>
+                  <SongStack posts={posts} />
+                </View>
+              </Animated.ScrollView>
+            </GestureDetector>
 
-          <CalendarHeader
-            page={page}
-            month={month}
-            onThisMonth={() => setToThisMonth((n) => n + 1)}
-            view={photosView}
-            onView={(view) => {
-              // Switched by hand, the feed opens on the newest post (not a day last opened from the calendar), and the map
-              // as it opens.
-              if (view === photosView || between) return;
-              setStaged(null);
-              setFeedBuilt(true);
-              if (view === 'feed') setFocus((f) => ({ day: dayKey(), n: (f?.n ?? 0) + 1 }));
-              else showMapAt({});
-              setPhotosView(view);
-              lift(view);
-            }}
-          />
+            <CalendarHeader
+              page={page}
+              month={month}
+              onThisMonth={() => setToThisMonth((n) => n + 1)}
+              view={photosView}
+              onView={(view) => {
+                // Switched by hand, the feed opens on the newest post (not a day last opened from the calendar), and the map
+                // as it opens.
+                if (view === photosView || between) return;
+                setStaged(null);
+                setFeedBuilt(true);
+                if (view === 'feed') setFocus((f) => ({ day: dayKey(), n: (f?.n ?? 0) + 1 }));
+                else showMapAt({});
+                setPhotosView(view);
+                lift(view);
+              }}
+            />
+          </PhotoZoomProvider>
         </View>
       </PagerContext.Provider>
     </HomeContext.Provider>

@@ -12,6 +12,7 @@ import type { Collection, Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { NewPost } from './NewPost';
+import { usePhotoZoom } from './PhotoZoom';
 import { PostView } from './PostView';
 import { usePostActions } from './usePostActions';
 
@@ -92,6 +93,8 @@ export const Feed = memo(function Feed({
   const blurTarget = useRef<ViewInstance>(null);
   const list = useRef<FlatList<Row>>(null);
 
+  // Not scrolled while a photo's pinched to zoom.
+  const zooming = usePhotoZoom()?.active ?? false;
   // A new post goes to the top.
   const { choicesFor, sheets, draft, setDraft } = usePostActions({
     posts,
@@ -248,6 +251,7 @@ export const Feed = memo(function Feed({
               </View>
             </StagedRow>
           )}
+          scrollEnabled={!zooming}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={VIEWABILITY}
           // Its own scroll bar, which can be dragged, takes the place of the usual one.
