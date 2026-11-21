@@ -1,11 +1,12 @@
 import { Image } from "expo-image";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Linking,
   Pressable,
   StyleSheet,
   Text as RNText,
   View,
+  type ViewInstance,
 } from "react-native";
 import { ScrollView } from "react-native-gesture-handler";
 
@@ -15,6 +16,7 @@ import type { SongInfo } from "@/posts/song";
 import {
   textOf,
   type Photo,
+  type PhotoPost,
   type Post,
   type PostContent,
   type SongSize,
@@ -28,11 +30,8 @@ import { usePostMenu } from "./PostMenu";
 /** Corners of photos and song covers (Figma 92:172, 92:190). Song cards use RADIUS. */
 export const COVER_RADIUS = 12;
 
-/** Photos are shown at their own shape, but no taller than 4:5 or wider than 1.91:1, as on Instagram. */
-const TALLEST = 4 / 5;
-const WIDEST = 1.91;
-export const photoHeight = (photo: Photo, width: number) =>
-  width / Math.min(Math.max(photo.width / photo.height, TALLEST), WIDEST);
+/** Photos are shown whole, at their own shape, as they are on the map (so one opened from there is the same in the feed). */
+export const photoHeight = (photo: Photo, width: number) => (width * photo.height) / photo.width;
 
 export const photoUri = (p: Photo) => `data:image/jpeg;base64,${p.jpeg}`;
 const uri = photoUri;
@@ -44,9 +43,9 @@ const PHOTO_GAP = 8;
  * One photo, or several to swipe through, each its own rounded card at the
  * first one's shape, with dots for where you are. Their swipe blocks the pages',
  * so a sideways swipe moves the photos, not to the calendar. `overlay` draws
- * something over each photo (in the post sheet, its remove button).
+ * something over each photo (in the post sheet, its remove button). `ref` is the first photo's top left (see PostView).
  */
-export function Photos({ photos, width, overlay }: { photos: Photo[]; width: number; overlay?: (index: number) => ReactNode }) {
+export function Photos({ photos, width, overlay, ref }: { photos: Photo[]; width: number; overlay?: (index: number) => ReactNode; ref?: Ref<ViewInstance> }) {
   const { colors } = useTheme();
   const pagerGesture = usePagerGesture();
   const [scrolledTo, setPage] = useState(0);
@@ -63,7 +62,7 @@ export function Photos({ photos, width, overlay }: { photos: Photo[]; width: num
   };
   if (photos.length === 1) {
     return (
-      <View style={card}>
+      <View ref={ref} style={card}>
         <Image
           source={{ uri: uri(photos[0]) }}
           contentFit="cover"
@@ -76,7 +75,7 @@ export function Photos({ photos, width, overlay }: { photos: Photo[]; width: num
   }
   const step = width + PHOTO_GAP;
   return (
-    <View style={{ gap: 8 }}>
+    <View ref={ref} style={{ gap: 8 }}>
       <ScrollView
         horizontal
         snapToInterval={step}
@@ -221,13 +220,14 @@ export function PostMedia({
   width,
   onLongPress,
   onMore,
+  photoRef,
 }: {
   post: PostContent;
   width: number;
   onLongPress?: () => void;
   onMore?: () => void;
+  photoRef?: Ref<ViewInstance>;
 }) {
-  const { colors, type } = useTheme();
   if (post.kind === "song")
     return (
       <SongCard
@@ -246,6 +246,18 @@ export function PostMedia({
         {onMore ? <MoreButton onPress={onMore} /> : null}
       </View>
     ) : null;
+  return (
+    <View style={{ gap: 6 }}>
+      <PhotosTopline post={post} onLongPress={onLongPress} />
+      <Photos ref={photoRef} photos={post.photos} width={width} />
+    </View>
+  );
+}
+
+/** What's above a photo post's photos: its song, and where they were taken. Nothing, if it has neither. */
+export function PhotosTopline({ post, onLongPress }: { post: PhotoPost; onLongPress?: () => void }) {
+  const { colors, type } = useTheme();
+  if (!post.song && !post.location) return null;
   return (
     <View style={{ gap: 6 }}>
       {post.song ? <PhotoSong song={post.song} onLongPress={onLongPress} /> : null}
@@ -275,7 +287,6 @@ export function PostMedia({
           </RNText>
         </View>
       ) : null}
-      <Photos photos={post.photos} width={width} />
     </View>
   );
 }
@@ -408,23 +419,43 @@ function MoreButton({ onPress }: { onPress: () => void }) {
   );
 }
 
-/** A post in the feed: its song or photos, then its caption. Holding it opens its menu; ⋮ shows the same choices as a sheet. */
+/**
+ * A post in the feed: its song or photos, then its caption. Holding it opens its menu; ⋮ shows the same choices as a sheet.
+ * `photoRef` is a photo post's first photo, to find where it is on screen. `onPress` hears a tap on the post, with its
+ * first photo if it has one; a song (its card, or the one above photos or a note) and ⋮ keep their taps for themselves.
+ */
 export function PostView({
   post,
   width,
   choices,
+  photoRef,
+  onPress,
 }: {
   post: Post;
   width: number;
   choices: PostChoices;
+  photoRef?: (photo: ViewInstance | null) => void;
+  onPress?: (photo: ViewInstance | null) => void;
 }) {
   const { ref, open, opened, menu } = usePostMenu(choices);
+  // Its first photo, for `onPress`, and for `photoRef` too.
+  const photo = useRef<ViewInstance | null>(null);
+  const setPhoto = (el: ViewInstance | null) => {
+    photo.current = el;
+    photoRef?.(el);
+  };
   const more = () => showActionSheet(choices);
   // A note with a song has its ⋮ up beside the song, at the top of the post, rather than beside its words.
   const moreOnSong = post.kind === "note" && post.song !== undefined;
   const body = (lifted: boolean) => (
     <>
-      <PostMedia post={post} width={width} onLongPress={lifted ? undefined : open} onMore={moreOnSong ? more : undefined} />
+      <PostMedia
+        post={post}
+        width={width}
+        onLongPress={lifted ? undefined : open}
+        onMore={moreOnSong ? more : undefined}
+        photoRef={lifted ? undefined : setPhoto}
+      />
       {/* Lifted, a song or photos show on their own; a note keeps its words, which are all it has. */}
       {lifted && post.kind !== "note" ? null : (
         <PostCaption
@@ -439,7 +470,13 @@ export function PostView({
   return (
     <>
       {/* Hidden while it's lifted, so only the copy above the blur shows. */}
-      <Pressable ref={ref} onLongPress={open} delayLongPress={350} style={{ opacity: opened ? 0 : 1 }}>
+      <Pressable
+        ref={ref}
+        onPress={onPress ? () => onPress(photo.current) : undefined}
+        onLongPress={open}
+        delayLongPress={350}
+        style={{ opacity: opened ? 0 : 1 }}
+      >
         {body(false)}
       </Pressable>
       {menu(<View>{body(true)}</View>)}
