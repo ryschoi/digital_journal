@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Text as RNText } from "react-native";
+import * as Haptics from "expo-haptics";
+import { useMemo, useState } from "react";
+import { StyleSheet, Text as RNText, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   runOnJS,
@@ -15,13 +16,41 @@ import { usePagerGesture } from "@/components/home/pager";
 import { useTheme } from "@/theme/useTheme";
 
 import { Glass } from "./feed/Glass";
+import { Icon } from "./feed/Icon";
 
 /** The handle's size, and how wide the area around it that catches a touch is. */
 const HANDLE_WIDTH = 5;
 const HANDLE_HEIGHT = 44;
 const GRAB = 28;
+/**
+ * How wide the strip down the edge is that jumps to where it's touched (once the finger moves a little, so a tap there
+ * doesn't), and how little that is. Narrow, so a post's ⋮ beside it is still reachable.
+ */
+const TRACK_GRAB = 16;
+const JUMP_AFTER = 4;
+/** The label beside the handle is no wider than this; longer words are cut short. */
+const LABEL_WIDEST = 220;
 /** How long the label stays after scrolling stops. */
 const LINGER_MS = 1200;
+/**
+ * A mark: a small dot down the track. With marks, they're the handle: there's no bar, and the dot for where it is now is
+ * a little bigger, moving from dot to dot as it's scrolled.
+ */
+const DOT = 3;
+const DOT_NOW = 5.5;
+/** The handle's right edge sits this far in from the bar's. */
+const HANDLE_INSET = 4;
+
+/**
+ * Something marked along the bar (see EdgeScrollBar's `marks`): where, 0 (top) to 1 (bottom), and what it is. A song or a
+ * note says what's shown while the handle's beside it: its own date in place of the bar's `label`, and its words under it.
+ */
+export type ScrollMark =
+  | { at: number; kind: 'photo' }
+  | { at: number; kind: 'song' | 'note'; label: string; date: string };
+/** How many lines of a note's words show beside the handle (a song's title and artist get one). */
+const NOTE_LINES = 3;
+
 
 /**
  * A scroll bar down the right of a list, as in Photos: a handle for how far down it is, which can be dragged to move through it, with `label` (the date there) beside it while it's moving. Lay it over the list, as tall as it is.
@@ -81,6 +110,8 @@ export function EdgeScrollBar({
   labelShows,
   onBegin,
   onFinalize,
+  marks,
+  onSideways,
 }: {
   along: { readonly value: number };
   scrubTo: (at: number) => void;
@@ -92,6 +123,17 @@ export function EdgeScrollBar({
   labelShows?: { readonly value: number };
   onBegin?: () => void;
   onFinalize?: () => void;
+  /**
+   * Small dots beside the track, always there, where the handle's middle would be at each: on the map, every post, the
+   * songs and notes (which aren't on it) brighter than the photos. While the handle's beside a song or a note, its words
+   * show under the date (with a tick of the phone as it's dragged onto one).
+   */
+  marks?: ScrollMark[];
+  /**
+   * A swipe sideways, rather than up or down, that starts on the edge: heard as it goes (how far across) and as it ends (how
+   * far, and how fast), instead of moving through. Worklets.
+   */
+  onSideways?: { update: (dx: number) => void; end: (dx: number, velocityX: number) => void };
 }) {
   const { colors, type } = useTheme();
   const track = height - top - bottom - HANDLE_HEIGHT;
@@ -125,7 +167,8 @@ export function EdgeScrollBar({
   // Where it was when the drag started (0 to 1): the handle follows the finger from there.
   const from = useSharedValue(0);
   const pagerGesture = usePagerGesture();
-  // Only the handle catches a touch, so taps beside the edge (a post's ⋮) still reach what's under it.
+  // The handle, a little around it, and a narrow strip down the edge (see `jump`) catch a touch; taps elsewhere beside the
+  // edge (a post's ⋮) still reach what's under it.
   const drag = usePanGesture({
     // Not a swipe between the pages.
     block: pagerGesture ?? undefined,
@@ -150,6 +193,48 @@ export function EdgeScrollBar({
       runOnJS(setActive)(false);
     },
   });
+  // Anywhere down the edge: it jumps to where the finger is (the handle's middle under it), then follows it.
+  const toFinger = (y: number) => {
+    "worklet";
+    return Math.min(1, Math.max(0, (y - top - HANDLE_HEIGHT / 2) / track));
+  };
+  // Whether the touch on the edge became a swipe sideways (see `onSideways`).
+  const sideways = useSharedValue(false);
+  const jump = usePanGesture({
+    block: pagerGesture ?? undefined,
+    minDistance: JUMP_AFTER,
+    onActivate: (e) => {
+      "worklet";
+      if (onSideways && Math.abs(e.translationX) > Math.abs(e.translationY)) {
+        sideways.set(true);
+        onSideways.update(e.translationX);
+        return;
+      }
+      sideways.set(false);
+      dragging.set(true);
+      shown.set(withTiming(1, { duration: 100 }));
+      onBegin?.();
+      scrubTo(toFinger(e.y));
+      runOnJS(setActive)(true);
+    },
+    onUpdate: (e) => {
+      "worklet";
+      if (sideways.value) return onSideways?.update(e.translationX);
+      scrubTo(toFinger(e.y));
+    },
+    onDeactivate: (e) => {
+      "worklet";
+      if (sideways.value) {
+        sideways.set(false);
+        onSideways?.end(e.translationX, e.velocityX);
+        return;
+      }
+      dragging.set(false);
+      shown.set(withDelay(LINGER_MS, withTiming(0, { duration: 300 })));
+      onFinalize?.();
+      runOnJS(setActive)(false);
+    },
+  });
 
   // Moved by its position, not a transform: what can be touched follows it then. Moved by a transform, the handle could be
   // seen moving while the spot that catches a touch stayed where it first was (it couldn't be grabbed on the map, which opens
@@ -157,13 +242,61 @@ export function EdgeScrollBar({
   const at = useAnimatedStyle(() => ({
     top: top + Math.min(1, Math.max(0, along.value)) * track,
   }));
-  const whole = useAnimatedStyle(() => ({
-    opacity: withTiming(hidden?.value ? 0 : 1, { duration: 150 }),
-  }));
+  const visible = useDerivedValue(() => withTiming(hidden?.value ? 0 : 1, { duration: 150 }));
+  const whole = useAnimatedStyle(() => ({ opacity: visible.value }));
   const handle = useAnimatedStyle(() => ({
     opacity: 0.35 + 0.65 * shown.value,
   }));
   const labelStyle = useAnimatedStyle(() => ({ opacity: shown.value * (labelShows?.value ?? 1) }));
+
+  // Always there, quietly, and clearer while the bar's moving.
+  const marksStyle = useAnimatedStyle(() => ({ opacity: 0.55 + 0.45 * shown.value }));
+
+  // The song or note the handle's beside (the nearest, if it's beside several), or -1. Photos are on the map already.
+  const [near, setNear] = useState(-1);
+  const markAt = useMemo(() => (marks ?? []).map((m) => (m.kind === 'photo' ? Infinity : m.at)), [marks]);
+  const tick = () => void Haptics.selectionAsync();
+  useAnimatedReaction(
+    () => {
+      let nearest = -1;
+      let distance = Infinity;
+      markAt.forEach((at, i) => {
+        const d = Math.abs(at - along.value) * track;
+        if (d <= HANDLE_HEIGHT / 2 && d < distance) {
+          nearest = i;
+          distance = d;
+        }
+      });
+      return nearest;
+    },
+    (now, before) => {
+      if (now === before) return;
+      runOnJS(setNear)(now);
+      if (now >= 0 && before !== null && dragging.value) runOnJS(tick)();
+    },
+  );
+  // The dot for where it is now: the nearest to it, whatever it marks.
+  const [current, setCurrent] = useState(-1);
+  const allAt = useMemo(() => (marks ?? []).map((m) => m.at), [marks]);
+  useAnimatedReaction(
+    () => {
+      let nearest = -1;
+      let distance = Infinity;
+      allAt.forEach((at, i) => {
+        const d = Math.abs(at - along.value);
+        if (d < distance) {
+          nearest = i;
+          distance = d;
+        }
+      });
+      return nearest;
+    },
+    (now, before) => {
+      if (now !== before) runOnJS(setCurrent)(now);
+    },
+  );
+  const dotted = marks !== undefined && marks.length > 0;
+  const nearMark = near >= 0 && marks?.[near]?.kind !== 'photo' ? (marks?.[near] as Extract<ScrollMark, { label: string }>) : undefined;
 
   if (track <= 0) return null;
 
@@ -174,6 +307,35 @@ export function EdgeScrollBar({
       importantForAccessibility="no-hide-descendants"
       style={[whole, { position: "absolute", top: 0, bottom: 0, right: 0, width: GRAB }]}
     >
+      {/* Down the edge, under the handle: a touch there that moves a little jumps to it. */}
+      <GestureDetector gesture={jump}>
+        <View style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: TRACK_GRAB }} />
+      </GestureDetector>
+      {/* Down the track, where the handle's middle would be at each; with them, they're the handle. */}
+      {dotted ? (
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, marksStyle]}>
+          {marks.map((m, i) => {
+            const now = i === current;
+            const size = now ? DOT_NOW : DOT;
+            return (
+              <View
+                key={i}
+                style={{
+                  position: "absolute",
+                  // Centred where the handle's bar would be.
+                  right: HANDLE_INSET + HANDLE_WIDTH / 2 - size / 2,
+                  top: top + Math.min(1, Math.max(0, m.at)) * track + HANDLE_HEIGHT / 2 - size / 2,
+                  width: size,
+                  height: size,
+                  borderRadius: size / 2,
+                  // Photos quiet; songs and notes, which aren't on the map, bright; where it is now, brightest.
+                  backgroundColor: now || m.kind !== "photo" ? colors.onBoard : colors.onBoardMuted,
+                }}
+              />
+            );
+          })}
+        </Animated.View>
+      ) : null}
       <GestureDetector gesture={drag}>
         <Animated.View
           style={[
@@ -196,12 +358,15 @@ export function EdgeScrollBar({
               pointerEvents="none"
               style={[labelStyle, { position: "absolute", right: GRAB - 4 }]}
             >
-              {/* Frosted, as it floats over what's scrolling. */}
+              {/* Frosted, as it floats over what's scrolling. Beside a mark, its words under the date. */}
               <Glass
                 style={{
-                  height: 28,
+                  minHeight: 28,
+                  maxWidth: LABEL_WIDEST,
                   borderRadius: 14,
                   paddingHorizontal: 12,
+                  paddingVertical: nearMark ? 6 : 0,
+                  gap: 2,
                   justifyContent: "center",
                 }}
               >
@@ -209,20 +374,37 @@ export function EdgeScrollBar({
                   numberOfLines={1}
                   style={[type.widgetText, { color: colors.onBoard }]}
                 >
-                  {label}
+                  {nearMark?.date ?? label}
                 </RNText>
+                {nearMark ? (
+                  <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 4 }}>
+                    <Icon
+                      ios={nearMark.kind === "song" ? "music.note" : "text.alignleft"}
+                      material={nearMark.kind === "song" ? "music_note" : "notes"}
+                      size={10}
+                      color={colors.onBoardMuted}
+                    />
+                    <RNText
+                      numberOfLines={nearMark.kind === "note" ? NOTE_LINES : 1}
+                      style={[type.widgetCaption, { flexShrink: 1, color: colors.onBoardMuted }]}
+                    >
+                      {nearMark.label}
+                    </RNText>
+                  </View>
+                ) : null}
               </Glass>
             </Animated.View>
           ) : null}
+          {/* With dots, no bar: it's still there to grab, unseen, where it is now. */}
           <Animated.View
             style={[
               handle,
               {
-                marginRight: 4,
+                marginRight: HANDLE_INSET,
                 width: active ? HANDLE_WIDTH + 2 : HANDLE_WIDTH,
                 height: HANDLE_HEIGHT,
                 borderRadius: HANDLE_WIDTH,
-                backgroundColor: active ? colors.onBoard : colors.onBoardMuted,
+                backgroundColor: dotted ? "transparent" : active ? colors.onBoard : colors.onBoardMuted,
               },
             ]}
           />

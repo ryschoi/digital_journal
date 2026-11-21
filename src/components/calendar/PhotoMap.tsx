@@ -35,7 +35,7 @@ import { dayKey } from '@/posts/days';
 import { textOf, type Collection, type Photo, type PhotoPost, type Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { EdgeScrollBar } from '@/components/ScrollBar';
+import { EdgeScrollBar, type ScrollMark } from '@/components/ScrollBar';
 
 import { dateOf } from './Scrubber';
 
@@ -156,7 +156,82 @@ function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => bo
  * A photo on the map: its centre (the map's middle is 0, 0) and size. `postZoom` is how far in the map is zoomed for it to
  * show as its post (see PostMap), once the screen's size is known.
  */
-type Placed = MapItem & { x: number; y: number; width: number; height: number; postZoom?: number; feedY?: number };
+type Placed = MapItem & {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  postZoom?: number;
+  feedY?: number;
+  /**
+   * Where it is in the single column (see `stack`), before it's lined up with where the map was (Camera's `stackShift`), and
+   * how much it's scaled there, so all are as wide.
+   */
+  sx?: number;
+  sy?: number;
+  sscale?: number;
+};
+
+/**
+ * The Posts map can line its photos up in a single column down the left, newest first, all as wide, with the songs and
+ * notes from around then beside them on the right in place of the scroll bar's label (swiped out from the scroll bar). How
+ * much of the screen's width the column takes, and its room from the left edge; the room between its photos, and between
+ * them and the words beside them; the room kept clear for the scroll bar; and how far a swipe goes to line them all up.
+ */
+const STACK_WIDTH = 0.46;
+const STACK_LEFT = 16;
+const STACK_GAP = 10;
+const STACK_WORDS_GAP = 16;
+const STACK_BAR_ROOM = 36;
+const STACK_SWIPE = 140;
+/** How far either side of the words' left edge a swipe can start, to put the photos back (see `unstack`). */
+const STACK_EDGE_REACH = 28;
+const STACK_SETTLE = { duration: 300, easing: Easing.out(Easing.cubic) };
+/** The words beside the column: how many lines of a note show, how far above its time's place each starts, and the room between them. */
+const STACK_NOTE_LINES = 4;
+const STACK_WORDS_LIFT = 10;
+const STACK_WORDS_APART = 12;
+
+/** A song or note beside the column of photos, where it is down the column (before it's lined up with the map). */
+type StackWordsItem = { key: string; kind: 'song' | 'note'; label: string; date: string; top: number };
+
+/** A song or a note beside the column, shown as far as the photos are lined up (and with the others). */
+function StackWord({ item, view, middle, left, width }: { item: StackWordsItem; view: Camera; middle: { x: number; y: number }; left: number; width: number }) {
+  const { colors, type } = useTheme();
+  const style = useAnimatedStyle(() => ({
+    opacity: view.stacked.value * view.others.value,
+    transform: [{ translateY: middle.y + (view.y.value + item.top + view.stackShift.value) * view.zoom.value }],
+  }));
+  return (
+    <Animated.View pointerEvents="none" style={[style, { position: 'absolute', left, top: 0, width, gap: 2 }]}>
+      {item.kind === 'song' ? (
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
+          <Icon ios="music.note" material="music_note" size={11} color={colors.onBoard} />
+          <RNText numberOfLines={2} style={[type.widgetText, { flexShrink: 1, color: colors.onBoard }]}>
+            {item.label}
+          </RNText>
+        </View>
+      ) : (
+        <RNText numberOfLines={STACK_NOTE_LINES} style={[type.postCaption, { color: colors.onBoard }]}>
+          {item.label}
+        </RNText>
+      )}
+      <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>{item.date}</RNText>
+    </Animated.View>
+  );
+}
+
+/**
+ * The photos lined up in a single column, newest first, all `width` wide (`sscale`), one under the next: `sx` the column's
+ * middle, `sy` down from the newest at 0.
+ */
+function stack(placed: Placed[], sx: number, width: number): Placed[] {
+  let y = 0;
+  return placed.map((p, i) => {
+    if (i > 0) y += (placed[i - 1].height * (width / placed[i - 1].width) + p.height * (width / p.width)) / 2 + STACK_GAP;
+    return { ...p, sx, sy: y, sscale: width / p.width };
+  });
+}
 
 /** Which of its post's photos a photo on the map is, from its key (see `itemsOf`). */
 const photoIndexOf = (key: string, postId: string) => Number(key.slice(postId.length + 1)) || 0;
@@ -325,6 +400,15 @@ function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] 
   return placed;
 }
 
+/** Where a photo is on the map, between where it's scattered and where it is in the single column (see Camera's `stacked`). */
+// Defined before what uses it (`drawn`): worklets aren't hoisted.
+function placeOf(photo: Placed, view: Camera) {
+  'worklet';
+  const t = view.stacked.value;
+  if (t <= 0 || photo.sx === undefined || photo.sy === undefined) return { x: photo.x, y: photo.y };
+  return { x: photo.x + (photo.sx - photo.x) * t, y: photo.y + (photo.sy + view.stackShift.value - photo.y) * t };
+}
+
 /** How much bigger a photo is drawn, for how far its centre is from the middle of the screen; `grow` is how much bigger at the middle. */
 function scaleAt(distance: number, reach: number, grow: number) {
   'worklet';
@@ -349,12 +433,17 @@ function towardsPost(photo: Placed, zoom: number) {
 function drawn(photo: Placed, view: Camera, middle: { x: number; y: number }, reach: number) {
   'worklet';
   const zoom = view.zoom.value;
-  const x = middle.x + (view.x.value + photo.x) * zoom;
-  const y = middle.y + (view.y.value + photo.y) * zoom;
+  const at = placeOf(photo, view);
+  const x = middle.x + (view.x.value + at.x) * zoom;
+  const y = middle.y + (view.y.value + at.y) * zoom;
   const distance = Math.hypot(x - middle.x, y - middle.y);
   const near = scaleAt(distance, reach, view.grow);
   const steady = towardsPost(photo, zoom);
-  return { x, y, distance, scale: (near + (view.grow - near) * steady) * zoom };
+  const scattered = near + (view.grow - near) * steady;
+  // Lined up in the column, all as wide.
+  const t = view.stacked.value;
+  const scale = t > 0 && photo.sscale !== undefined ? scattered + (photo.sscale - scattered) * t : scattered;
+  return { x, y, distance, scale: scale * zoom };
 }
 
 /** Whether a photo is zoomed in as far as it shows as its post, and on screen. */
@@ -380,7 +469,15 @@ type Camera = {
   /** The photo under a finger, and how big it's drawn for that (see PRESSED). */
   pressed: SharedValue<string | null>;
   press: SharedValue<number>;
+  /**
+   * How far the photos are lined up in their single column, 0 (the map) to 1 (see `stack`), and how far down the column's
+   * moved so the photo in the middle stays put as they line up.
+   */
+  stacked: SharedValue<number>;
+  stackShift: SharedValue<number>;
 };
+
+
 /** How much a photo (and its date) shows, for the others fading while one's opened or gone back to. */
 const showing = (photo: Placed, view: Camera) => {
   'worklet';
@@ -400,7 +497,8 @@ function MapCaption({ photo, view, middle, reach, withCaption }: { photo: Placed
     return {
       width: photo.width * scale,
       // With the others, even under the one on its own: only the photo itself moves alone.
-      opacity: appear.value * view.others.value,
+      // Not in the column, where they're all as wide and the words beside them say when.
+      opacity: appear.value * view.others.value * (1 - view.stacked.value),
       transform: [{ translateX: x - (photo.width * scale) / 2 }, { translateY: y + (photo.height * scale) / 2 }],
     };
   });
@@ -639,15 +737,24 @@ function ScrubBar({
   view,
   photos,
   ends,
+  stackEnds,
   fits,
   focused,
   height,
   top,
   bottom,
   onScrub,
+  marks,
+  onSideways,
 }: {
   view: Camera;
   photos: Placed[];
+  /** As `ends`, with the photos lined up in their single column (see Camera's `stacked`), before it's moved to line up. */
+  stackEnds: { oldest: number; newest: number };
+  /** What's marked along the bar: the songs and notes, which aren't on the map (see EdgeScrollBar). */
+  marks?: ScrollMark[];
+  /** A swipe sideways from the bar (see EdgeScrollBar). */
+  onSideways?: { update: (dx: number) => void; end: (dx: number, velocityX: number) => void };
   /** Whether a tap has zoomed in on a photo; the bar steps aside meanwhile. */
   focused: { readonly value: unknown };
   /** The map's up-and-down position with the newest photo in the middle, and with the oldest. */
@@ -660,13 +767,25 @@ function ScrubBar({
   /** As a drag on the bar starts. A worklet. */
   onScrub: () => void;
 }) {
-  const span = ends.newest - ends.oldest;
+  // Its ends now: as scattered, as lined up, or between, as far as they're lined up.
+  const endsNow = () => {
+    'worklet';
+    const t = view.stacked.value;
+    const shift = view.stackShift.value;
+    const newest = ends.newest + (stackEnds.newest - shift - ends.newest) * t;
+    const oldest = ends.oldest + (stackEnds.oldest - shift - ends.oldest) * t;
+    return { newest, span: newest - oldest };
+  };
   // How far down the map is, 0 (newest) to 1 (oldest).
-  const along = useDerivedValue(() => (span > 0 ? Math.min(1, Math.max(0, (ends.newest - view.y.value) / span)) : 0));
+  const along = useDerivedValue(() => {
+    const { newest, span } = endsNow();
+    return span > 0 ? Math.min(1, Math.max(0, (newest - view.y.value) / span)) : 0;
+  });
   const scrubTo = (at: number) => {
     'worklet';
+    const { newest, span } = endsNow();
     cancelAnimation(view.y);
-    view.y.set(ends.newest - at * span);
+    view.y.set(newest - at * span);
   };
   // While the bar's being dragged, a tick each time another photo reaches the middle, as the song covers do.
   const scrubbing = useSharedValue(false);
@@ -681,7 +800,8 @@ function ScrubBar({
       let nearest = 0;
       let distance = Infinity;
       photos.forEach((p, i) => {
-        const d = Math.hypot(p.x + view.x.value, p.y + view.y.value);
+        const at = placeOf(p, view);
+        const d = Math.hypot(at.x + view.x.value, at.y + view.y.value);
         if (d < distance) {
           nearest = i;
           distance = d;
@@ -698,6 +818,8 @@ function ScrubBar({
   );
   // Not while the photo in the middle is big enough to show its own caption and date.
   const captioned = useDerivedValue(() => withTiming((photos[nearest.value]?.width ?? 0) * view.grow * view.zoom.value >= CAPTION_FROM ? 0 : 1, { duration: 150 }));
+  // Nor with the photos lined up in their column, where the words beside them take its place.
+  const labelShows = useDerivedValue(() => captioned.value * (1 - view.stacked.value));
   const shown = photos[middlemost] ?? photos[0];
 
   return (
@@ -709,7 +831,7 @@ function ScrubBar({
       top={top}
       bottom={bottom}
       hidden={hidden}
-      labelShows={captioned}
+      labelShows={labelShows}
       onBegin={() => {
         'worklet';
         scrubbing.set(true);
@@ -719,6 +841,8 @@ function ScrubBar({
         'worklet';
         scrubbing.set(false);
       }}
+      marks={marks}
+      onSideways={onSideways}
     />
   );
 }
@@ -910,6 +1034,48 @@ function ColorFilters({ hue, onHue }: { hue: Hue | null; onHue: (hue: Hue | null
 }
 
 /**
+ * Every post marked on the scroll bar, for the photos laid out as they are (`yOf`, down the map): a photo post where its
+ * (first) photo is; a song or a note, which aren't on the map, where it would be, as far down as its time is between the
+ * photos posted just before and after it (or at the end, past the first or last).
+ */
+function marksOf(posts: Post[], photos: Placed[], yOf: (p: Placed) => number): ScrollMark[] | undefined {
+  if (photos.length < 2) return undefined;
+  const newest = yOf(photos[0]);
+  const oldest = yOf(photos[photos.length - 1]);
+  if (oldest <= newest) return undefined;
+  const along = (y: number) => (y - newest) / (oldest - newest);
+  const photoY = new Map<string, number>();
+  photos.forEach((p) => {
+    if (!photoY.has(p.postId)) photoY.set(p.postId, yOf(p));
+  });
+  return posts.flatMap((p): ScrollMark[] => {
+    if (p.kind === 'photo') {
+      const y = photoY.get(p.id);
+      return y === undefined ? [] : [{ at: along(y), kind: 'photo' }];
+    }
+    const at = along(yAtTime(photos, yOf, p.createdAt));
+    const date = dateOf(p.createdAt);
+    // A song by its title and artist; a note by its words (as many lines as show).
+    if (p.kind === 'song') return [{ at, date, kind: 'song', label: songWords(p.song) }];
+    if (p.kind === 'note') return [{ at, date, kind: 'note', label: textOf(p).trim() }];
+    return [];
+  });
+}
+
+/** How far down the photos (`yOf`, newest first) something posted at `t` would be, between those posted just before and after. */
+function yAtTime(photos: Placed[], yOf: (p: Placed) => number, t: number) {
+  const i = photos.findIndex((p) => p.createdAt <= t);
+  if (i === 0) return yOf(photos[0]);
+  if (i < 0) return yOf(photos[photos.length - 1]);
+  const later = photos[i - 1];
+  const earlier = photos[i];
+  const between = later.createdAt === earlier.createdAt ? 0 : (later.createdAt - t) / (later.createdAt - earlier.createdAt);
+  return yOf(later) + between * (yOf(earlier) - yOf(later));
+}
+
+const songWords = (song: { title: string; artist?: string }) => [song.title, song.artist].filter(Boolean).join(' · ');
+
+/**
  * Every photo in `posts`, scattered down a map that drags up and down (and, zoomed in, sideways too), in
  * date order, newest first top to bottom as in the feed, opening on the newest at the top. With `everything`, songs' covers and notes' words too. Photos grow as
  * they near the middle of the screen. Pinch to zoom in, or out as far as the
@@ -998,9 +1164,11 @@ export function PostMap({
   const press = useSharedValue(1);
   // Whether the touch on it became a tap, which springs it back itself.
   const tapped = useSharedValue(false);
+  const stacked = useSharedValue(0);
+  const stackShift = useSharedValue(0);
   const view = useMemo(
-    () => ({ x, y, zoom, grow, others, lone, pressed, press }),
-    [x, y, zoom, grow, others, lone, pressed, press],
+    () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift }),
+    [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift],
   );
 
   // The photos on screen zoomed in at least as far as a tap takes them, which show as their posts do in the feed. They only
@@ -1064,7 +1232,7 @@ export function PostMap({
     const atTop = feedTop + above + photosHeight(post.photos, feedWidth) / 2;
     return posts[0]?.id === post.id ? Math.max(centred, atTop) : centred;
   };
-  const onMap = useMemo(
+  const onMapBase = useMemo(
     () =>
       !size
         ? placed
@@ -1078,33 +1246,93 @@ export function PostMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [placed, size, span, grow, opens],
   );
+  // The Posts map's photos, also lined up in a single column (see `stack`), its middle `STACK_AT` across the screen.
+  const stackable = onOpenPost !== undefined && !round && !everything && !keep;
+  const onMap = useMemo(
+    () => {
+      if (!stackable || !size) return onMapBase;
+      const width = STACK_WIDTH * size.width;
+      return stack(onMapBase, STACK_LEFT + width / 2 - size.width / 2, width);
+    },
+    [stackable, size, onMapBase],
+  );
+  const stackNewest = 0;
+  const stackOldest = onMap.at(-1)?.sy ?? 0;
+  // Whether they're lined up now. It's over once the map's shown again (another `startAt`), which starts it scattered.
+  const [stackedAt, setStackedAt] = useState<number | null>(null);
+  const stackMode = stackedAt !== null && stackedAt === (startAt?.n ?? 0);
+  const arrivedN = startAt?.n ?? 0;
+  const setStackMode = (on: boolean) => setStackedAt(on ? arrivedN : null);
+  // Not turned to the next page while they're lined up: a swipe right puts them back.
+  useHomeLock(stackMode);
+  // The songs and notes beside the column, on the right: each level with the photos from around when it was posted, moved
+  // down as far as it takes not to overlap the one above.
+  const wordsLeft = size ? STACK_LEFT + STACK_WIDTH * size.width + STACK_WORDS_GAP : 0;
+  const wordsWidth = size ? size.width - STACK_BAR_ROOM - wordsLeft : 0;
+  const stackWords = useMemo(() => {
+    if (!stackable || !size || onMap.length === 0) return [];
+    const perLine = Math.max(1, Math.floor(wordsWidth / 6.2));
+    let floor = -Infinity;
+    return posts.flatMap((p) => {
+      if (p.kind !== 'song' && p.kind !== 'note') return [];
+      const label = p.kind === 'song' ? songWords(p.song) : textOf(p).trim();
+      const lines = Math.min(p.kind === 'song' ? 2 : STACK_NOTE_LINES, Math.max(1, Math.ceil(label.length / perLine)));
+      const height = lines * 16 + 2 + 14;
+      const top = Math.max(yAtTime(onMap, (q) => q.sy ?? q.y, p.createdAt) - STACK_WORDS_LIFT, floor);
+      floor = top + height + STACK_WORDS_APART;
+      return [{ key: p.id, kind: p.kind, label, date: dateOf(p.createdAt), top }];
+    });
+  }, [stackable, size, onMap, posts, wordsWidth]);
   // Zoomed all the way out, the whole map fits on screen, centred.
   const minZoom = size ? Math.min(1, (size.width - PAD * 2) / (extent.right - extent.left), (span - PAD * 2) / (extent.bottom - extent.top)) : 1;
   const whole = { x: -(extent.left + extent.right) / 2, y: -(extent.top + extent.bottom) / 2 };
   // Whether the whole map fits on screen top to bottom at a zoom, so there's nowhere to move it up or down.
-  const fits = (z: number) => {
+  const fits = (z: number, lined?: number) => {
     'worklet';
+    // Lined up (or lining up), it's a column to scroll down.
+    if ((lined ?? stacked.value) > 0) return false;
     return (extent.bottom - extent.top) * z <= span;
   };
   // The photos at either end, newest at the top.
   const newest = placed[0]?.y ?? 0;
   const oldest = placed.at(-1)?.y ?? 0;
+  // Every post marked on the scroll bar: a photo post where its (first) photo is; a song or a note, which aren't on the map,
+  // where it would be, as far down as its time is between the photos posted just before and after it (or at the end, past
+  // the first or last).
+  // Marked for the map as it is, scattered or lined up.
+  const scatteredMarks = useMemo(
+    () => (everything || round || keep ? undefined : marksOf(posts, placed, (p) => p.y)),
+    [posts, placed, everything, round, keep],
+  );
+  const stackedMarks = useMemo(
+    () => (stackable ? marksOf(posts, onMap, (p) => p.sy ?? p.y) : undefined),
+    [posts, onMap, stackable],
+  );
+  const marks = stackMode ? stackedMarks : scatteredMarks;
   // How far the map can be dragged, at a zoom; it stops dead there. Up and down: until the oldest or newest photo is in the
   // middle of the screen. Sideways: only until the screen's edges reach a little past the leftmost and rightmost photos, so
   // there's never just empty board on screen. Either way, if it all fits, it stays centred.
-  const boundsAt = (z: number) => {
+  const boundsAt = (z: number, lined?: number) => {
     'worklet';
+    // Up and down, between the ends as scattered and as lined up, as far as they're lined up.
+    const t = lined ?? stacked.value;
+    // Not read unless it's needed (not while it's drawn, which asks for it scattered).
+    const shift = t > 0 ? stackShift.value : 0;
+    const top = newest + (stackNewest + shift - newest) * t;
+    const bottom = oldest + (stackOldest + shift - oldest) * t;
     const leftmost = -extent.right - SIDE_SPACE / z + middle.x / z;
     const rightmost = -extent.left + SIDE_SPACE / z - middle.x / z;
     const centred = (min: number, max: number) => [(min + max) / 2, (min + max) / 2] as [number, number];
+    const across = leftmost <= rightmost ? ([leftmost, rightmost] as [number, number]) : centred(leftmost, rightmost);
     return {
-      x: leftmost <= rightmost ? ([leftmost, rightmost] as [number, number]) : centred(leftmost, rightmost),
-      y: fits(z)
+      // Lined up in the column, it doesn't move sideways at all: it narrows to where the column sits (0) as they line up.
+      x: t > 0 ? ([across[0] * (1 - t), across[1] * (1 - t)] as [number, number]) : across,
+      y: fits(z, t)
         ? centred(-extent.bottom, -extent.top)
         : round
           ? // As sideways: until the screen's edges reach a little past the top and bottom of the cluster.
             ([-extent.bottom - SIDE_SPACE / z + span / 2 / z, -extent.top + SIDE_SPACE / z - span / 2 / z] as [number, number])
-          : ([Math.min(-newest, -oldest), Math.max(-newest, -oldest)] as [number, number]),
+          : ([Math.min(-top, -bottom), Math.max(-top, -bottom)] as [number, number]),
     };
   };
   const clamp = (v: number, [min, max]: [number, number]) => {
@@ -1150,8 +1378,8 @@ export function PostMap({
   }, [round, size !== null, placed]);
 
   // Start inside the window, and stay in it when the photos or screen change.
-  const [lowestX, highestX] = boundsAt(1).x;
-  const [lowestY, highestY] = boundsAt(1).y;
+  const [lowestX, highestX] = boundsAt(1, 0).x;
+  const [lowestY, highestY] = boundsAt(1, 0).y;
   useEffect(() => {
     x.set((v) => Math.min(highestX, Math.max(lowestX, v)));
     y.set((v) => Math.min(highestY, Math.max(lowestY, v)));
@@ -1173,6 +1401,10 @@ export function PostMap({
     cancelAnimation(others);
     others.set(1);
     lone.set(null);
+    // Shown again, it's scattered (see `stackMode`).
+    cancelAnimation(stacked);
+    stacked.set(0);
+    stackShift.set(0);
     const post = startAt.postId ? byId.get(startAt.postId) : undefined;
     // From the header: as it opens.
     if (!post) {
@@ -1271,7 +1503,7 @@ export function PostMap({
   });
   // Any direction, and sideways drags move the map, not to the next page.
   const anyWay = usePanGesture({
-    enabled: sideways,
+    enabled: sideways && !stackMode,
     block: pagerGesture ?? undefined,
     onBegin: dragBegin,
     onUpdate: dragUpdate,
@@ -1279,6 +1511,8 @@ export function PostMap({
   });
 
   const pinch = usePinchGesture({
+    // Lined up in a column, it's only scrolled.
+    enabled: !stackMode,
     block: pagerGesture ?? undefined,
     onBegin: () => {
       'worklet';
@@ -1320,17 +1554,21 @@ export function PostMap({
   useEffect(() => {
     const p = openTo && openingKey ? onMap.find((q) => q.key === openingKey) : undefined;
     if (!openTo || !p || !onOpened) return;
-    const to = openTo.width / (p.width * grow);
+    // How much bigger than its own size it's drawn at a zoom, there: `grow` times on the map, as wide as the rest in the column.
+    const factor = grow + ((p.sscale ?? grow) - grow) * stacked.value;
+    const to = openTo.width / (p.width * factor);
     const left = Math.max(OPEN_SETTLE_MS, OPEN_GLIDE_MS - (Date.now() - openedAt.current));
     const glide = { duration: left, easing: Easing.out(Easing.cubic) };
     const cx = openTo.x + openTo.width / 2;
-    const cy = openTo.y + (p.height * grow * to) / 2;
+    const cy = openTo.y + (p.height * factor * to) / 2;
     cancelAnimation(x);
     cancelAnimation(y);
     cancelAnimation(zoom);
     zoom.set(withTiming(to, glide));
-    x.set(withTiming((cx - middle.x) / to - p.x, glide));
-    y.set(withTiming((cy - middle.y) / to - p.y, glide));
+    // From where it's drawn now, scattered or lined up.
+    const at = placeOf(p, view);
+    x.set(withTiming((cx - middle.x) / to - at.x, glide));
+    y.set(withTiming((cy - middle.y) / to - at.y, glide));
     // Once it's there, the feed takes over around it.
     const reveal = setTimeout(onOpened, left);
     return () => clearTimeout(reveal);
@@ -1394,11 +1632,14 @@ export function PostMap({
         // The others fade away, leaving it on its own.
         lone.set(hit.key);
         others.set(withTiming(0, { duration: OTHERS_OUT_MS }));
-        const wide = hit.postZoom ?? 1;
+        // As wide as in the feed: drawn `grow` times its size at a zoom on the map, or its column's size lined up.
+        const factor = grow + ((hit.sscale ?? grow) - grow) * stacked.value;
+        const wide = (middle.x * 2 - FEED_PAD * 2) / (hit.width * factor);
         const setOff = { duration: OPEN_GLIDE_MS, easing: Easing.out(Easing.cubic) };
         zoom.set(withTiming(wide, setOff));
-        x.set(withTiming(-hit.x, setOff));
-        y.set(withTiming(((hit.feedY ?? middle.y) - middle.y) / wide - hit.y, setOff));
+        const at = placeOf(hit, view);
+        x.set(withTiming(-at.x, setOff));
+        y.set(withTiming(((hit.feedY ?? middle.y) - middle.y) / wide - at.y, setOff));
         runOnJS(startOpening)(hit.key, hit.postId);
         return;
       }
@@ -1426,7 +1667,110 @@ export function PostMap({
     },
   });
 
-  const move = useSimultaneousGestures(upAndDown, anyWay, pinch);
+  // Lining the photos up in a single column, swiped out from the scroll bar (see EdgeScrollBar's `onSideways`): they follow
+  // the swipe, the photo in the middle staying put, the map coming back to its own size and across; let go far enough (or
+  // fast enough) along, they finish lining up, otherwise they go back.
+  const stackFrom = useSharedValue({ x: 0, zoom: 1 });
+  const stackBegun = useSharedValue(false);
+  const stackOut = {
+    update: (dx: number) => {
+      'worklet';
+      if (!stackBegun.value) {
+        stackBegun.set(true);
+        cancelAnimation(x);
+        cancelAnimation(y);
+        cancelAnimation(zoom);
+        cancelAnimation(stacked);
+        beforeTap.set(null);
+        let anchor: Placed | undefined;
+        let best = Infinity;
+        for (const p of onMap) {
+          const d = Math.hypot(p.x + x.value, p.y + y.value);
+          if (d < best) {
+            best = d;
+            anchor = p;
+          }
+        }
+        stackShift.set(anchor?.sy !== undefined ? anchor.y - anchor.sy : 0);
+        stackFrom.set({ x: x.value, zoom: zoom.value });
+      }
+      const t = Math.min(1, Math.max(0, -dx / STACK_SWIPE));
+      const from = stackFrom.value;
+      stacked.set(t);
+      x.set(from.x * (1 - t));
+      zoom.set(from.zoom + (1 - from.zoom) * t);
+    },
+    end: (_dx: number, velocityX: number) => {
+      'worklet';
+      if (!stackBegun.value) return;
+      stackBegun.set(false);
+      const done = stacked.value > 0.35 || velocityX < -500;
+      const from = stackFrom.value;
+      stacked.set(
+        withTiming(done ? 1 : 0, STACK_SETTLE, (finished) => {
+          if (finished) runOnJS(setStackMode)(done);
+        }),
+      );
+      x.set(withTiming(done ? 0 : from.x, STACK_SETTLE));
+      zoom.set(withTiming(done ? 1 : from.zoom, STACK_SETTLE));
+      y.set(withTiming(clamp(y.value, boundsAt(1, done ? 1 : 0).y), STACK_SETTLE));
+    },
+  };
+  // And back: a swipe right that starts at the edge of the songs and notes (as if pushing them away) puts the photos back
+  // where they were on the map, the photo in the middle staying put. Not from anywhere else, so the column only ever moves
+  // when that's what's wanted.
+  const unstackFrom = useSharedValue({ y: 0, rise: 0 });
+  const fromWordsEdge = useSharedValue(false);
+  const unstack = usePanGesture({
+    enabled: stackMode,
+    block: pagerGesture ?? undefined,
+    activeOffsetX: 14,
+    failOffsetY: [-14, 14],
+    onBegin: (e) => {
+      'worklet';
+      fromWordsEdge.set(e.x >= wordsLeft - STACK_WORDS_GAP - STACK_EDGE_REACH && e.x <= wordsLeft + STACK_EDGE_REACH);
+    },
+    onActivate: () => {
+      'worklet';
+      if (!fromWordsEdge.value) return;
+      cancelAnimation(y);
+      cancelAnimation(stacked);
+      let anchor: Placed | undefined;
+      let best = Infinity;
+      for (const p of onMap) {
+        const at = placeOf(p, view);
+        const d = Math.hypot(at.x + x.value, at.y + y.value);
+        if (d < best) {
+          best = d;
+          anchor = p;
+        }
+      }
+      unstackFrom.set({ y: y.value, rise: anchor?.sy !== undefined ? anchor.sy + stackShift.value - anchor.y : 0 });
+    },
+    onUpdate: (e) => {
+      'worklet';
+      if (!fromWordsEdge.value) return;
+      const t = Math.min(1, Math.max(0, 1 - e.translationX / STACK_SWIPE));
+      const from = unstackFrom.value;
+      stacked.set(t);
+      y.set(from.y + from.rise * (1 - t));
+    },
+    onDeactivate: (e) => {
+      'worklet';
+      if (!fromWordsEdge.value) return;
+      fromWordsEdge.set(false);
+      const done = stacked.value < 0.65 || e.velocityX > 500;
+      const from = unstackFrom.value;
+      stacked.set(
+        withTiming(done ? 0 : 1, STACK_SETTLE, (finished) => {
+          if (finished) runOnJS(setStackMode)(!done);
+        }),
+      );
+      y.set(withTiming(clamp(done ? from.y + from.rise : from.y, boundsAt(1, done ? 0 : 1).y), STACK_SETTLE));
+    },
+  });
+
+  const move = useSimultaneousGestures(upAndDown, anyWay, pinch, unstack);
   const gesture = useExclusiveGestures(move, hold, tap);
 
   return (
@@ -1462,6 +1806,11 @@ export function PostMap({
             </View>
           </GestureDetector>
         ) : null}
+
+        {/* The songs and notes beside the photos lined up in a column (unseen until they are). */}
+        {size && stackable
+          ? stackWords.map((item) => <StackWord key={item.key} item={item} view={view} middle={middle} left={wordsLeft} width={wordsWidth} />)
+          : null}
 
         {/* Not for one a tap opens in the feed (the Posts page), which shows it there instead: zooming in and out past them,
             going back from the feed, would flash their details. */}
@@ -1504,12 +1853,16 @@ export function PostMap({
             view={view}
             photos={onMap}
             ends={{ oldest: -oldest, newest: -newest }}
+            stackEnds={{ oldest: -stackOldest, newest: -stackNewest }}
             fits={fits}
             focused={aside}
             height={size.height}
             top={topInset}
             bottom={insets.bottom + BOTTOM_SPACE}
             onScrub={scrubbed}
+            marks={marks}
+            // Only to line them up; once they are, they're put back from the words' edge (see `unstack`).
+            onSideways={stackable && !stackMode ? stackOut : undefined}
           />
         ) : null}
       </View>
