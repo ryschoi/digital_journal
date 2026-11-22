@@ -36,6 +36,7 @@ import {
   type PhotosView,
 } from "@/components/feed/MapFeed";
 import { PhotoZoomProvider } from "@/components/feed/PhotoZoom";
+import { showActionSheet } from "@/components/feed/postActions";
 import { usePostActions } from "@/components/feed/usePostActions";
 import { deleteCollection, setInCollection } from "@/posts/posts";
 import { forgetCollection, useJournal } from "@/posts/usePosts";
@@ -174,9 +175,27 @@ export default function CollectionScreen() {
   const { choicesFor, sheets } = usePostActions({ posts, collections });
   const { width } = useWindowDimensions();
 
+  // Holding a photo on the map: its menu, as its ⋮ has it (Edit, Delete), and taking it out of the collection, in between.
   const onHold = (postId: string) => {
+    const post = byId.get(postId);
+    if (!post) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    askToRemove(() => void setInCollection(id, postId, false));
+    const { actions } = choicesFor(post);
+    const edit = actions.filter((a) => a.label === "Edit");
+    const del = actions.filter((a) => a.label === "Delete");
+    showActionSheet({
+      actions: [
+        ...edit,
+        {
+          label: "Remove from Collection",
+          systemImage: "rectangle.stack.badge.minus",
+          materialIcon: "remove_circle_outline",
+          destructive: true,
+          onPress: () => void setInCollection(id, postId, false),
+        },
+        ...del,
+      ],
+    });
   };
 
   return (

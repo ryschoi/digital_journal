@@ -26,7 +26,8 @@ export function showActionSheet({ cover, actions }: PostChoices) {
     ActionSheetIOS.showActionSheetWithOptions(
       {
         options: [...rows.map((a) => a.label), 'Cancel'],
-        destructiveButtonIndex: rows.findIndex((a) => 'destructive' in a && a.destructive),
+        // Every destructive row in red, not just the first.
+        destructiveButtonIndex: rows.flatMap((a, i) => ('destructive' in a && a.destructive ? [i] : [])),
         cancelButtonIndex: cancel,
       },
       (i) => rows[i]?.onPress(),

@@ -70,6 +70,12 @@ const TIGHT_CLUSTER = { ...CLUSTER, gap: 2, roomy: 3 };
 const SPIRAL_STEP = 6;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 /**
+ * Placing each photo in the cluster, the free spots it chooses between (the one nearest the photo before it): up to this much
+ * further out than the first free one, and at most this many spots along the spiral.
+ */
+const NEAR_BAND = 100;
+const NEAR_TRIES = 1500;
+/**
  * The tour (see PostMapHandle): how wide each photo's drawn as it's visited (wide enough for its caption, see
  * `CAPTION_FROM`), and never more than this much of the way to showing as its post; how long it glides from one to the next;
  * how long it stays on each, and longer for each letter of its caption, up to a most; and how much further in it eases
@@ -92,6 +98,14 @@ const TAP_SHORT_OF_POST = 0.9;
 const BACK_ZONE = 1 / 3;
 /** How long a tap takes to glide to a photo, easing out of where it was and into the photo, rather than snapping there. */
 const FOCUS_GLIDE_MS = 900;
+/**
+ * A long glide to a photo pulls back on the way (see `flyTo`): from this many screen widths away; by this much more for
+ * each screen width further; and it takes this much longer for each, up to this much longer in all.
+ */
+const FLY_FROM = 0.6;
+const FLY_DIP = 0.5;
+const FLY_SLOWER = 0.2;
+const FLY_SLOWER_MAX = 0.6;
 /** On a collection's map, a pinch that ends at less than this much of the zoom it began at goes back out to all of it. */
 const PINCH_OUT = 0.9;
 /** How much the photos around the one in focus still show, faded back (see Camera's `spotlight`), and how long they take to. */
@@ -444,8 +458,9 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
 }
 
 /**
- * Lays the items out in a round cluster: the newest in the middle, each one after in the first free spot along a spiral
- * out from it, so they pack together in a rough circle, older ones further out. Spots are kept free for each at its
+ * Lays the items out in a round cluster: the newest in the middle, each one after in a free spot along a spiral out from it
+ * (of those about as far out as the first free one, the nearest the one before it), so they pack together in a rough
+ * circle, older ones further out, and ones posted around the same time beside each other. Spots are kept free for each at its
  * biggest, and for its date below it, as on the timeline.
  */
 function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] {
@@ -465,17 +480,30 @@ function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] 
       );
     // Each starts its spiral at its own angle, so the cluster doesn't look wound up.
     const turn = own() * Math.PI * 2;
-    // Later ones only go further out, so each looks from about where the last one landed, rather than from the middle.
-    for (let k = Math.floor(lastK / 2); ; k++) {
+    const at = (k: number) => {
       const r = SPIRAL_STEP * Math.sqrt(k);
-      const x = r * Math.cos(turn + k * GOLDEN_ANGLE);
-      const y = r * Math.sin(turn + k * GOLDEN_ANGLE);
-      if (free(x, y)) {
-        placed.push({ ...item, x, y, width, height, room });
-        lastK = k;
-        return;
+      return { r, x: r * Math.cos(turn + k * GOLDEN_ANGLE), y: r * Math.sin(turn + k * GOLDEN_ANGLE) };
+    };
+    // Later ones only go further out, so each looks from about where the last one landed, rather than from the middle.
+    let k = Math.floor(lastK / 2);
+    while (!free(at(k).x, at(k).y)) k++;
+    // Of the free spots about as far out as the first one, the one nearest the photo before it, so ones posted around the
+    // same time sit together (and stepping through them in order goes to the next one along), while the cluster still fills
+    // out ring by ring, newest in the middle.
+    let best = at(k);
+    const before = placed.at(-1);
+    if (before) {
+      const away = (s: { x: number; y: number }) => Math.hypot(s.x - before.x, s.y - before.y);
+      // Only as far out as the first free one, plus a little: measured from it, so the band never creeps outwards.
+      const outmost = best.r + NEAR_BAND;
+      for (let j = k + 1, tried = 0; at(j).r <= outmost && tried < NEAR_TRIES; j++, tried++) {
+        const s = at(j);
+        if (away(s) < away(best) && free(s.x, s.y)) best = s;
       }
     }
+    placed.push({ ...item, x: best.x, y: best.y, width, height, room });
+    // The ring carries on from the first free spot, as before, so the cluster fills out at the same pace.
+    lastK = k;
   });
   return placed;
 }
@@ -774,10 +802,24 @@ function FocusedPost({
     const width = photo.width * scale;
     return { width, transform: [{ translateX: x - width / 2 }, { translateY: y + (photo.height * scale) / 2 }] };
   });
+  // Faded back with its photo while another's in focus (see MapPhoto), its song above and caption below too. On views
+  // inside, as the outer ones fade in and out as they come and go.
+  const fade = useSharedValue(1);
+  useAnimatedReaction(
+    () => view.spotlight.value !== null && view.spotlight.value !== photo.key,
+    (now, before) => {
+      // Coming on while another's in focus, it starts faded rather than fading.
+      if (before === null) fade.set(now ? FADED : 1);
+      else if (now !== before) fade.set(withTiming(now ? FADED : 1, { duration: FADE_MS }));
+    },
+  );
+  const faded = useAnimatedStyle(() => ({ opacity: fade.value }));
   return (
     <>
       <Animated.View pointerEvents="box-none" entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)} style={[above, { position: 'absolute' }]}>
-        <PhotosTopline post={post} />
+        <Animated.View pointerEvents="box-none" style={faded}>
+          <PhotosTopline post={post} />
+        </Animated.View>
       </Animated.View>
       <Animated.View
         pointerEvents="box-none"
@@ -785,12 +827,14 @@ function FocusedPost({
         exiting={FadeOut.duration(150)}
         style={[below, { position: 'absolute', left: 0, top: 0 }]}
       >
-        <PostCaption
-          text={textOf(post)}
-          time={whenOf(post.createdAt)}
-          lines={CAPTION_LINES}
-          onMore={choices ? () => showActionSheet(choices) : undefined}
-        />
+        <Animated.View pointerEvents="box-none" style={faded}>
+          <PostCaption
+            text={textOf(post)}
+            time={whenOf(post.createdAt)}
+            lines={CAPTION_LINES}
+            onMore={choices ? () => showActionSheet(choices) : undefined}
+          />
+        </Animated.View>
       </Animated.View>
     </>
   );
@@ -1291,7 +1335,12 @@ export function PostMap({
   const tourKey = useSharedValue<string | null>(null);
   // Only a collection's map fades back the photos around the one in focus.
   const stepwise = onOpenFull !== undefined;
-  const spotlight = useDerivedValue(() => (!stepwise ? null : touring.value ? tourKey.value : (beforeTap.value?.on ?? null)));
+  // Whether the map's been dragged since a photo was last brought into focus: the others show fully again then, until another
+  // (or the same) is tapped into focus.
+  const roaming = useSharedValue(false);
+  const spotlight = useDerivedValue(() =>
+    !stepwise ? null : touring.value ? tourKey.value : roaming.value ? null : (beforeTap.value?.on ?? null),
+  );
   const view = useMemo(
     () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight }),
     [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight],
@@ -1540,11 +1589,42 @@ export function PostMap({
   const settleTour = () => {
     'worklet';
     touring.set(false);
+    roaming.set(false);
     cancelAnimation(x);
     cancelAnimation(y);
     cancelAnimation(zoom);
     const from = tourBase.value;
     if (from && tourKey.value) beforeTap.set({ ...from, moved: false, on: tourKey.value });
+  };
+  // Glides the camera to a photo, zoomed in to `to`, over `ms` at least. The further it is across the screen, the more it
+  // pulls back on the way (never past the whole cluster) and the longer it takes, so a long jump rises up, crosses over and
+  // comes back down, rather than sweeping everything past close up. Then, if `linger`, eases on in that much further over
+  // that long. Hands back how long the glide takes.
+  const flyTo = (p: Geo, to: number, ms: number, linger?: { by: number; ms: number }) => {
+    'worklet';
+    const tx = clampX(-p.x, to);
+    const ty = clampY(-p.y, to);
+    const from = zoom.value;
+    const near = Math.min(from, to);
+    // How many screen widths away it is, at the closer of the two zooms, past where a jump starts to pull back.
+    const far = Math.max(0, (Math.hypot(tx - x.value, ty - y.value) * near) / (middle.x * 2) - FLY_FROM);
+    const duration = ms * (1 + Math.min(FLY_SLOWER_MAX, FLY_SLOWER * far));
+    const low = Math.max(fitAcross, near / (1 + FLY_DIP * far));
+    const glide = { duration, easing: Easing.inOut(Easing.cubic) };
+    x.set(withTiming(tx, glide));
+    y.set(withTiming(ty, glide));
+    const half = { duration: duration / 2, easing: Easing.inOut(Easing.quad) };
+    const settle = linger ? withTiming(to * (1 + linger.by), { duration: linger.ms, easing: Easing.linear }) : null;
+    if (low < near - 0.001) {
+      zoom.set(
+        settle
+          ? withSequence(withTiming(low, half), withTiming(to, half), settle)
+          : withSequence(withTiming(low, half), withTiming(to, half)),
+      );
+    } else {
+      zoom.set(settle ? withSequence(withTiming(to, glide), settle) : withTiming(to, glide));
+    }
+    return duration;
   };
   const visit = (i: number) => {
     const p = tourOrder[i];
@@ -1554,14 +1634,10 @@ export function PostMap({
       return endTour();
     }
     tourKey.set(p.key);
-    const glide = { duration: TOUR_GLIDE_MS, easing: Easing.inOut(Easing.cubic) };
-    const to = focusZoom(geoOf(p));
     const stay = TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, (p.note?.trim().length ?? 0) * TOUR_READ_MS_PER_CHAR);
-    x.set(withTiming(clampX(-p.x, to), glide));
-    y.set(withTiming(clampY(-p.y, to), glide));
-    zoom.set(withSequence(withTiming(to, glide), withTiming(to * (1 + TOUR_LINGER), { duration: stay, easing: Easing.linear })));
+    const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, { by: TOUR_LINGER, ms: stay });
     void Haptics.selectionAsync();
-    tour.current.timer = setTimeout(() => visit(i + 1), TOUR_GLIDE_MS + stay);
+    tour.current.timer = setTimeout(() => visit(i + 1), glide + stay);
   };
   // Back out from a photo zoomed in on: to where the map was, or, if it's been dragged since, just to the zoom it was at.
   const zoomOut = () => {
@@ -1743,6 +1819,7 @@ export function PostMap({
     // Step by step, so a pinch can move the map at the same time; it stops dead at the edges.
     x.set(clampX(x.value + e.changeX / zoom.value, zoom.value));
     if (beforeTap.value && !beforeTap.value.moved) beforeTap.set({ ...beforeTap.value, moved: true });
+    if (!roaming.value) roaming.set(true);
     y.set(clampY(y.value + e.changeY / zoom.value, zoom.value));
   };
   const dragEnd = (e: { velocityX: number; velocityY: number }) => {
@@ -1857,14 +1934,12 @@ export function PostMap({
     'worklet';
     const to = focusZoom(p, true);
     const back = beforeTap.value;
+    roaming.set(false);
     beforeTap.set(back ? { ...back, on: p.key } : { x: x.value, y: y.value, zoom: zoom.value, moved: false, on: p.key });
     cancelAnimation(x);
     cancelAnimation(y);
     cancelAnimation(zoom);
-    const glide = { duration: FOCUS_GLIDE_MS, easing: Easing.inOut(Easing.cubic) };
-    zoom.set(withTiming(to, glide));
-    x.set(withTiming(clampX(-p.x, to), glide));
-    y.set(withTiming(clampY(-p.y, to), glide));
+    flyTo(p, to, FOCUS_GLIDE_MS);
   };
 
   const tap = useTapGesture({
@@ -1913,7 +1988,8 @@ export function PostMap({
           focusOn(tourGeo[at < 0 ? 0 : (at + step + n) % n]);
           return;
         }
-        if (now?.on === hit.key) {
+        // Dragged since, nothing's in focus, so even the one that was is brought back into focus first.
+        if (now?.on === hit.key && !roaming.value) {
           // Where it's drawn on screen, for what opens it to glide it from there.
           const d = drawn(hit, view, middle, reach);
           const w = hit.width * d.scale;
@@ -2085,8 +2161,10 @@ export function PostMap({
     },
   });
 
-  const move = useSimultaneousGestures(upAndDown, anyWay, pinch, unstack);
-  const gesture = useExclusiveGestures(move, hold, tap);
+  // Holding goes along with the drags rather than waiting for them to fail first: a finger held still only fails them once
+  // it's lifted, so its menu would only come up then. (Moving the finger far enough fails the hold instead.)
+  const move = useSimultaneousGestures(upAndDown, anyWay, pinch, unstack, hold);
+  const gesture = useExclusiveGestures(move, tap);
 
   return (
     <View style={{ flex: 1 }}>
@@ -2166,6 +2244,12 @@ export function PostMap({
               </>
             ) : null}
           </>
+        ) : null}
+        {/* Not in pages (a collection's screen): zoomed in, when the map drags sideways too, the left edge is kept from it, so a
+            swipe from there goes back a screen, as the system's back swipe does, rather than moving the map. */}
+        {size && placed.length > 0 && !pagerGesture && sideways ? (
+          // Kept as a view of its own: an empty one is otherwise flattened away, and touches there go through to the map.
+          <View collapsable={false} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: EDGE }} />
         ) : null}
 
         {/* Down the right edge, clear of the header and the bottom of the screen. */}
