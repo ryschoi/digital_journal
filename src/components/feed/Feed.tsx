@@ -76,6 +76,7 @@ export const Feed = memo(function Feed({
   onFocusPhoto,
   onTapPost,
   stage,
+  newPost = true,
   loadingMore = false,
   waiting = 0,
 }: {
@@ -89,6 +90,8 @@ export const Feed = memo(function Feed({
   onTapPost?: (postId: string, photo: PhotoRect | null, page: number) => void;
   /** A post being brought on or taken off around its photos (see FeedStage). */
   stage?: FeedStage | null;
+  /** Whether it has its + for posting (not in a collection, which adds posts from its header instead). */
+  newPost?: boolean;
   /** Whether older posts are still being read (on opening); it says so after the last one. */
   loadingMore?: boolean;
   /** How many more are still being read meanwhile, for the scroll bar to have dots for them already. */
@@ -385,7 +388,7 @@ export const Feed = memo(function Feed({
         />
       )}
 
-      <NewPost setDraft={setDraft} writing={draft !== null} style={restFade} />
+      {newPost ? <NewPost setDraft={setDraft} writing={draft !== null} style={restFade} /> : null}
       {sheets}
     </View>
   );

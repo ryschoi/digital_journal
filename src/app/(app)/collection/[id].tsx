@@ -1,6 +1,7 @@
 import * as Haptics from "expo-haptics";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   ActionSheetIOS,
   Alert,
@@ -13,16 +14,30 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BoardHeader, useHeaderHeight } from "@/components/BoardHeader";
-import { PostMap } from "@/components/calendar/PhotoMap";
+import { ViewToggle } from "@/components/calendar/CalendarHeader";
+import {
+  CLUSTER_GROW,
+  clusterLike,
+  PostMap,
+  type MapSpot,
+} from "@/components/calendar/PhotoMap";
 import { postsIn } from "@/components/collections/CollectionCover";
 import { CollectionInfo } from "@/components/collections/CollectionInfo";
 import {
   LinerNotes,
   type LinerNotesHandle,
 } from "@/components/collections/LinerNotes";
+import { Playback } from "@/components/collections/Playback";
 import { PostPicker } from "@/components/collections/PostPicker";
 import { CircleButton } from "@/components/feed/CircleButton";
 import { Icon } from "@/components/feed/Icon";
+import {
+  MapFeed,
+  type MapFeedHandle,
+  type PhotosView,
+} from "@/components/feed/MapFeed";
+import { PhotoZoomProvider } from "@/components/feed/PhotoZoom";
+import { framesOf, type Frame } from "@/posts/playback";
 import { deleteCollection, setInCollection } from "@/posts/posts";
 import { forgetCollection, useJournal } from "@/posts/usePosts";
 import {
@@ -58,9 +73,12 @@ function askToRemove(onRemove: () => void) {
 
 /**
  * A collection, the whole screen: its photos gathered in a round cluster on a map like the Posts page's, newest in the middle,
- * and its songs and notes in liner notes pulled up over the bottom of it, under a header with its name and a back arrow. Without
- * any photos there's no map, so its songs and notes are the screen itself, not a sheet; the sheet comes once a photo's added.
- * Hold a post to take it out of the collection; + chooses posts to add, from all of them.
+ * and its songs and notes in liner notes pulled up over the bottom of it, under a header with its name and a back arrow. As on
+ * the Posts page (see MapFeed), the header's button switches the map to a feed of everything in it; tapping a post in the
+ * feed goes back to it on the map. Tapping a photo on the map plays the collection back from there, over the map (see
+ * Playback), and hands back to the map at the end. Without any photos
+ * there's no map, so its songs and notes are the screen itself, not a sheet; the sheet comes once a photo's added. Hold a
+ * post on the map to take it out of the collection; + chooses posts to add, from all of them.
  */
 export default function CollectionScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -77,6 +95,9 @@ export default function CollectionScreen() {
   // first, so the going waits for it to be gone.
   const [away, setAway] = useState<"back" | "pick" | null>(null);
   const focused = useIsFocused();
+  // The map or the feed of its posts (see MapFeed).
+  const [view, setView] = useState<PhotosView>("map");
+  const mapFeed = useRef<MapFeedHandle>(null);
   // A tap on the map (not a drag or pinch, which still move it) puts the liner notes down if they're up.
   const liner = useRef<LinerNotesHandle>(null);
   const touch = useRef<{ x: number; y: number; at: number } | null>(null);
@@ -124,13 +145,45 @@ export default function CollectionScreen() {
   // Without photos, the songs and notes are listed on the screen itself.
   const listed = !hasPhotos && hasLinerNotes(shown);
   const { songs, notes } = useMemo(() => linerPosts(shown), [shown]);
-  // Going somewhere waits for the liner notes to be put away; without them (no photos) there's nothing to wait for.
+  // Without photos there's no map or feed, and with one added again it starts on the map.
+  if (!hasPhotos && view !== "map") setView("map");
+  // The liner notes are only over the map; the feed has the songs and notes in it.
+  const linerShown = hasPhotos && view === "map";
+  // Going somewhere waits for the liner notes to be put away; without them (no photos, or on the feed) there's nothing to
+  // wait for.
   const go = (where: "back" | "pick") => {
-    if (hasPhotos) return setAway(where);
+    if (linerShown && focused && !picking) return setAway(where);
     if (where === "pick") return setPicking(true);
     if (router.canGoBack()) router.back();
     else router.replace("/");
   };
+
+  // Playing it back over the map, from a photo tapped there (see Playback). What it plays is fixed as it starts, so posts
+  // added or taken out meanwhile don't pull it out from under itself.
+  const [playing, setPlaying] = useState<{
+    frames: Frame[];
+    spots: ReadonlyMap<string, MapSpot>;
+    start: number;
+  } | null>(null);
+  const play = (postId: string, photo: number) => {
+    const frames = framesOf(shown);
+    const start = frames.findIndex((f) => f.key === `${postId}-${photo}`);
+    if (start < 0) return;
+    // Laid out exactly as the map lays them out: handed the same photos, newest first.
+    const items = shown.flatMap((p) =>
+      p.kind === "photo"
+        ? p.photos.map((ph, i) => ({
+            key: `${p.id}-${i}`,
+            postId: p.id,
+            createdAt: p.createdAt,
+            aspect: ph.width / ph.height,
+          }))
+        : [],
+    );
+    const spots = new Map(clusterLike(items).map((s) => [s.key, s]));
+    setPlaying({ frames, spots, start });
+  };
+  const stopPlaying = useCallback(() => setPlaying(null), []);
 
   const onHold = (postId: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -139,135 +192,195 @@ export default function CollectionScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
-      {/* Runs up under the header, so photos dragged up blur behind it (as the feed does under its dates). With no photos,
+      {/* A photo in the feed pinched to zoom grows over all of it, the header too. */}
+      <PhotoZoomProvider>
+        {/* Runs up under the header, so photos dragged up blur behind it (as the feed does under its dates). With no photos,
           what it says instead starts below the header. */}
-      <View
-        onTouchStart={(e) => {
-          const t = e.nativeEvent;
-          touch.current =
-            t.touches.length > 1
-              ? null
-              : { x: t.pageX, y: t.pageY, at: Date.now() };
-        }}
-        // The map's own tap (zooming to a photo) can take the touch over, which ends it as cancelled; that's still a tap.
-        onTouchEnd={tapEnded}
-        onTouchCancel={tapEnded}
-        style={{
-          flex: 1,
-          paddingTop: hasPhotos ? 0 : headerHeight,
-        }}
-      >
-        {loading ? null : listed ? (
-          <ScrollView
-            contentContainerStyle={{
-              paddingTop: space[5],
-              paddingBottom: insets.bottom + space[6],
-            }}
-            showsVerticalScrollIndicator={false}
-          >
-            <Tracklist
-              songs={songs}
-              notes={notes}
-              onHold={(postId) =>
-                askToRemove(() => void setInCollection(id, postId, false))
-              }
-            />
-          </ScrollView>
-        ) : (
-          <PostMap
-            posts={shown}
-            scrollBar={false}
-            round
-            // It runs on under the floating header, but drags as if it started below it, so the top photos can be reached.
-            topInset={hasPhotos ? headerHeight : 0}
-            onHold={onHold}
-            // An empty collection is just empty board.
-            empty={collection ? "" : "This collection was deleted."}
-          />
-        )}
-      </View>
-
-      {/* Only over the photos: it starts down, on them, and stays where it's left, whatever's added or taken out. */}
-      {!loading && hasPhotos ? (
-        <LinerNotes
-          ref={liner}
-          posts={shown}
-          onHold={(postId) =>
-            askToRemove(() => void setInCollection(id, postId, false))
-          }
-          visible={focused && !picking && away === null}
-          onDismiss={gone}
-        />
-      ) : null}
-
-      <View
-        pointerEvents="box-none"
-        style={{ position: "absolute", left: 0, right: 0, top: 0 }}
-      >
-        <BoardHeader
-          floating
-          right={
-            collection ? (
-              <CircleButton
-                systemImage="plus"
-                materialIcon="add"
-                label="Add posts"
-                onPress={() => go("pick")}
-              />
-            ) : undefined
-          }
-          left={
-            <CircleButton
-              systemImage="chevron.left"
-              materialIcon="arrow_back"
-              label="Back"
-              onPress={() => go("back")}
-            />
-          }
-          // Tap the name for its popover: rename it, see what's in it, choose its cover.
-          onTitlePress={collection ? () => setInfo(true) : undefined}
-          title={
-            <CollectionInfo
-              collection={collection}
+        <View
+          onTouchStart={(e) => {
+            const t = e.nativeEvent;
+            touch.current =
+              t.touches.length > 1
+                ? null
+                : { x: t.pageX, y: t.pageY, at: Date.now() };
+          }}
+          // The map's own tap (zooming to a photo) can take the touch over, which ends it as cancelled; that's still a tap.
+          onTouchEnd={tapEnded}
+          onTouchCancel={tapEnded}
+          style={{
+            flex: 1,
+            paddingTop: hasPhotos ? 0 : headerHeight,
+          }}
+        >
+          {loading ? null : hasPhotos ? (
+            <MapFeed
+              ref={mapFeed}
               posts={shown}
-              open={info}
-              onClose={() => setInfo(false)}
-              onDelete={leaveAndDelete}
+              collections={collections}
+              topInset={headerHeight}
+              onView={setView}
+              // Posts are added from the header's +, from all of them.
+              newPost={false}
+              map={(wiring) => (
+                <PostMap
+                  posts={shown}
+                  scrollBar={false}
+                  round
+                  // It runs on under the floating header, but drags as if it started below it, so the top photos can be reached.
+                  topInset={headerHeight}
+                  onHold={onHold}
+                  {...wiring}
+                  // A tap plays it back from that photo, rather than opening it in the feed (the header switches to that).
+                  onOpenPost={undefined}
+                  onTapPhoto={play}
+                  // An empty collection is just empty board.
+                  empty={collection ? "" : "This collection was deleted."}
+                />
+              )}
+            />
+          ) : listed ? (
+            <ScrollView
+              contentContainerStyle={{
+                paddingTop: space[5],
+                paddingBottom: insets.bottom + space[6],
+              }}
+              showsVerticalScrollIndicator={false}
             >
-              <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-              >
-                <RNText
-                  numberOfLines={1}
-                  style={[
-                    type.boardDateStrong,
-                    { color: colors.onBoard, maxWidth: 200 },
-                  ]}
+              <Tracklist
+                songs={songs}
+                notes={notes}
+                onHold={(postId) =>
+                  askToRemove(() => void setInCollection(id, postId, false))
+                }
+              />
+            </ScrollView>
+          ) : (
+            // An empty or deleted collection: just the map's empty board.
+            <PostMap
+              posts={shown}
+              scrollBar={false}
+              round
+              empty={collection ? "" : "This collection was deleted."}
+            />
+          )}
+        </View>
+
+        {/* Only over the photos: it starts down, on them, and stays where it's left, whatever's added or taken out. */}
+        {!loading && hasPhotos ? (
+          <LinerNotes
+            ref={liner}
+            posts={shown}
+            onHold={(postId) =>
+              askToRemove(() => void setInCollection(id, postId, false))
+            }
+            visible={
+              linerShown && focused && !picking && !playing && away === null
+            }
+            onDismiss={gone}
+          />
+        ) : null}
+
+        <View
+          pointerEvents="box-none"
+          style={{ position: "absolute", left: 0, right: 0, top: 0 }}
+        >
+          <BoardHeader
+            floating
+            right={
+              collection ? (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: space[4],
+                  }}
                 >
-                  {collection?.name ?? ""}
-                </RNText>
-                {collection ? (
-                  // As tall as a line of the title, so it sits in the middle of the words rather than of its own box.
-                  <View
-                    style={{
-                      height: type.boardDateStrong.lineHeight,
-                      justifyContent: "center",
-                    }}
-                  >
-                    <Icon
-                      ios="chevron.down"
-                      material="expand_more"
-                      size={14}
-                      weight="bold"
-                      color={colors.onBoardMuted}
+                  {/* As on the Posts page: the map, or a feed of everything in it. Only with photos to put on the map. */}
+                  {hasPhotos ? (
+                    <ViewToggle
+                      view={view}
+                      onView={(to) => mapFeed.current?.show(to)}
                     />
-                  </View>
-                ) : null}
-              </View>
-            </CollectionInfo>
-          }
-        />
-      </View>
+                  ) : null}
+                  <CircleButton
+                    systemImage="plus"
+                    materialIcon="add"
+                    label="Add posts"
+                    onPress={() => go("pick")}
+                  />
+                </View>
+              ) : undefined
+            }
+            left={
+              <CircleButton
+                systemImage="chevron.left"
+                materialIcon="arrow_back"
+                label="Back"
+                onPress={() => go("back")}
+              />
+            }
+            // Tap the name for its popover: rename it, see what's in it, choose its cover.
+            onTitlePress={collection ? () => setInfo(true) : undefined}
+            title={
+              <CollectionInfo
+                collection={collection}
+                posts={shown}
+                open={info}
+                onClose={() => setInfo(false)}
+                onDelete={leaveAndDelete}
+              >
+                <View
+                  style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                >
+                  <RNText
+                    numberOfLines={1}
+                    style={[
+                      type.boardDateStrong,
+                      { color: colors.onBoard, maxWidth: 200 },
+                    ]}
+                  >
+                    {collection?.name ?? ""}
+                  </RNText>
+                  {collection ? (
+                    // As tall as a line of the title, so it sits in the middle of the words rather than of its own box.
+                    <View
+                      style={{
+                        height: type.boardDateStrong.lineHeight,
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Icon
+                        ios="chevron.down"
+                        material="expand_more"
+                        size={14}
+                        weight="bold"
+                        color={colors.onBoardMuted}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              </CollectionInfo>
+            }
+          />
+        </View>
+      </PhotoZoomProvider>
+
+      {/* Over all of it, the header too, fading in over the map and back out to it. */}
+      {playing ? (
+        <Animated.View
+          entering={FadeIn.duration(350)}
+          exiting={FadeOut.duration(500)}
+          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+        >
+          <Playback
+            frames={playing.frames}
+            spots={playing.spots}
+            grow={CLUSTER_GROW}
+            start={playing.start}
+            onClose={stopPlaying}
+          />
+        </Animated.View>
+      ) : null}
 
       {collection ? (
         <PostPicker

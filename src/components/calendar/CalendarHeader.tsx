@@ -7,10 +7,9 @@ import { READABLE, TopBlur } from '@/components/TopBlur';
 import { PagerContext, PageSwipe } from '@/components/home/pager';
 import type { Month } from '@/components/calendar/MonthView';
 import { Icon } from '@/components/feed/Icon';
+import type { PhotosView } from '@/components/feed/MapFeed';
 import { useTheme } from '@/theme/useTheme';
 
-/** How the Posts page shows them: scattered on the map, or one after another down the page as a feed. */
-export type PhotosView = 'map' | 'feed';
 /** The Posts page, counting from the calendar. */
 const PHOTOS = 1;
 /** The view button's new icon turns in as the Posts page switches, in step with it. */
@@ -89,31 +88,38 @@ export function CalendarHeader({
             </View>
           }
           right={
-            page === PHOTOS ? (
-              // Its icon turns in on each switch, but not as the button appears (on swiping to the page).
-              <LayoutAnimationConfig skipEntering>
-                {/* Just the icon, no circle behind it, like the page names beside it. */}
-                <Pressable
-                  onPress={() => onView(view === 'map' ? 'feed' : 'map')}
-                  accessibilityRole="button"
-                  accessibilityLabel={view === 'map' ? 'Show as a feed' : 'Show on the map'}
-                  hitSlop={12}
-                  style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-                >
-                  {/* Keyed, so each switch turns the new icon in. */}
-                  <Animated.View key={view} entering={ICON_IN}>
-                    {view === 'map' ? (
-                      <Icon ios="rectangle.grid.1x2" material="view_agenda" size={20} color={colors.onBoard} />
-                    ) : (
-                      <Icon ios="photo.on.rectangle.angled" material="dashboard" size={20} color={colors.onBoard} />
-                    )}
-                  </Animated.View>
-                </Pressable>
-              </LayoutAnimationConfig>
-            ) : undefined
+            page === PHOTOS ? <ViewToggle view={view} onView={onView} /> : undefined
           }
         />
       </PageSwipe>
     </View>
+  );
+}
+
+/**
+ * Switches posts between the map and the feed (see MapFeed): just its icon, no circle behind it, which turns in on each
+ * switch, but not as the button appears.
+ */
+export function ViewToggle({ view, onView }: { view: PhotosView; onView: (view: PhotosView) => void }) {
+  const { colors } = useTheme();
+  return (
+    <LayoutAnimationConfig skipEntering>
+      <Pressable
+        onPress={() => onView(view === 'map' ? 'feed' : 'map')}
+        accessibilityRole="button"
+        accessibilityLabel={view === 'map' ? 'Show as a feed' : 'Show on the map'}
+        hitSlop={12}
+        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      >
+        {/* Keyed, so each switch turns the new icon in. */}
+        <Animated.View key={view} entering={ICON_IN}>
+          {view === 'map' ? (
+            <Icon ios="rectangle.grid.1x2" material="view_agenda" size={20} color={colors.onBoard} />
+          ) : (
+            <Icon ios="photo.on.rectangle.angled" material="dashboard" size={20} color={colors.onBoard} />
+          )}
+        </Animated.View>
+      </Pressable>
+    </LayoutAnimationConfig>
   );
 }

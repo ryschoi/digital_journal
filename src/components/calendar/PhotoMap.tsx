@@ -406,6 +406,20 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
   return placed.map((p) => ({ ...p, y: -p.y }));
 }
 
+/** A photo laid out as on a map: its centre and size, in the map's own units. */
+export type MapSpot = { key: string; x: number; y: number; width: number; height: number };
+
+/** How much bigger a photo's drawn in the middle of a collection's (round) map, which its cluster keeps room for. */
+export const CLUSTER_GROW = CLUSTER.grow;
+/**
+ * Lays photos out as a collection's map does (see `cluster`), for drawing them elsewhere: handed them newest first, as the map
+ * is, each lands exactly where it does there.
+ */
+export function clusterLike(items: { key: string; postId: string; createdAt: number; aspect: number }[]): MapSpot[] {
+  const asMap = items.map((i) => ({ ...i, day: dayKey(i.createdAt), look: { kind: 'note', text: '' } as const }));
+  return cluster(asMap).map(({ key, x, y, width, height }) => ({ key, x, y, width, height }));
+}
+
 /**
  * Lays the items out in a round cluster: the newest in the middle, each one after in the first free spot along a spiral
  * out from it, so they pack together in a rough circle, older ones further out. Spots are kept free for each at its
@@ -1134,6 +1148,7 @@ export function PostMap({
   onPlaced,
   loadingMore = false,
   waiting = 0,
+  onTapPhoto,
 }: {
   posts: Post[];
   everything?: boolean;
@@ -1161,6 +1176,8 @@ export function PostMap({
   onPlaced?: () => void;
   /** Whether older posts are still being read (on opening); it says so below the oldest photo. */
   loadingMore?: boolean;
+  /** Hears which photo was tapped (its post, and which of its photos), in place of zooming in on it or opening it. */
+  onTapPhoto?: (postId: string, photo: number) => void;
   /** How many more entries are still being read meanwhile, for the scroll bar to have dots for them already. */
   waiting?: number;
 }) {
@@ -1242,6 +1259,7 @@ export function PostMap({
     setOpeningFrom({ key, n: startAt?.n ?? 0 });
     onOpenPost?.(postId, photoIndexOf(key, postId));
   };
+  const tapPhoto = (key: string, postId: string) => onTapPhoto?.(postId, photoIndexOf(key, postId));
   // Aside for the scroll bar: zoomed in on a photo, or opening or closing one.
   const aside = useDerivedValue(() => beforeTap.value ?? opening.value ?? closing.value);
 
@@ -1655,6 +1673,11 @@ export function PostMap({
         const d = drawn(p, view, middle, reach);
         return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
       });
+      // Handed off instead (a collection's map plays back from it), rather than zoomed in on or opened.
+      if (hit && onTapPhoto) {
+        runOnJS(tapPhoto)(hit.key, hit.postId);
+        return;
+      }
       // After a tap zoomed in, tapping that photo again or off the photos zooms back out: to where the map was, or, if it's been
       // dragged since, just to the zoom it was at.
       const back = beforeTap.value;
