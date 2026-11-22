@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Linking,
   Pressable,
@@ -27,7 +27,7 @@ import {
 import { useTheme } from "@/theme/useTheme";
 
 import { Icon } from "./Icon";
-import { usePhotoZoom, ZOOM_MOST, ZOOM_SETTLE } from "./PhotoZoom";
+import { PINCH_BACK, PinchBackContext, usePhotoZoom, ZOOM_MOST, ZOOM_SETTLE } from "./PhotoZoom";
 import { showActionSheet, type PostChoices } from "./postActions";
 import { usePostMenu } from "./PostMenu";
 
@@ -106,10 +106,19 @@ function PhotoCard({
       zoom?.show({ uri: uri(photo), frame: { x, y, width, height }, key: zoomKey ?? "" }),
     );
   const drop = () => zoom?.hide();
+  // Pinched in, rather than out, it's heard once, as going back (see PinchBackContext).
+  const pinchBack = useContext(PinchBackContext);
+  // Its copy over everything goes at once, so the photo goes back from where it is, not from under the copy.
+  const backOut = () => {
+    zoom?.hide();
+    pinchBack?.(zoomKey ?? "", card.current, photo);
+  };
+  const backed = useSharedValue(false);
   const pinch = usePinchGesture({
     enabled: zoomable,
     onActivate: (e) => {
       "worklet";
+      backed.set(false);
       fx.set(e.focalX);
       fy.set(e.focalY);
       tx.set(0);
@@ -119,6 +128,10 @@ function PhotoCard({
     },
     onUpdate: (e) => {
       "worklet";
+      if (pinchBack && !backed.value && e.scale < PINCH_BACK) {
+        backed.set(true);
+        runOnJS(backOut)();
+      }
       // Not smaller than it is; a little give past the most.
       scale.set(Math.max(1, e.scale > ZOOM_MOST ? ZOOM_MOST + (e.scale - ZOOM_MOST) * 0.3 : e.scale));
       tx.set(e.focalX - fx.value);

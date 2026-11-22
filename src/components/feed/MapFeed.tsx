@@ -100,8 +100,11 @@ export function MapFeed({
   newPost = true,
   loadingMore,
   waiting,
+  paged = false,
   ref,
 }: {
+  /** The feed one post at a time (see Feed's `paged`): a collection's. */
+  paged?: boolean;
   posts: Post[];
   collections: Collection[];
   /** How tall the header floating over both is. */
@@ -282,6 +285,7 @@ export function MapFeed({
             newPost={newPost}
             loadingMore={loadingMore}
             waiting={waiting}
+            paged={paged}
           />
         </Animated.View>
       ) : null}

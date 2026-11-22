@@ -155,7 +155,7 @@ export function EdgeScrollBar({
   scrubTo,
   height,
   label,
-  top = 0,
+  top: topEdge = 0,
   bottom = 0,
   hidden,
   labelShows,
@@ -164,7 +164,13 @@ export function EdgeScrollBar({
   marks,
   onSideways,
   more = 0,
+  markSpacing,
 }: {
+  /**
+   * The most room between one mark and the next: with few of them, the bar's only as long as that makes it, in the middle of
+   * where it could go, rather than spreading them out down all of it.
+   */
+  markSpacing?: number;
   along: { readonly value: number };
   scrubTo: (at: number) => void;
   height: number;
@@ -196,7 +202,13 @@ export function EdgeScrollBar({
   // How much of the bar what's there takes: all of it, unless there are more to come.
   const reach = more > 0 && marks && marks.length > 0 ? marks.length / (marks.length + more) : 1;
   const moreDots = reach < 1 ? Math.min(more, MORE_DOTS) : 0;
-  const track = height - top - bottom - HANDLE_HEIGHT;
+  const fullTrack = height - topEdge - bottom - HANDLE_HEIGHT;
+  // Kept short, in the middle of where it could go, so its marks are no further apart than `markSpacing`.
+  const track =
+    markSpacing !== undefined && marks && marks.length > 1 && moreDots === 0
+      ? Math.min(fullTrack, (marks.length - 1) * markSpacing)
+      : fullTrack;
+  const top = topEdge + (fullTrack - track) / 2;
   const dragging = useSharedValue(false);
 
   // Seen while it's moving, then fading away a little after it stops, as iOS's does.

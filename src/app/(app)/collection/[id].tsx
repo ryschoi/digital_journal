@@ -9,7 +9,6 @@ import {
   Platform,
   ScrollView,
   Text as RNText,
-  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,10 +22,6 @@ import {
   LinerNotes,
   type LinerNotesHandle,
 } from "@/components/collections/LinerNotes";
-import {
-  FullPost,
-  type ScreenRect,
-} from "@/components/collections/FullPost";
 import { PostPicker } from "@/components/collections/PostPicker";
 import { CircleButton } from "@/components/feed/CircleButton";
 import { Icon } from "@/components/feed/Icon";
@@ -78,7 +73,8 @@ function askToRemove(onRemove: () => void) {
  * and its songs and notes in liner notes pulled up over the bottom of it, under a header with its name and a back arrow. As on
  * the Posts page (see MapFeed), the header's button switches the map to a feed of everything in it; tapping a post in the
  * feed goes back to it on the map. Tapping a photo on the map zooms in on it, the rest fading back around it; tap the ones
- * faded around it, or off them, to go on to others, and tap the one zoomed in on to see its post in full (`opened`). The play
+ * faded around it, or off them, to go on to others, and tap the one zoomed in on to open it in the feed, its post in the
+ * middle (pinch in on it there to come back). The play
  * button, bottom right, tours the photos oldest to newest from there, and nothing zooms back out by itself. Without any photos
  * there's no map, so its songs and notes are the screen itself, not a sheet; the sheet comes once a photo's added. Hold a
  * post on the map to take it out of the collection; + chooses posts to add, from all of them.
@@ -165,15 +161,7 @@ export default function CollectionScreen() {
   const map = useRef<PostMapHandle>(null);
   const [touring, setTouring] = useState(false);
   const [zoomed, setZoomed] = useState(false);
-  // A photo's post shown in full, over everything, and which of its photos.
-  const [opened, setOpened] = useState<{
-    postId: string;
-    photo: number;
-    from: ScreenRect;
-  } | null>(null);
-  const openedPost = opened ? byId.get(opened.postId) : undefined;
   const { choicesFor, sheets } = usePostActions({ posts, collections });
-  const { width } = useWindowDimensions();
 
   // Holding a photo on the map: its menu, as its ⋮ has it (Edit, Delete), and taking it out of the collection, in between.
   const onHold = (postId: string) => {
@@ -229,6 +217,8 @@ export default function CollectionScreen() {
               onView={setView}
               // Posts are added from the header's +, from all of them.
               newPost={false}
+              // Its feed goes one post at a time, the one in the middle lit up.
+              paged
               map={(wiring) => (
                 <PostMap
                   posts={shown}
@@ -238,14 +228,12 @@ export default function CollectionScreen() {
                   topInset={headerHeight}
                   onHold={onHold}
                   {...wiring}
-                  // A tap zooms in on that photo, and another opens it in full (the header switches to the feed).
-                  onOpenPost={undefined}
+                  // A tap zooms in on that photo, and another opens it in the feed, its post in the middle; pinching in on it
+                  // there comes back.
+                  stepThrough
                   ref={map}
                   onTouring={setTouring}
                   onFocus={setZoomed}
-                  onOpenFull={(postId, photo, from) =>
-                    setOpened({ postId, photo, from })
-                  }
                   // An empty collection is just empty board.
                   empty={collection ? "" : "This collection was deleted."}
                 />
@@ -280,7 +268,7 @@ export default function CollectionScreen() {
 
         {/* Bottom right, above the liner notes' handle (or, with no songs or notes, down where it would be): play the tour from
             the photo zoomed in on (or the first), or stop it; and, zoomed in on one, back out to all of them. */}
-        {!loading && hasPhotos && view === "map" && !opened ? (
+        {!loading && hasPhotos && view === "map" ? (
           <Animated.View
             entering={FadeIn.duration(200)}
             exiting={FadeOut.duration(200)}
@@ -326,7 +314,7 @@ export default function CollectionScreen() {
               askToRemove(() => void setInCollection(id, postId, false))
             }
             visible={
-              linerShown && focused && !picking && !opened && away === null
+              linerShown && focused && !picking && away === null
             }
             onDismiss={gone}
           />
@@ -415,19 +403,6 @@ export default function CollectionScreen() {
             }
           />
         </View>
-
-        {/* A photo's post in full, as it is in the feed (its song, details and caption; photos pinch to zoom), over all of it, the
-            header too, with its own way out. Its photo glides there from the map, and back (see FullPost). */}
-        {opened && openedPost ? (
-          <FullPost
-            post={openedPost}
-            photo={opened.photo}
-            from={opened.from}
-            width={width}
-            choices={choicesFor(openedPost)}
-            onClosed={() => setOpened(null)}
-          />
-        ) : null}
       </PhotoZoomProvider>
       {sheets}
 

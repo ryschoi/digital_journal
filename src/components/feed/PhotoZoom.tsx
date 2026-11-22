@@ -40,6 +40,17 @@ const PhotoZoomContext = createContext<PhotoZoom | null>(null);
 export const usePhotoZoom = () => useContext(PhotoZoomContext);
 
 /**
+ * How far in a photo's pinched (smaller than it is, which it isn't drawn) to be heard as going back out (see
+ * PinchBackContext).
+ */
+export const PINCH_BACK = 0.8;
+/**
+ * Hears a photo pinched in, rather than out (a collection's feed, which goes back to the map then): which it is (its
+ * `zoomKey`), its card, and the photo. Without it, pinching in does nothing.
+ */
+export const PinchBackContext = createContext<((key: string, card: ViewInstance | null, photo: { jpeg: string }) => void) | null>(null);
+
+/**
  * Lets photos inside it be pinched to zoom, as in Instagram: the photo grows from where it is, over everything (the posts
  * around it, the header, the +), follows the fingers, and settles back into its place when they let go. Wrap the whole
  * screen in it. While one's pinched, the pages don't swipe.

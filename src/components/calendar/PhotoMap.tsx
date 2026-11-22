@@ -1249,7 +1249,7 @@ export function PostMap({
   waiting = 0,
   onTouring,
   onFocus,
-  onOpenFull,
+  stepThrough = false,
   ref,
 }: {
   posts: Post[];
@@ -1285,9 +1285,10 @@ export function PostMap({
   /**
    * Makes the map step through its photos (a collection's): a tap zooms in on a photo (the rest fade back around it), more taps
    * go on to the photos faded around it or, off them, to the next (right of the screen) or last (left third), and a tap on the one
-   * zoomed in on hears this, with which of its photos and where it is on screen, to show its post in full. Nothing zooms back out by itself.
+   * zoomed in on opens its post in the feed (see `onOpenPost`). Nothing zooms back out by itself, and coming back from the
+   * feed it lands zoomed in on that photo again, the rest faded.
    */
-  onOpenFull?: (postId: string, photo: number, from: { x: number; y: number; width: number; height: number }) => void;
+  stepThrough?: boolean;
   ref?: Ref<PostMapHandle>;
   /** How many more entries are still being read meanwhile, for the scroll bar to have dots for them already. */
   waiting?: number;
@@ -1334,7 +1335,7 @@ export function PostMap({
   const touring = useSharedValue(false);
   const tourKey = useSharedValue<string | null>(null);
   // Only a collection's map fades back the photos around the one in focus.
-  const stepwise = onOpenFull !== undefined;
+  const stepwise = stepThrough;
   // Whether the map's been dragged since a photo was last brought into focus: the others show fully again then, until another
   // (or the same) is tapped into focus.
   const roaming = useSharedValue(false);
@@ -1753,11 +1754,18 @@ export function PostMap({
           withDelay(AROUND_MS + CLOSE_GLIDE_MS - OTHERS_IN_MS, withTiming(1, { duration: OTHERS_IN_MS })),
         ),
       );
-      zoom.set(out(at, 1));
-      x.set(out((cx - middle.x) / at - p.x, clampX(-p.x, 1)));
+      // A collection's map comes back zoomed in on it, in focus, the others faded around it, as it was left (and zooming out
+      // from there goes to the whole of it). Otherwise, to the map as it opens.
+      const end = stepwise ? focusZoom(p, true) : 1;
+      if (stepwise) {
+        roaming.set(false);
+        beforeTap.set({ x: whole.x, y: whole.y, zoom: fitAcross, moved: false, on: p.key });
+      }
+      zoom.set(out(at, end));
+      x.set(out((cx - middle.x) / at - p.x, clampX(-p.x, end)));
       y.set(
         // A worklet, as it's run on the UI thread when the glide ends: handed through `out`, it isn't made one by itself.
-        out((cy - middle.y) / at - p.y, clampY(-p.y, 1), (done) => {
+        out((cy - middle.y) / at - p.y, clampY(-p.y, end), (done) => {
           'worklet';
           if (done) closing.set(null);
         }),
@@ -1927,8 +1935,28 @@ export function PostMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openTo, openingKey]);
 
-  const openFull = (key: string, postId: string, from: { x: number; y: number; width: number; height: number }) =>
-    onOpenFull?.(postId, photoIndexOf(key, postId), from);
+  // Opening a photo's post in the feed: it sets off at once towards the middle, as wide as it is in the feed, the others
+  // fading away, and is steered to exactly where it is there once the feed says (see `openTo`).
+  const openInFeed = (hit: Geo) => {
+    'worklet';
+    if (opening.value) return;
+    cancelAnimation(x);
+    cancelAnimation(y);
+    cancelAnimation(zoom);
+    opening.set(hit.key);
+    // The others fade away, leaving it on its own.
+    lone.set(hit.key);
+    others.set(withTiming(0, { duration: OTHERS_OUT_MS }));
+    // As wide as in the feed: drawn `grow` times its size at a zoom on the map, or its column's size lined up.
+    const factor = grow + ((hit.sscale ?? grow) - grow) * stacked.value;
+    const wide = (middle.x * 2 - FEED_PAD * 2) / (hit.width * factor);
+    const setOff = { duration: OPEN_GLIDE_MS, easing: Easing.out(Easing.cubic) };
+    zoom.set(withTiming(wide, setOff));
+    const at = placeOf(hit, view);
+    x.set(withTiming(-at.x, setOff));
+    y.set(withTiming(((hit.feedY ?? middle.y) - middle.y) / wide - at.y, setOff));
+    runOnJS(startOpening)(hit.key, hit.postId);
+  };
   // Zooms in on a photo, in the middle, still going back, in the end, to where the map was before the first.
   const focusOn = (p: Geo) => {
     'worklet';
@@ -1989,12 +2017,9 @@ export function PostMap({
           return;
         }
         // Dragged since, nothing's in focus, so even the one that was is brought back into focus first.
+        // The one in focus opens in the feed, with its post in the middle (a song or a note, which don't, just stay).
         if (now?.on === hit.key && !roaming.value) {
-          // Where it's drawn on screen, for what opens it to glide it from there.
-          const d = drawn(hit, view, middle, reach);
-          const w = hit.width * d.scale;
-          const h = hit.height * d.scale;
-          runOnJS(openFull)(hit.key, hit.postId, { x: d.x - w / 2, y: d.y - h / 2, width: w, height: h });
+          if (opens.has(hit.key)) openInFeed(hit);
         } else focusOn(hit);
         return;
       }
@@ -2018,20 +2043,7 @@ export function PostMap({
       // Opening in the feed: it sets off at once towards the middle, as wide as it is in the feed, and is steered to exactly
       // where it is there once the feed says (see `openTo`).
       if (opens.has(hit.key)) {
-        if (opening.value) return;
-        opening.set(hit.key);
-        // The others fade away, leaving it on its own.
-        lone.set(hit.key);
-        others.set(withTiming(0, { duration: OTHERS_OUT_MS }));
-        // As wide as in the feed: drawn `grow` times its size at a zoom on the map, or its column's size lined up.
-        const factor = grow + ((hit.sscale ?? grow) - grow) * stacked.value;
-        const wide = (middle.x * 2 - FEED_PAD * 2) / (hit.width * factor);
-        const setOff = { duration: OPEN_GLIDE_MS, easing: Easing.out(Easing.cubic) };
-        zoom.set(withTiming(wide, setOff));
-        const at = placeOf(hit, view);
-        x.set(withTiming(-at.x, setOff));
-        y.set(withTiming(((hit.feedY ?? middle.y) - middle.y) / wide - at.y, setOff));
-        runOnJS(startOpening)(hit.key, hit.postId);
+        openInFeed(hit);
         return;
       }
       // Glide to it, in the middle, zoomed in to where it shows as its post.

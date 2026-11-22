@@ -14,7 +14,7 @@ import { useTheme } from '@/theme/useTheme';
 
 import { LoadingMore } from './LoadingMore';
 import { NewPost } from './NewPost';
-import { usePhotoZoom } from './PhotoZoom';
+import { PinchBackContext, usePhotoZoom } from './PhotoZoom';
 import { PostView } from './PostView';
 import { usePostActions } from './usePostActions';
 
@@ -58,6 +58,42 @@ const FIND_TRIES = 240;
 const JUMP_AGAIN_EVERY = 8;
 
 type Row = { post: Post; day: string; firstOfDay: boolean };
+/** The room above a row's post: more above the first of a day, so days read as groups; none above the first. */
+const roomAboveOf = (rows: Row[], i: number) => (i === 0 ? 0 : rows[i].firstOfDay ? DAY_GAP : GAP * 2);
+
+/** Paged (see Feed's `paged`): how much a post above or below the one in the middle shows, once it's this far from it. */
+const UNFOCUSED = 0.4;
+const UNFOCUSED_FROM = 320;
+/**
+ * Paged, how much room there's at least above the first post and below the last, past what's needed for them to come to
+ * the middle: as much as half a short post, so a short one there can still be centred.
+ */
+const PAGED_ENDS = 120;
+/** Paged, the most room between one post's dot on the scroll bar and the next. */
+const PAGED_DOT_SPACING = 14;
+
+/** One post in a paged feed: fully shown in the middle, less so the further its middle is from there. */
+function FocusRow({
+  id,
+  middleOf,
+  scrollY,
+  clearMiddle,
+  children,
+}: {
+  id: string;
+  middleOf: SharedValue<Record<string, number>>;
+  scrollY: SharedValue<number>;
+  clearMiddle: number;
+  children: ReactNode;
+}) {
+  const style = useAnimatedStyle(() => {
+    const m = middleOf.value[id];
+    if (m === undefined) return { opacity: 1 };
+    const away = Math.min(1, Math.abs(m - scrollY.value - clearMiddle) / UNFOCUSED_FROM);
+    return { opacity: 1 - (1 - UNFOCUSED) * away };
+  });
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
 /** What the list hands each row's wrapper (its `CellRendererComponent`); React Native doesn't export the type itself. */
 type CellProps = { item: Row; onLayout?: (event: LayoutChangeEvent) => void; style: StyleProp<ViewStyle> | undefined; children: ReactNode };
 
@@ -79,7 +115,13 @@ export const Feed = memo(function Feed({
   newPost = true,
   loadingMore = false,
   waiting = 0,
+  paged = false,
 }: {
+  /**
+   * One post at a time (a collection's feed): each comes to rest in the middle, a swipe goes on to just the next one, and
+   * the ones above and below show less. Tapping one of those brings it to the middle, rather than being heard.
+   */
+  paged?: boolean;
   posts: Post[];
   collections: Collection[];
   focus: FeedFocus | null;
@@ -138,17 +180,20 @@ export const Feed = memo(function Feed({
   const scrollY = useSharedValue(0);
   const [viewHeight, setViewHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
-  // Where each post's row starts down the list, as it's laid out, for its dot on the scroll bar. Gathered a frame at a time.
-  const laidOut = useRef(new Map<string, number>());
-  const [rowTops, setRowTops] = useState<ReadonlyMap<string, number>>(new Map());
+  // Where each post's row starts down the list, and how tall it is, as it's laid out: for its dot on the scroll bar, and
+  // (paged) where it's centred. Gathered a frame at a time.
+  const laidOut = useRef(new Map<string, { y: number; h: number }>());
+  const [rowLayouts, setRowLayouts] = useState<ReadonlyMap<string, { y: number; h: number }>>(new Map());
+  const rowTops = useMemo(() => new Map([...rowLayouts].map(([id, l]) => [id, l.y])), [rowLayouts]);
   const gathering = useRef<number | null>(null);
   useEffect(() => () => cancelAnimationFrame(gathering.current ?? 0), []);
-  const noteRowTop = useCallback((id: string, y: number) => {
-    if (laidOut.current.get(id) === y) return;
-    laidOut.current.set(id, y);
+  const noteRowTop = useCallback((id: string, y: number, h: number) => {
+    const was = laidOut.current.get(id);
+    if (was && was.y === y && was.h === h) return;
+    laidOut.current.set(id, { y, h });
     gathering.current ??= requestAnimationFrame(() => {
       gathering.current = null;
-      setRowTops(new Map(laidOut.current));
+      setRowLayouts(new Map(laidOut.current));
     });
   }, []);
   // Each row as the list lays it out, telling where it is. The same component every time, or the rows would be rebuilt.
@@ -158,7 +203,7 @@ export const Feed = memo(function Feed({
         style={style}
         onLayout={(e) => {
           onLayout?.(e);
-          noteRowTop(item.post.id, e.nativeEvent.layout.y);
+          noteRowTop(item.post.id, e.nativeEvent.layout.y, e.nativeEvent.layout.height);
         }}
       >
         {children}
@@ -174,7 +219,53 @@ export const Feed = memo(function Feed({
   // stretch, evenly, down to the end.
   const range = contentHeight - viewHeight;
   const scrollMarks = useMemo(() => (range > 0 && rows.length > 1 ? postMarks(rows.length) : undefined), [range, rows.length]);
+
+  // Paged (a collection's feed), one post at a time: each comes to rest in the middle of what's clear of the header and
+  // the bottom, and a swipe goes on to the next one, however hard it is; the ones above and below show less.
+  const clearMiddle = clearMiddleOf(headerHeight, viewHeight, insets.bottom);
+  // Where a post's middle is down the list, laid out (its row's room above it left out).
+  const middles = useMemo(
+    () =>
+      rows.map((r, i) => {
+        const l = rowLayouts.get(r.post.id);
+        const above = roomAboveOf(rows, i);
+        return l ? l.y + above + (l.h - above) / 2 : null;
+      }),
+    [rows, rowLayouts],
+  );
+  // How far it's scrolled for each to be in the middle (or as near as the top allows).
+  const snaps = useMemo(() => middles.map((m) => (m === null ? null : Math.max(0, m - clearMiddle))), [middles, clearMiddle]);
+  const snapOffsets = useMemo(
+    () => (paged ? [...new Set(snaps.filter((s): s is number => s !== null))].sort((a, b) => a - b) : undefined),
+    [paged, snaps],
+  );
+  // For each post's dimming as it scrolls, its middle, by post.
+  const middleOf = useSharedValue<Record<string, number>>({});
+  useEffect(() => {
+    if (!paged) return;
+    const all: Record<string, number> = {};
+    rows.forEach((r, i) => {
+      const m = middles[i];
+      if (m !== null) all[r.post.id] = m;
+    });
+    middleOf.set(all);
+  }, [paged, rows, middles, middleOf]);
+  // The post nearest the middle now (paged), to tell a tap on it from one on a post above or below.
+  const nearestIndex = () => {
+    let best = -1;
+    snaps.forEach((s, i) => {
+      if (s !== null && (best < 0 || Math.abs(s - scrollY.value) < Math.abs((snaps[best] ?? 0) - scrollY.value))) best = i;
+    });
+    return best;
+  };
+
   const targets = useMemo(() => {
+    // Paged, a post's dot is where it's in the middle.
+    if (paged && scrollMarks) {
+      const raw: number[] = [];
+      snaps.forEach((s, i) => raw.push(Math.max(i === 0 ? 0 : raw[i - 1], Math.min(range, s ?? raw[i - 1] ?? 0))));
+      return raw;
+    }
     if (!scrollMarks) return [];
     const average = Math.max(1, (contentHeight - headerHeight - insets.bottom - BOTTOM_SPACE - space[5]) / rows.length);
     // Never back from one post to the next, so the bar only ever moves one way.
@@ -188,7 +279,7 @@ export const Feed = memo(function Feed({
     const from = unreachable === 0 ? 0 : raw[unreachable - 1];
     const tail = raw.length - unreachable;
     return raw.map((t, i) => (i < unreachable ? t : from + ((range - from) * (i - unreachable + 1)) / tail));
-  }, [scrollMarks, rows, rowTops, contentHeight, range, headerHeight, insets.bottom, space]);
+  }, [paged, snaps, scrollMarks, rows, rowTops, contentHeight, range, headerHeight, insets.bottom, space]);
   const along = useDerivedValue(() => alongPosts(targets, scrollY.value));
   const scrollToOffset = (offset: number) => list.current?.scrollToOffset({ offset, animated: false });
   const date = parseDayKey(shownDay);
@@ -215,19 +306,20 @@ export const Feed = memo(function Feed({
   useEffect(() => {
     if (!focus || focus.n === focused.current) return;
     // Centring needs to know how tall it is.
-    if (focus.centered && viewHeight === 0) return;
+    if ((focus.centered || paged) && viewHeight === 0) return;
     focused.current = focus.n;
     const ofPost = focus.postId ? rows.findIndex((r) => r.post.id === focus.postId) : -1;
     const index = ofPost >= 0 ? ofPost : rows.findIndex((r) => r.day <= focus.day);
     if (index < 0) return;
     // Centred: a row's middle goes half way down plus `viewOffset`, and the post is below the row's room above it.
     const row = rows[index];
-    const roomAbove = index === 0 ? 0 : row.firstOfDay ? DAY_GAP : GAP * 2;
-    const clearMiddle = clearMiddleOf(headerHeight, viewHeight, insets.bottom);
+    const roomAbove = roomAboveOf(rows, index);
     centering.current = focus.centered === true;
-    lastJump.current = focus.centered
-      ? { index, viewPosition: 0.5, viewOffset: clearMiddle - viewHeight / 2 - roomAbove / 2 }
-      : { index, viewPosition: 0, viewOffset: headerHeight };
+    // Paged, it always lands with a post in the middle, as it rests there.
+    lastJump.current =
+      focus.centered || paged
+        ? { index, viewPosition: 0.5, viewOffset: clearMiddle - viewHeight / 2 - roomAbove / 2 }
+        : { index, viewPosition: 0, viewOffset: headerHeight };
     const jump = lastJump.current;
     list.current?.scrollToIndex({ ...jump, animated: false });
     if (!focus.centered) return;
@@ -273,7 +365,7 @@ export const Feed = memo(function Feed({
     again();
     // `onFocusPhoto` is only heard, not a reason to look again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus, rows, headerHeight, viewHeight, insets.bottom]);
+  }, [focus, rows, headerHeight, viewHeight, insets.bottom, paged]);
 
   const tapPost = (postId: string, photo: ViewInstance | null, page: number) => {
     if (!onTapPost) return;
@@ -285,6 +377,25 @@ export const Feed = memo(function Feed({
   };
 
 
+  // Paged, a tap on the post in the middle is heard; one on a post above or below brings that one to the middle instead.
+  const tapPaged = (index: number, postId: string, photo: ViewInstance | null, page: number) => {
+    const at = nearestIndex();
+    const to = snaps[index];
+    if (at === index || at < 0 || to === null) return tapPost(postId, photo, page);
+    list.current?.scrollToOffset({ offset: to, animated: true });
+  };
+
+  // Paged, pinching in on a post's photo goes back to it on the map, as tapping it does.
+  const pinchBack = useCallback(
+    (postId: string, card: ViewInstance | null, photo: { jpeg: string }) => {
+      const post = rows.find((r) => r.post.id === postId)?.post;
+      const page = post?.kind === 'photo' ? Math.max(0, post.photos.findIndex((p) => p.jpeg === photo.jpeg)) : 0;
+      tapPost(postId, card, page);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, onTapPost],
+  );
+
   const postWidth = width - FEED_PAD * 2;
   const stagedIndex = useMemo(() => (stage ? rows.findIndex((r) => r.post.id === stage.postId) : -1), [stage, rows]);
   const rest = stage?.rest;
@@ -294,16 +405,17 @@ export const Feed = memo(function Feed({
   return (
     <View ref={root} style={{ flex: 1, backgroundColor: colors.board }}>
       <BlurTargetView ref={blurTarget} style={{ flex: 1, backgroundColor: colors.board }}>
+        <PinchBackContext.Provider value={paged && onTapPost ? pinchBack : null}>
         <FlatList
           ref={list}
           data={rows}
           keyExtractor={(r) => r.post.id}
           CellRendererComponent={Cell}
-          renderItem={({ item, index }) => (
-            <StagedRow rest={rest} side={stagedIndex < 0 ? 0 : Math.sign(index - stagedIndex)}>
+          renderItem={({ item, index }) => {
+            const body = (
               <View
                 ref={item.post.id === centeredId ? (el) => void (focusRow.current = el) : undefined}
-                style={{ paddingHorizontal: FEED_PAD, paddingTop: index === 0 ? 0 : item.firstOfDay ? DAY_GAP : GAP * 2 }}
+                style={{ paddingHorizontal: FEED_PAD, paddingTop: roomAboveOf(rows, index) }}
               >
                 <PostView
                   post={item.post}
@@ -311,13 +423,34 @@ export const Feed = memo(function Feed({
                   choices={choicesFor(item.post)}
                   photoRef={item.post.id === centeredId ? (el) => void (focusPhoto.current = el) : undefined}
                   showPage={item.post.id === centeredId && focus ? { page: focus.photo ?? 0, n: focus.n } : undefined}
-                  onPress={onTapPost ? (photo, page) => tapPost(item.post.id, photo, page) : undefined}
+                  onPress={
+                    paged
+                      ? (photo, page) => tapPaged(index, item.post.id, photo, page)
+                      : onTapPost
+                        ? (photo, page) => tapPost(item.post.id, photo, page)
+                        : undefined
+                  }
                   rest={index === stagedIndex ? rest : undefined}
                   onPhotoShown={(page, shown) => photoShown(`${item.post.id}-${page}`, shown)}
                 />
               </View>
-            </StagedRow>
-          )}
+            );
+            return (
+              <StagedRow rest={rest} side={stagedIndex < 0 ? 0 : Math.sign(index - stagedIndex)}>
+                {paged ? (
+                  <FocusRow id={item.post.id} middleOf={middleOf} scrollY={scrollY} clearMiddle={clearMiddle}>
+                    {body}
+                  </FocusRow>
+                ) : (
+                  body
+                )}
+              </StagedRow>
+            );
+          }}
+          // Paged, it comes to rest with a post in the middle, and a swipe only ever goes on to the next one.
+          snapToOffsets={snapOffsets}
+          disableIntervalMomentum={paged}
+          decelerationRate={paged ? 'fast' : 'normal'}
           scrollEnabled={!zooming}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={VIEWABILITY}
@@ -335,7 +468,13 @@ export const Feed = memo(function Feed({
             const jump = lastJump.current?.index === index ? lastJump.current : { index, viewPosition: 0, viewOffset: headerHeight };
             setTimeout(() => list.current?.scrollToIndex({ ...jump, animated: false }), 100);
           }}
-          contentContainerStyle={{ paddingTop: headerHeight, paddingBottom: insets.bottom + BOTTOM_SPACE + space[5] }}
+          contentContainerStyle={{
+            // Paged, the first and last can come to the middle too, with board above and below them.
+            paddingTop: paged ? Math.max(headerHeight, clearMiddle - PAGED_ENDS) : headerHeight,
+            paddingBottom: paged
+              ? Math.max(insets.bottom + BOTTOM_SPACE + space[5], viewHeight - clearMiddle - PAGED_ENDS)
+              : insets.bottom + BOTTOM_SPACE + space[5],
+          }}
           // What's on screen stays put as posts above it are drawn (until then their heights are only guessed), so a post
           // opened from the map doesn't shift once it's there.
           maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
@@ -349,6 +488,7 @@ export const Feed = memo(function Feed({
             </Text>
           }
         />
+        </PinchBackContext.Provider>
       </BlurTargetView>
 
       {/* Below the header, and clear of the + at the bottom. No date beside it: the header shows that. */}
@@ -364,6 +504,8 @@ export const Feed = memo(function Feed({
             // As the map's: dots for its handle, and the day at the top beside it while it's used.
             marks={scrollMarks}
             more={waiting}
+            // Paged, its dots stay close together (in the middle of the edge), rather than spread down all of it.
+            markSpacing={paged ? PAGED_DOT_SPACING : undefined}
             label={dateOf(parseDayKey(shownDay).getTime())}
             top={headerHeight - (topInset !== undefined ? GAP : 0) + BAR_DROP}
             bottom={insets.bottom + BAR_BOTTOM}
