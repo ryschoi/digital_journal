@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   ActionSheetIOS,
   Alert,
@@ -9,25 +9,24 @@ import {
   Platform,
   ScrollView,
   Text as RNText,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BoardHeader, useHeaderHeight } from "@/components/BoardHeader";
 import { ViewToggle } from "@/components/calendar/CalendarHeader";
-import {
-  CLUSTER_GROW,
-  clusterLike,
-  PostMap,
-  type MapSpot,
-} from "@/components/calendar/PhotoMap";
+import { PostMap, type PostMapHandle } from "@/components/calendar/PhotoMap";
 import { postsIn } from "@/components/collections/CollectionCover";
 import { CollectionInfo } from "@/components/collections/CollectionInfo";
 import {
   LinerNotes,
   type LinerNotesHandle,
 } from "@/components/collections/LinerNotes";
-import { Playback } from "@/components/collections/Playback";
+import {
+  FullPost,
+  type ScreenRect,
+} from "@/components/collections/FullPost";
 import { PostPicker } from "@/components/collections/PostPicker";
 import { CircleButton } from "@/components/feed/CircleButton";
 import { Icon } from "@/components/feed/Icon";
@@ -37,7 +36,7 @@ import {
   type PhotosView,
 } from "@/components/feed/MapFeed";
 import { PhotoZoomProvider } from "@/components/feed/PhotoZoom";
-import { framesOf, type Frame } from "@/posts/playback";
+import { usePostActions } from "@/components/feed/usePostActions";
 import { deleteCollection, setInCollection } from "@/posts/posts";
 import { forgetCollection, useJournal } from "@/posts/usePosts";
 import {
@@ -49,6 +48,8 @@ import { useTheme } from "@/theme/useTheme";
 
 /** How long after leaving a deleted collection's screen it's deleted: about as long as going back takes. */
 const DELETE_AFTER_MS = 400;
+/** How tall the liner notes' handle is above the bottom of the screen, which the map's buttons sit above (see LinerNotes). */
+const LINER_PEEK = 72;
 
 /** Takes a post out of a collection, once asked: holding it on the map. */
 function askToRemove(onRemove: () => void) {
@@ -75,8 +76,9 @@ function askToRemove(onRemove: () => void) {
  * A collection, the whole screen: its photos gathered in a round cluster on a map like the Posts page's, newest in the middle,
  * and its songs and notes in liner notes pulled up over the bottom of it, under a header with its name and a back arrow. As on
  * the Posts page (see MapFeed), the header's button switches the map to a feed of everything in it; tapping a post in the
- * feed goes back to it on the map. Tapping a photo on the map plays the collection back from there, over the map (see
- * Playback), and hands back to the map at the end. Without any photos
+ * feed goes back to it on the map. Tapping a photo on the map zooms in on it, the rest fading back around it; tap the ones
+ * faded around it, or off them, to go on to others, and tap the one zoomed in on to see its post in full (`opened`). The play
+ * button, bottom right, tours the photos oldest to newest from there, and nothing zooms back out by itself. Without any photos
  * there's no map, so its songs and notes are the screen itself, not a sheet; the sheet comes once a photo's added. Hold a
  * post on the map to take it out of the collection; + chooses posts to add, from all of them.
  */
@@ -158,32 +160,19 @@ export default function CollectionScreen() {
     else router.replace("/");
   };
 
-  // Playing it back over the map, from a photo tapped there (see Playback). What it plays is fixed as it starts, so posts
-  // added or taken out meanwhile don't pull it out from under itself.
-  const [playing, setPlaying] = useState<{
-    frames: Frame[];
-    spots: ReadonlyMap<string, MapSpot>;
-    start: number;
+  // The map's tour and zoom (see PostMapHandle): whether it's touring, and whether a photo's zoomed in on.
+  const map = useRef<PostMapHandle>(null);
+  const [touring, setTouring] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  // A photo's post shown in full, over everything, and which of its photos.
+  const [opened, setOpened] = useState<{
+    postId: string;
+    photo: number;
+    from: ScreenRect;
   } | null>(null);
-  const play = (postId: string, photo: number) => {
-    const frames = framesOf(shown);
-    const start = frames.findIndex((f) => f.key === `${postId}-${photo}`);
-    if (start < 0) return;
-    // Laid out exactly as the map lays them out: handed the same photos, newest first.
-    const items = shown.flatMap((p) =>
-      p.kind === "photo"
-        ? p.photos.map((ph, i) => ({
-            key: `${p.id}-${i}`,
-            postId: p.id,
-            createdAt: p.createdAt,
-            aspect: ph.width / ph.height,
-          }))
-        : [],
-    );
-    const spots = new Map(clusterLike(items).map((s) => [s.key, s]));
-    setPlaying({ frames, spots, start });
-  };
-  const stopPlaying = useCallback(() => setPlaying(null), []);
+  const openedPost = opened ? byId.get(opened.postId) : undefined;
+  const { choicesFor, sheets } = usePostActions({ posts, collections });
+  const { width } = useWindowDimensions();
 
   const onHold = (postId: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -230,9 +219,14 @@ export default function CollectionScreen() {
                   topInset={headerHeight}
                   onHold={onHold}
                   {...wiring}
-                  // A tap plays it back from that photo, rather than opening it in the feed (the header switches to that).
+                  // A tap zooms in on that photo, and another opens it in full (the header switches to the feed).
                   onOpenPost={undefined}
-                  onTapPhoto={play}
+                  ref={map}
+                  onTouring={setTouring}
+                  onFocus={setZoomed}
+                  onOpenFull={(postId, photo, from) =>
+                    setOpened({ postId, photo, from })
+                  }
                   // An empty collection is just empty board.
                   empty={collection ? "" : "This collection was deleted."}
                 />
@@ -265,6 +259,45 @@ export default function CollectionScreen() {
           )}
         </View>
 
+        {/* Bottom right, above the liner notes' handle (or, with no songs or notes, down where it would be): play the tour from
+            the photo zoomed in on (or the first), or stop it; and, zoomed in on one, back out to all of them. */}
+        {!loading && hasPhotos && view === "map" && !opened ? (
+          <Animated.View
+            entering={FadeIn.duration(200)}
+            exiting={FadeOut.duration(200)}
+            pointerEvents="box-none"
+            style={{
+              position: "absolute",
+              right: space[4],
+              bottom:
+                insets.bottom +
+                (songs.length > 0 || notes.length > 0 ? LINER_PEEK : 0) +
+                space[3],
+              gap: space[3],
+              alignItems: "center",
+            }}
+          >
+            {/* One at a time: zoomed in on a photo, the way back out; otherwise play (or, touring, pause). */}
+            {zoomed && !touring ? (
+              <CircleButton
+                systemImage="arrow.down.right.and.arrow.up.left"
+                materialIcon="zoom_out_map"
+                label="Zoom out"
+                onPress={() => map.current?.zoomOut()}
+              />
+            ) : (
+              <CircleButton
+                systemImage={touring ? "pause.fill" : "play.fill"}
+                materialIcon={touring ? "pause" : "play_arrow"}
+                label={touring ? "Pause" : "Play"}
+                onPress={() =>
+                  touring ? map.current?.pause() : map.current?.play()
+                }
+              />
+            )}
+          </Animated.View>
+        ) : null}
+
         {/* Only over the photos: it starts down, on them, and stays where it's left, whatever's added or taken out. */}
         {!loading && hasPhotos ? (
           <LinerNotes
@@ -274,7 +307,7 @@ export default function CollectionScreen() {
               askToRemove(() => void setInCollection(id, postId, false))
             }
             visible={
-              linerShown && focused && !picking && !playing && away === null
+              linerShown && focused && !picking && !opened && away === null
             }
             onDismiss={gone}
           />
@@ -363,24 +396,21 @@ export default function CollectionScreen() {
             }
           />
         </View>
-      </PhotoZoomProvider>
 
-      {/* Over all of it, the header too, fading in over the map and back out to it. */}
-      {playing ? (
-        <Animated.View
-          entering={FadeIn.duration(350)}
-          exiting={FadeOut.duration(500)}
-          style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-        >
-          <Playback
-            frames={playing.frames}
-            spots={playing.spots}
-            grow={CLUSTER_GROW}
-            start={playing.start}
-            onClose={stopPlaying}
+        {/* A photo's post in full, as it is in the feed (its song, details and caption; photos pinch to zoom), over all of it, the
+            header too, with its own way out. Its photo glides there from the map, and back (see FullPost). */}
+        {opened && openedPost ? (
+          <FullPost
+            post={openedPost}
+            photo={opened.photo}
+            from={opened.from}
+            width={width}
+            choices={choicesFor(openedPost)}
+            onClosed={() => setOpened(null)}
           />
-        </Animated.View>
-      ) : null}
+        ) : null}
+      </PhotoZoomProvider>
+      {sheets}
 
       {collection ? (
         <PostPicker

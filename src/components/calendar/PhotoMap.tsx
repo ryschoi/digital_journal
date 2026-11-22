@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import Svg, { Circle, ClipPath, Defs, G, Image as SvgImage, Path, Rect } from 'react-native-svg';
 import { Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 import { GestureDetector, useExclusiveGestures, useLongPressGesture, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
@@ -69,6 +69,43 @@ const TIGHT_CLUSTER = { ...CLUSTER, gap: 2, roomy: 3 };
 /** Each step out along the cluster's spiral: how much further from the middle, and how far round (the golden angle). */
 const SPIRAL_STEP = 6;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+/**
+ * The tour (see PostMapHandle): how wide each photo's drawn as it's visited (wide enough for its caption, see
+ * `CAPTION_FROM`), and never more than this much of the way to showing as its post; how long it glides from one to the next;
+ * how long it stays on each, and longer for each letter of its caption, up to a most; and how much further in it eases
+ * while it stays.
+ */
+const TOUR_WIDTH = 250;
+const TOUR_SHORT_OF_POST = 0.7;
+const TOUR_GLIDE_MS = 1400;
+const TOUR_LOOK_MS = 3500;
+const TOUR_READ_MS_PER_CHAR = 45;
+const TOUR_READ_MAX_MS = 6000;
+const TOUR_LINGER = 0.04;
+/**
+ * A photo tapped on a collection's map is zoomed in closer than the tour goes: about this wide, and this much of the way to
+ * showing as its post (never all the way, which would show it as its post, with its menu).
+ */
+const TAP_WIDTH = 320;
+const TAP_SHORT_OF_POST = 0.9;
+/** How much of the screen, from the left, a tap off the photos goes back rather than on. */
+const BACK_ZONE = 1 / 3;
+/** How long a tap takes to glide to a photo, easing out of where it was and into the photo, rather than snapping there. */
+const FOCUS_GLIDE_MS = 900;
+/** On a collection's map, a pinch that ends at less than this much of the zoom it began at goes back out to all of it. */
+const PINCH_OUT = 0.9;
+/** How much the photos around the one in focus still show, faded back (see Camera's `spotlight`), and how long they take to. */
+const FADED = 0.25;
+const FADE_MS = 700;
+
+/** Moving a map (see PostMap) from outside it. */
+export type PostMapHandle = {
+  /** Starts the tour, or carries it on from the photo it stopped at. */
+  play: () => void;
+  pause: () => void;
+  /** Backs out from a photo tapped to show as its post. */
+  zoomOut: () => void;
+};
 const EDGE_SCALE = 0.8;
 /** The least space between two photos, even both at their biggest; each photo adds up to `ROOMY` more of its own. */
 const GAP = 12;
@@ -406,20 +443,6 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
   return placed.map((p) => ({ ...p, y: -p.y }));
 }
 
-/** A photo laid out as on a map: its centre and size, in the map's own units. */
-export type MapSpot = { key: string; x: number; y: number; width: number; height: number };
-
-/** How much bigger a photo's drawn in the middle of a collection's (round) map, which its cluster keeps room for. */
-export const CLUSTER_GROW = CLUSTER.grow;
-/**
- * Lays photos out as a collection's map does (see `cluster`), for drawing them elsewhere: handed them newest first, as the map
- * is, each lands exactly where it does there.
- */
-export function clusterLike(items: { key: string; postId: string; createdAt: number; aspect: number }[]): MapSpot[] {
-  const asMap = items.map((i) => ({ ...i, day: dayKey(i.createdAt), look: { kind: 'note', text: '' } as const }));
-  return cluster(asMap).map(({ key, x, y, width, height }) => ({ key, x, y, width, height }));
-}
-
 /**
  * Lays the items out in a round cluster: the newest in the middle, each one after in the first free spot along a spiral
  * out from it, so they pack together in a rough circle, older ones further out. Spots are kept free for each at its
@@ -532,6 +555,8 @@ type Camera = {
    */
   stacked: SharedValue<number>;
   stackShift: SharedValue<number>;
+  /** The photo in focus, if one is (the tour's, or one tapped to show as its post); the others fade back around it. */
+  spotlight: SharedValue<string | null>;
 };
 
 
@@ -542,7 +567,22 @@ const showing = (photo: Geo, view: Camera) => {
 };
 
 /** A photo's date, and its caption if `withCaption`, laid out as in the feed (without ⋮), as wide as it's drawn and right under it, the same size however big it's drawn. */
-function MapCaption({ photo: full, view, middle, reach, withCaption }: { photo: Placed; view: Camera; middle: { x: number; y: number }; reach: number; withCaption: boolean }) {
+function MapCaption({
+  photo: full,
+  view,
+  middle,
+  reach,
+  withCaption,
+  fade,
+}: {
+  photo: Placed;
+  view: Camera;
+  middle: { x: number; y: number };
+  reach: number;
+  withCaption: boolean;
+  /** How much it shows while another photo's in focus, with its photo. */
+  fade: SharedValue<number>;
+}) {
   // Its worklets only get where it is (see Geo).
   const photo = useMemo(() => geoOf(full), [full]);
   // It fades in as it appears, and is hidden whenever the others are (opening a photo in the feed), even if it appears
@@ -560,7 +600,7 @@ function MapCaption({ photo: full, view, middle, reach, withCaption }: { photo: 
   });
   // With the others, even under the one on its own: only the photo itself moves alone. Not in the column, where they're
   // all as wide and the words beside them say when. Set on a view inside, as the fade out as it goes sets the outer one's.
-  const shows = useAnimatedStyle(() => ({ opacity: appear.value * view.others.value * (1 - view.stacked.value) }));
+  const shows = useAnimatedStyle(() => ({ opacity: appear.value * fade.value * view.others.value * (1 - view.stacked.value) }));
   return (
     <Animated.View pointerEvents="none" exiting={FadeOut.duration(150)} style={[style, { position: 'absolute', left: 0, top: 0 }]}>
       <Animated.View style={shows}>
@@ -624,11 +664,20 @@ const MapPhoto = memo(function MapPhoto({
       if (now !== before) runOnJS(setSharp)(now);
     },
   );
+  // Faded back while another photo's in focus, so the one being looked at stands out from the ones around it, which still
+  // show where it is among them.
+  const fade = useSharedValue(1);
+  useAnimatedReaction(
+    () => view.spotlight.value !== null && view.spotlight.value !== photo.key,
+    (now, before) => {
+      if (now !== before) fade.set(withTiming(now ? FADED : 1, { duration: FADE_MS }));
+    },
+  );
   const style = useAnimatedStyle(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
     const press = view.pressed.value === photo.key ? view.press.value : 1;
     return {
-      opacity: showing(photo, view),
+      opacity: showing(photo, view) * fade.value,
       transform: [{ translateX: x - photo.width / 2 }, { translateY: y - photo.height / 2 }, { scale: scale * press }],
     };
   });
@@ -670,7 +719,13 @@ const MapPhoto = memo(function MapPhoto({
         {full.look.kind === 'image' ? (
           // Clipped inside, rather than on the card itself, which would cut off its shadow.
           <Animated.View style={[StyleSheet.absoluteFill, corners, { overflow: 'hidden' }]}>
-            <Image source={{ uri: full.look.uri }} contentFit="cover" allowDownscaling={!sharp} transition={150} style={StyleSheet.absoluteFill} />
+            <Image
+              source={{ uri: full.look.uri }}
+              contentFit="cover"
+              allowDownscaling={!sharp}
+              transition={150}
+              style={StyleSheet.absoluteFill}
+            />
           </Animated.View>
         ) : full.look.kind === 'song' ? (
           <SongDisc uri={full.look.uri} size={photo.width} />
@@ -678,7 +733,7 @@ const MapPhoto = memo(function MapPhoto({
           <NoteCard text={full.look.text} width={photo.width} height={photo.height} />
         )}
       </Animated.View>
-      {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} /> : null}
+      {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} /> : null}
     </>
   );
 });
@@ -1148,7 +1203,10 @@ export function PostMap({
   onPlaced,
   loadingMore = false,
   waiting = 0,
-  onTapPhoto,
+  onTouring,
+  onFocus,
+  onOpenFull,
+  ref,
 }: {
   posts: Post[];
   everything?: boolean;
@@ -1176,8 +1234,17 @@ export function PostMap({
   onPlaced?: () => void;
   /** Whether older posts are still being read (on opening); it says so below the oldest photo. */
   loadingMore?: boolean;
-  /** Hears which photo was tapped (its post, and which of its photos), in place of zooming in on it or opening it. */
-  onTapPhoto?: (postId: string, photo: number) => void;
+  /** Hears the tour (see PostMapHandle) start or stop: stopped by `pause`, by touching the map, or by reaching the end. */
+  onTouring?: (touring: boolean) => void;
+  /** Hears a photo's been tapped to show as its post, and that it's been left again. */
+  onFocus?: (focused: boolean) => void;
+  /**
+   * Makes the map step through its photos (a collection's): a tap zooms in on a photo (the rest fade back around it), more taps
+   * go on to the photos faded around it or, off them, to the next (right of the screen) or last (left third), and a tap on the one
+   * zoomed in on hears this, with which of its photos and where it is on screen, to show its post in full. Nothing zooms back out by itself.
+   */
+  onOpenFull?: (postId: string, photo: number, from: { x: number; y: number; width: number; height: number }) => void;
+  ref?: Ref<PostMapHandle>;
   /** How many more entries are still being read meanwhile, for the scroll bar to have dots for them already. */
   waiting?: number;
 }) {
@@ -1219,9 +1286,15 @@ export function PostMap({
   const tapped = useSharedValue(false);
   const stacked = useSharedValue(0);
   const stackShift = useSharedValue(0);
+  // The tour (see PostMapHandle): whether it's going, and the photo it's at.
+  const touring = useSharedValue(false);
+  const tourKey = useSharedValue<string | null>(null);
+  // Only a collection's map fades back the photos around the one in focus.
+  const stepwise = onOpenFull !== undefined;
+  const spotlight = useDerivedValue(() => (!stepwise ? null : touring.value ? tourKey.value : (beforeTap.value?.on ?? null)));
   const view = useMemo(
-    () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift }),
-    [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift],
+    () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight }),
+    [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight],
   );
 
   // The photos on screen zoomed in at least as far as a tap takes them, which show as their posts do in the feed. They only
@@ -1259,7 +1332,6 @@ export function PostMap({
     setOpeningFrom({ key, n: startAt?.n ?? 0 });
     onOpenPost?.(postId, photoIndexOf(key, postId));
   };
-  const tapPhoto = (key: string, postId: string) => onTapPhoto?.(postId, photoIndexOf(key, postId));
   // Aside for the scroll bar: zoomed in on a photo, or opening or closing one.
   const aside = useDerivedValue(() => beforeTap.value ?? opening.value ?? closing.value);
 
@@ -1389,7 +1461,7 @@ export function PostMap({
     const rightmost = -extent.left + SIDE_SPACE / z - middle.x / z;
     const centred = (min: number, max: number) => [(min + max) / 2, (min + max) / 2] as [number, number];
     const across = leftmost <= rightmost ? ([leftmost, rightmost] as [number, number]) : centred(leftmost, rightmost);
-    return {
+    const bounds = {
       // Lined up in the column, it doesn't move sideways at all: it narrows to where the column sits (0) as they line up.
       x: t > 0 ? ([across[0] * (1 - t), across[1] * (1 - t)] as [number, number]) : across,
       y: fits(z, t)
@@ -1399,6 +1471,11 @@ export function PostMap({
             ([-extent.bottom - SIDE_SPACE / z + span / 2 / z, -extent.top + SIDE_SPACE / z - span / 2 / z] as [number, number])
           : ([Math.min(-top, -bottom), Math.max(-top, -bottom)] as [number, number]),
     };
+    if (!stepwise) return bounds;
+    // A collection's map goes at least far enough to put any of its photos in the middle, so one zoomed in on, even right at
+    // the edge, is always there, all of it on screen.
+    const wider = (b: [number, number], min: number, max: number) => [Math.min(b[0], min), Math.max(b[1], max)] as [number, number];
+    return { x: wider(bounds.x, -extent.right, -extent.left), y: wider(bounds.y, -extent.bottom, -extent.top) };
   };
   const clamp = (v: number, [min, max]: [number, number]) => {
     'worklet';
@@ -1428,6 +1505,105 @@ export function PostMap({
     // Once, when it's first laid out on screen, and again if its posts change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [round, size !== null, placed]);
+
+  // The tour (see PostMapHandle): the camera goes to each photo in turn, oldest first, close enough in for its date and
+  // caption to show under it but not so close it shows as its post, with the ones around it still in view. It glides there,
+  // then eases in a little further while it stays, for longer the more there is to read. Touching the map stops it where it
+  // is, still zoomed in on that photo (as if it were tapped); playing again carries on from there, or from the start if it was
+  // the last. At the end it stays on the last photo; it never pulls back out by itself.
+  const tour = useRef<{ timer?: ReturnType<typeof setTimeout> }>({});
+  useEffect(() => () => clearTimeout(tour.current.timer), []);
+  // Where the map was when the tour started, which zooming back out from it goes to.
+  const tourBase = useSharedValue<{ x: number; y: number; zoom: number } | null>(null);
+  // Oldest first, and a post's photos first to last.
+  const tourOrder = useMemo(
+    () => [...onMap].sort((a, b) => a.createdAt - b.createdAt || photoIndexOf(a.key, a.postId) - photoIndexOf(b.key, b.postId)),
+    [onMap],
+  );
+  const tourGeo = useMemo(() => tourOrder.map(geoOf), [tourOrder]);
+  // How far in a photo is zoomed in on, by the tour, or (closer) by a tap.
+  const focusZoom = (p: Geo, tapped = false) => {
+    'worklet';
+    const wide = tapped ? TAP_WIDTH : TOUR_WIDTH;
+    const short = tapped ? TAP_SHORT_OF_POST : TOUR_SHORT_OF_POST;
+    return Math.min(MAX_ZOOM, wide / (p.width * grow), (p.postZoom ?? MAX_ZOOM) * short);
+  };
+  const heardTouring = useRef(onTouring);
+  useLayoutEffect(() => {
+    heardTouring.current = onTouring;
+  });
+  const endTour = useCallback(() => {
+    clearTimeout(tour.current.timer);
+    heardTouring.current?.(false);
+  }, []);
+  // The tour stops where it is, zoomed in on the photo it's at.
+  const settleTour = () => {
+    'worklet';
+    touring.set(false);
+    cancelAnimation(x);
+    cancelAnimation(y);
+    cancelAnimation(zoom);
+    const from = tourBase.value;
+    if (from && tourKey.value) beforeTap.set({ ...from, moved: false, on: tourKey.value });
+  };
+  const visit = (i: number) => {
+    const p = tourOrder[i];
+    if (!p) {
+      // Done: it stays on the last photo.
+      settleTour();
+      return endTour();
+    }
+    tourKey.set(p.key);
+    const glide = { duration: TOUR_GLIDE_MS, easing: Easing.inOut(Easing.cubic) };
+    const to = focusZoom(geoOf(p));
+    const stay = TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, (p.note?.trim().length ?? 0) * TOUR_READ_MS_PER_CHAR);
+    x.set(withTiming(clampX(-p.x, to), glide));
+    y.set(withTiming(clampY(-p.y, to), glide));
+    zoom.set(withSequence(withTiming(to, glide), withTiming(to * (1 + TOUR_LINGER), { duration: stay, easing: Easing.linear })));
+    void Haptics.selectionAsync();
+    tour.current.timer = setTimeout(() => visit(i + 1), TOUR_GLIDE_MS + stay);
+  };
+  // Back out from a photo zoomed in on: to where the map was, or, if it's been dragged since, just to the zoom it was at.
+  const zoomOut = () => {
+    const back = beforeTap.value;
+    if (!back) return;
+    beforeTap.set(null);
+    cancelAnimation(x);
+    cancelAnimation(y);
+    cancelAnimation(zoom);
+    const glide = { duration: 350 };
+    zoom.set(withTiming(back.zoom, glide));
+    x.set(withTiming(clampX(back.moved ? x.value : back.x, back.zoom), glide));
+    y.set(withTiming(clampY(back.moved ? y.value : back.y, back.zoom), glide));
+  };
+  useImperativeHandle(ref, () => ({
+    play: () => {
+      if (tourOrder.length === 0 || touring.value) return;
+      const back = beforeTap.value;
+      const at = back ? tourOrder.findIndex((p) => p.key === back.on) : -1;
+      tourBase.set(back ? { x: back.x, y: back.y, zoom: back.zoom } : { x: x.value, y: y.value, zoom: zoom.value });
+      beforeTap.set(null);
+      cancelAnimation(x);
+      cancelAnimation(y);
+      cancelAnimation(zoom);
+      touring.set(true);
+      heardTouring.current?.(true);
+      visit(at >= 0 && at < tourOrder.length - 1 ? at : 0);
+    },
+    pause: () => {
+      if (!touring.value) return;
+      settleTour();
+      endTour();
+    },
+    zoomOut,
+  }));
+  // Whether a photo's been tapped to show as its post.
+  useAnimatedReaction(
+    () => beforeTap.value !== null,
+    (now, before) => {
+      if (onFocus && now !== (before ?? false)) runOnJS(onFocus)(now);
+    },
+  );
 
   // A timeline opens with the newest photo at the top of the screen, just under the header (it can still be pulled down to
   // the middle).
@@ -1539,9 +1715,26 @@ export function PostMap({
       if (now !== before) runOnJS(setSideways)(now);
     },
   );
+  // A touch on the map takes it over from the tour.
+  const takeOver = () => {
+    'worklet';
+    if (!touring.value) return;
+    // Stopped here, at once, so whatever the touch does next (a tap's glide) isn't then stopped too.
+    settleTour();
+    runOnJS(endTour)();
+  };
   const dragBegin = () => {
     'worklet';
-    // Catch the map mid-glide.
+    takeOver();
+    // Catch the map mid-glide. On a collection's map, not until it's really a drag: a tap there glides on to another photo,
+    // and stopping the glide it's in the middle of as the finger goes down would leave it caught part way, twitching.
+    if (stepwise) return;
+    cancelAnimation(x);
+    cancelAnimation(y);
+  };
+  const dragActivate = () => {
+    'worklet';
+    if (!stepwise) return;
     cancelAnimation(x);
     cancelAnimation(y);
   };
@@ -1564,6 +1757,7 @@ export function PostMap({
     activeOffsetY: [-10, 10],
     failOffsetX: [-10, 10],
     onBegin: dragBegin,
+    onActivate: dragActivate,
     onUpdate: dragUpdate,
     onDeactivate: dragEnd,
   });
@@ -1572,17 +1766,22 @@ export function PostMap({
     enabled: sideways && !stackMode,
     block: pagerGesture ?? undefined,
     onBegin: dragBegin,
+    onActivate: dragActivate,
     onUpdate: dragUpdate,
     onDeactivate: dragEnd,
   });
 
+  // How far in it was as a pinch began, to tell a pinch out from a pinch in.
+  const pinchFrom = useSharedValue(1);
   const pinch = usePinchGesture({
     // Lined up in a column, it's only scrolled.
     enabled: !stackMode,
     block: pagerGesture ?? undefined,
     onBegin: () => {
       'worklet';
+      takeOver();
       cancelAnimation(zoom);
+      pinchFrom.set(zoom.value);
       beforeTap.set(null);
     },
     onUpdate: (e) => {
@@ -1601,6 +1800,15 @@ export function PostMap({
     onDeactivate: () => {
       'worklet';
       const settle = { duration: 250 };
+      // A collection's map, pinched out from further in than it opens: back out to all of it, as it opens, gliding as a tap
+      // does to a photo.
+      if (stepwise && pinchFrom.value > fitAcross * 1.05 && zoom.value < pinchFrom.value * PINCH_OUT) {
+        const glide = { duration: FOCUS_GLIDE_MS, easing: Easing.inOut(Easing.cubic) };
+        zoom.set(withTiming(fitAcross, glide));
+        x.set(withTiming(whole.x, glide));
+        y.set(withTiming(whole.y, glide));
+        return;
+      }
       // Near the furthest out, settle on the whole map, centred.
       if (zoom.value < minZoom * 1.1) {
         zoom.set(withTiming(minZoom, settle));
@@ -1642,11 +1850,29 @@ export function PostMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openTo, openingKey]);
 
+  const openFull = (key: string, postId: string, from: { x: number; y: number; width: number; height: number }) =>
+    onOpenFull?.(postId, photoIndexOf(key, postId), from);
+  // Zooms in on a photo, in the middle, still going back, in the end, to where the map was before the first.
+  const focusOn = (p: Geo) => {
+    'worklet';
+    const to = focusZoom(p, true);
+    const back = beforeTap.value;
+    beforeTap.set(back ? { ...back, on: p.key } : { x: x.value, y: y.value, zoom: zoom.value, moved: false, on: p.key });
+    cancelAnimation(x);
+    cancelAnimation(y);
+    cancelAnimation(zoom);
+    const glide = { duration: FOCUS_GLIDE_MS, easing: Easing.inOut(Easing.cubic) };
+    zoom.set(withTiming(to, glide));
+    x.set(withTiming(clampX(-p.x, to), glide));
+    y.set(withTiming(clampY(-p.y, to), glide));
+  };
+
   const tap = useTapGesture({
     // A finger resting on a photo still taps it.
     maxDuration: 1500,
     onBegin: (e) => {
       'worklet';
+      takeOver();
       tapped.set(false);
       const hit = onMapGeo.find((p) => {
         const d = drawn(p, view, middle, reach);
@@ -1673,9 +1899,27 @@ export function PostMap({
         const d = drawn(p, view, middle, reach);
         return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
       });
-      // Handed off instead (a collection's map plays back from it), rather than zoomed in on or opened.
-      if (hit && onTapPhoto) {
-        runOnJS(tapPhoto)(hit.key, hit.postId);
+      // A collection's map steps through its photos: a photo glides into focus, and so does one faded around it, tapped; the
+      // one in focus, tapped, opens in full. Off the photos, once one's in focus, the right of the screen goes on to the next
+      // (oldest to newest) and the left third back to the last, round from the newest to the oldest and back, so a tap always
+      // goes somewhere.
+      if (stepwise) {
+        const now = beforeTap.value;
+        if (!hit) {
+          const n = tourGeo.length;
+          if (!now || n < 2) return;
+          const at = tourGeo.findIndex((g) => g.key === now.on);
+          const step = e.x < middle.x * 2 * BACK_ZONE ? -1 : 1;
+          focusOn(tourGeo[at < 0 ? 0 : (at + step + n) % n]);
+          return;
+        }
+        if (now?.on === hit.key) {
+          // Where it's drawn on screen, for what opens it to glide it from there.
+          const d = drawn(hit, view, middle, reach);
+          const w = hit.width * d.scale;
+          const h = hit.height * d.scale;
+          runOnJS(openFull)(hit.key, hit.postId, { x: d.x - w / 2, y: d.y - h / 2, width: w, height: h });
+        } else focusOn(hit);
         return;
       }
       // After a tap zoomed in, tapping that photo again or off the photos zooms back out: to where the map was, or, if it's been
@@ -1909,8 +2153,9 @@ export function PostMap({
           : null}
 
         {/* Out of the map's reach, so a sideways swipe that starts along the top, below the scroll bar, or (while zoomed in, when
-            the map drags sideways too) at either side turns the page. */}
-        {size && placed.length > 0 ? (
+            the map drags sideways too) at either side turns the page. Only in pages (not a collection's screen), as they'd
+            otherwise just keep taps there from the map. */}
+        {size && placed.length > 0 && pagerGesture ? (
           <>
             <PageSwipe style={{ position: 'absolute', left: 0, right: 0, top: 0, height: TOP_EDGE }} />
             <PageSwipe style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: insets.bottom + BOTTOM_SPACE + SWIPE_ROOM }} />
