@@ -4,6 +4,7 @@ import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler'
 import Animated, { runOnJS, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 
 import { useHeaderHeight } from '@/components/BoardHeader';
+import { LaunchScreen } from '@/components/LaunchScreen';
 import { CalendarHeader } from '@/components/calendar/CalendarHeader';
 import type { Month } from '@/components/calendar/MonthView';
 import { PhotoMap } from '@/components/calendar/PhotoMap';
@@ -50,6 +51,13 @@ const PAGES = 3;
  * are, so there's nothing to go back to.
  */
 export function Home() {
+  const { loading, loadingMore } = useJournal();
+  // The launch screen stays up until the whole journal's been read (not just the newest posts that come first), rather than
+  // the pages filling in behind it.
+  return loading || loadingMore ? <LaunchScreen /> : <HomePages />;
+}
+
+function HomePages() {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const headerHeight = useHeaderHeight();

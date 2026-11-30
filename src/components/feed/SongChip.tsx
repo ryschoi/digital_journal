@@ -17,7 +17,7 @@ export const CHIP_HEIGHT = THUMB + 8 * 2;
 const NOW_PLAYING_EVERY_MS = 1_000;
 
 /** A song's cover, small enough to sit in a line of text. */
-function TinyCover({ song }: { song: SongInfo }) {
+export function TinyCover({ song }: { song: SongInfo }) {
   const { colors } = useTheme();
   return (
     <View style={{ width: THUMB, height: THUMB, borderRadius: 6, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.widgetFill }}>

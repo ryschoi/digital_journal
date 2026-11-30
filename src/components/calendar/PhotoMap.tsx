@@ -16,6 +16,7 @@ import Animated, {
   useSharedValue,
   withDecay,
   withDelay,
+  withRepeat,
   withSequence,
   withTiming,
   FadeIn,
@@ -43,6 +44,8 @@ import { dateOf } from './Scrubber';
 import { CIRCLE, Fan, NEW_POST_GAP, type FanOption } from '@/components/feed/AddFan';
 import { GlassButton } from '@/components/feed/Glass';
 import { Icon } from '@/components/feed/Icon';
+import { CHIP_HEIGHT, THUMB } from '@/components/feed/SongChip';
+import type { SongInfo } from '@/posts/song';
 import { useHomeLock } from '@/components/home/Home';
 import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
@@ -165,7 +168,11 @@ const CAPTION_LINES = 3;
 const DATE_ROOM = 16 + 14;
 
 /** What's drawn for an item on the map: a picture (a photo, or a song's cover), or a note's words on a card. */
-type Look = { kind: 'image'; uri: string } | { kind: 'note'; text: string } | { kind: 'song'; uri?: string; title: string };
+type Look =
+  | { kind: 'image'; uri: string }
+  | { kind: 'note'; text: string }
+  | { kind: 'song'; uri?: string; title: string }
+  | { kind: 'chip'; song: SongInfo };
 /** A photo posted (or, showing every kind, a song's cover or a note), and the words shown under it. */
 type MapItem = {
   key: string;
@@ -176,6 +183,19 @@ type MapItem = {
   aspect: number;
   note?: string;
 };
+/** A song chip on the map is laid out this wide, then shrunk or grown to its size, so its title is cut off at the same place at any size. */
+const CHIP_WIDTH = 195;
+
+/** How wide it is on the map: near its own size, so its title stays sharp and readable (photos are 60-100). */
+const CHIP_MAP_WIDTH = 97;
+const CHIP_ASPECT = CHIP_WIDTH / CHIP_HEIGHT;
+/** How wide its title's space is, at the chip's natural size: its width less the padding, cover and gap. */
+const CHIP_TITLE_ROOM = CHIP_WIDTH - (10 * 2 + THUMB + 6);
+/** A longer title slides along (see MapChip): how long it takes per px it has to go, and how long it rests before each go. */
+const CHIP_SLIDE_MS_PER_PX = 30;
+/** The space between the end of a title and its start coming round again. */
+const CHIP_SLIDE_GAP = 24;
+const CHIP_SLIDE_PAUSE_MS = 1200;
 /** A song's disc: the hole through it, and its edges, as parts of its width. */
 const DISC_HOLE = 0.1;
 const DISC_EDGE = 0.012;
@@ -190,13 +210,15 @@ const NOTE_ASPECT = 4 / 5;
  * What goes on the map from `posts` (newest first): every photo; with `everything`, a song's cover (a song without one
  * shows its title on a card) and a note's words too.
  */
-function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => boolean): MapItem[] {
+function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => boolean, songs = false): MapItem[] {
   return posts.flatMap((p): MapItem[] => {
     const base = { postId: p.id, day: dayKey(p.createdAt), createdAt: p.createdAt };
     if (p.kind === 'photo')
       return p.photos.flatMap((photo, i): MapItem[] =>
         keep && !keep(photo) ? [] : [{ ...base, key: `${p.id}-${i}`, note: p.note, look: { kind: 'image', uri: photoUri(photo) }, aspect: photo.width / photo.height }],
       );
+    // Just the songs, as chips (the song chip's design), when the photos are on the map on their own.
+    if (!everything && songs && !keep) return p.kind === 'song' ? [{ ...base, key: p.id, note: p.note, look: { kind: 'chip', song: p.song }, aspect: CHIP_ASPECT }] : [];
     if (!everything) return [];
     if (p.kind === 'song') {
       const title = [p.song.title, p.song.artist].filter(Boolean).join(' · ');
@@ -403,8 +425,9 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
   photos.forEach((photo, i) => {
     const own = random(hash(photo.key));
     const long = SMALLEST + own() * (LARGEST - SMALLEST);
-    const width = photo.aspect >= 1 ? long : long * photo.aspect;
-    const height = photo.aspect >= 1 ? long / photo.aspect : long;
+    const chip = photo.look.kind === 'chip';
+    const width = chip ? CHIP_MAP_WIDTH : photo.aspect >= 1 ? long : long * photo.aspect;
+    const height = chip ? CHIP_MAP_WIDTH / CHIP_ASPECT : photo.aspect >= 1 ? long / photo.aspect : long;
     const room = spacing.gap + own() * spacing.roomy;
 
     const free = (x: number, y: number) =>
@@ -469,8 +492,9 @@ function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] 
   items.forEach((item) => {
     const own = random(hash(item.key));
     const long = SMALLEST + own() * (LARGEST - SMALLEST);
-    const width = item.aspect >= 1 ? long : long * item.aspect;
-    const height = item.aspect >= 1 ? long / item.aspect : long;
+    const chip = item.look.kind === 'chip';
+    const width = chip ? CHIP_MAP_WIDTH : item.aspect >= 1 ? long : long * item.aspect;
+    const height = chip ? CHIP_MAP_WIDTH / CHIP_ASPECT : item.aspect >= 1 ? long / item.aspect : long;
     const room = spacing.gap + own() * spacing.roomy;
     const free = (x: number, y: number) =>
       placed.every(
@@ -725,6 +749,13 @@ const MapPhoto = memo(function MapPhoto({
       if (now !== before) runOnJS(setShows)(now);
     },
   );
+  if (full.look.kind === 'chip')
+    return (
+      <>
+        <MapChip item={full as ChipItem} view={view} middle={middle} reach={reach} fade={fade} />
+        {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} /> : null}
+      </>
+    );
   return (
     <>
       <Animated.View
@@ -879,6 +910,105 @@ const SongDisc = memo(function SongDisc({ uri, size }: { uri?: string; size: num
     </Svg>
   );
 });
+
+/**
+ * A song as the song chip (a pill: its cover, then its name), drawn at exactly the size it is on screen: its width, height,
+ * cover, text and corners are each resized by the map's zoom, never scaled up or down as a picture would be, which blurs it
+ * (as it does anything inside the card a photo sits on). Beside its photo's card, as MapCaption is, rather than in it.
+ */
+type ChipItem = Placed & { look: { kind: 'chip'; song: SongInfo } };
+function MapChip({ item, view, middle, reach, fade }: { item: ChipItem; view: Camera; middle: { x: number; y: number }; reach: number; fade: SharedValue<number> }) {
+  const { colors, type, shadow } = useTheme();
+  const photo = useMemo(() => geoOf(item), [item]);
+  const song = item.look.song;
+  // How much bigger than its natural size (laid out at CHIP_WIDTH) it's drawn.
+  const k = (s: number) => {
+    'worklet';
+    return (photo.width * s) / CHIP_WIDTH;
+  };
+  const box = useAnimatedStyle(() => {
+    const { x, y, scale } = drawn(photo, view, middle, reach);
+    const press = view.pressed.value === photo.key ? view.press.value : 1;
+    const s = scale * press;
+    return {
+      opacity: showing(photo, view) * fade.value,
+      width: photo.width * s,
+      height: photo.height * s,
+      borderRadius: (photo.height * s) / 2,
+      paddingHorizontal: 10 * k(s),
+      transform: [{ translateX: x - (photo.width * s) / 2 }, { translateY: y - (photo.height * s) / 2 }],
+    };
+  });
+  const cover = useAnimatedStyle(() => {
+    const s = drawn(photo, view, middle, reach).scale;
+    return { width: THUMB * k(s), height: THUMB * k(s), borderRadius: 6 * k(s), marginRight: 6 * k(s) };
+  });
+  // A title too long for the chip slides along it to the end and back, as a song's name does in Spotify. Its natural width is
+  // measured once, from an unseen copy; the slide's length follows from how much of it is out of sight at the size drawn.
+  const [natural, setNatural] = useState(0);
+  const naturalSV = useSharedValue(0);
+  const slide = useSharedValue(0);
+  useEffect(() => {
+    naturalSV.set(natural);
+    cancelAnimation(slide);
+    slide.set(0);
+    if (natural - CHIP_TITLE_ROOM <= 0) return;
+    // One way only: it goes its own length and the gap on, by when a second copy (after the gap) is where it started.
+    const run = { duration: (natural + CHIP_SLIDE_GAP) * CHIP_SLIDE_MS_PER_PX, easing: Easing.linear };
+    slide.set(withRepeat(withSequence(withDelay(CHIP_SLIDE_PAUSE_MS, withTiming(1, run)), withTiming(0, { duration: 0 })), -1));
+    return () => cancelAnimation(slide);
+  }, [natural, naturalSV, slide]);
+  const title = useAnimatedStyle(() => {
+    const s = drawn(photo, view, middle, reach).scale;
+    return { height: THUMB * k(s), flex: 1 };
+  });
+  const text = useAnimatedStyle(() => {
+    const s = drawn(photo, view, middle, reach).scale;
+    const width = naturalSV.value * k(s);
+    return {
+      fontSize: 13 * k(s),
+      lineHeight: THUMB * k(s),
+      width: width > 0 ? width : 1000,
+      transform: [{ translateX: -slide.value * (width + CHIP_SLIDE_GAP * k(s)) }],
+    };
+  });
+  // The second copy, one title and gap after the first, which comes round to where the first started.
+  const again = useAnimatedStyle(() => {
+    const s = drawn(photo, view, middle, reach).scale;
+    const width = naturalSV.value * k(s);
+    return { left: width + CHIP_SLIDE_GAP * k(s) };
+  });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        box,
+        { position: 'absolute', left: 0, top: 0, flexDirection: 'row', alignItems: 'center', borderCurve: 'continuous', backgroundColor: colors.widgetFill, boxShadow: shadow.high },
+      ]}
+    >
+      <Animated.View style={[cover, { overflow: 'hidden', borderCurve: 'continuous', backgroundColor: colors.widgetFill }]}>
+        {song.artworkUrl ? <Image source={{ uri: song.artworkUrl }} contentFit="cover" allowDownscaling={false} style={StyleSheet.absoluteFill} /> : null}
+      </Animated.View>
+      <Animated.View style={[title, { overflow: 'hidden' }]}>
+        <Animated.Text numberOfLines={1} style={[type.widgetText, text, { position: 'absolute', left: 0, top: 0, color: colors.onBoard }]}>
+          {song.title}
+        </Animated.Text>
+        {natural > CHIP_TITLE_ROOM ? (
+          <Animated.Text numberOfLines={1} style={[type.widgetText, text, again, { position: 'absolute', top: 0, color: colors.onBoard }]}>
+            {song.title}
+          </Animated.Text>
+        ) : null}
+      </Animated.View>
+      {/* The title unseen at its natural size, to measure how wide it is. */}
+      <RNText
+        onTextLayout={(e) => setNatural(Math.ceil(e.nativeEvent.lines[0]?.width ?? 0))}
+        style={[type.widgetText, { position: 'absolute', opacity: 0, width: 2000, left: 0, top: 0 }]}
+      >
+        {song.title}
+      </RNText>
+    </Animated.View>
+  );
+}
 
 /** A note's words on a card the size of a photo, laid out at `NOTE_WIDTH` and shrunk to fit, so they wrap the same at any size. */
 function NoteCard({ text, width, height }: { text: string; width: number; height: number }) {
@@ -1063,6 +1193,7 @@ export const PhotoMap = memo(function PhotoMap({
         key={hue ?? 'all'}
         posts={posts}
         keep={keep}
+        songs
         topInset={topInset}
         choicesFor={choicesFor}
         onOpenPost={onOpenPost}
@@ -1233,6 +1364,7 @@ const songWords = (song: { title: string; artist?: string }) => [song.title, son
 export function PostMap({
   posts,
   everything = false,
+  songs = false,
   empty,
   onHold,
   scrollBar = true,
@@ -1254,6 +1386,8 @@ export function PostMap({
 }: {
   posts: Post[];
   everything?: boolean;
+  /** Song posts too, each as a song chip among the photos (`everything` draws them as discs, with the notes). */
+  songs?: boolean;
   /** Which photos to show, if not all of them. */
   keep?: (photo: Photo) => boolean;
   /** A round cluster with the newest in the middle (see `cluster`), rather than a timeline top to bottom; `tight` packs it closer. */
@@ -1301,16 +1435,17 @@ export function PostMap({
   // `posts` is newest first.
   // Only some of the photos showing, they're drawn closer together.
   const placed = useMemo(() => {
-    const items = itemsOf(posts, everything, keep);
+    const items = itemsOf(posts, everything, keep, songs);
     return round ? cluster(items, round === 'tight' ? TIGHT_CLUSTER : CLUSTER) : scatter(items, keep ? TIGHT_SPACING : ROOMY_SPACING);
-  }, [posts, everything, round, keep]);
+  }, [posts, everything, round, keep, songs]);
   const grow = round ? CLUSTER.grow : MIDDLE_SCALE;
   // The edges of every photo at its biggest, in the map's own units.
   const extent = useMemo(() => {
     const half = (p: Placed) => ({ w: (p.width * grow) / 2, h: (p.height * grow) / 2 + DATE_ROOM });
     return {
-      left: Math.min(0, ...placed.map((p) => p.x - half(p).w)),
-      right: Math.max(0, ...placed.map((p) => p.x + half(p).w)),
+      // Sideways, a song chip doesn't count: they stay within where the photos reach.
+      left: Math.min(0, ...placed.filter((p) => p.look.kind !== 'chip').map((p) => p.x - half(p).w)),
+      right: Math.max(0, ...placed.filter((p) => p.look.kind !== 'chip').map((p) => p.x + half(p).w)),
       top: Math.min(0, ...placed.map((p) => p.y - half(p).h)),
       bottom: Math.max(0, ...placed.map((p) => p.y + half(p).h)),
     };

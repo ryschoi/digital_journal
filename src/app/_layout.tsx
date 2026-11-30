@@ -5,11 +5,11 @@ import '../../styles/global.css';
 import { SplashScreen, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { ActivityIndicator, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AuthProvider, useAuth } from '@/auth/AuthProvider';
+import { LaunchScreen } from '@/components/LaunchScreen';
 import { useAppFonts } from '@/theme/fonts';
 import { useTheme } from '@/theme/useTheme';
 
@@ -19,12 +19,9 @@ function RootNavigator() {
   const { status } = useAuth();
   const { colors } = useTheme();
 
+  // Same picture, size and colour as the native launch screen, so the hand-off is seamless.
   if (status === 'loading') {
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
-        <ActivityIndicator color={colors.primary} />
-      </View>
-    );
+    return <LaunchScreen />;
   }
 
   // Each route group is only reachable in its matching auth state. When the
