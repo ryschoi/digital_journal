@@ -183,6 +183,13 @@ export function MapFeed({
     const post = posts.find((p) => p.id === id);
     if (!post || opening || closing) return;
     setFeedBuilt(true);
+    // A song or a note has no photo to glide to its place in the feed: the feed just fades in, scrolled to it, as it does from the header's button.
+    if (post.kind !== 'photo') {
+      setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo, n: (f?.n ?? 0) + 1 }));
+      setView('feed');
+      lift('feed');
+      return;
+    }
     hideNow(feedLook);
     cancelAnimation(around);
     around.set(0);

@@ -201,10 +201,16 @@ const DISC_HOLE = 0.1;
 const DISC_EDGE = 0.012;
 /** Room round a disc's canvas, so nothing at its edge is cut off. */
 const DISC_BLEED = 2;
-/** A note's card is laid out this wide, then shrunk or grown to its size on the map, so its words wrap the same at any size. */
+/** A note is laid out this wide for its words to wrap the same at any size, then drawn as big as it is on the map. */
 const NOTE_WIDTH = 220;
-/** A note's card, tall as a photo's 4:5. */
-const NOTE_ASPECT = 4 / 5;
+/** On the map, a note's words are cut off after this many lines, and it's only as tall as the lines it takes (about this many characters to a line). */
+const NOTE_LINES = 4;
+const NOTE_LINE_HEIGHT = 20;
+const NOTE_PER_LINE = 28;
+const noteAspect = (text: string) => {
+  const lines = text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / NOTE_PER_LINE)), 0);
+  return NOTE_WIDTH / (Math.min(NOTE_LINES, lines) * NOTE_LINE_HEIGHT);
+};
 
 /**
  * What goes on the map from `posts` (newest first): every photo; with `everything`, a song's cover (a song without one
@@ -218,7 +224,10 @@ function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => bo
         keep && !keep(photo) ? [] : [{ ...base, key: `${p.id}-${i}`, note: p.note, look: { kind: 'image', uri: photoUri(photo) }, aspect: photo.width / photo.height }],
       );
     // Just the songs, as chips (the song chip's design), when the photos are on the map on their own.
-    if (!everything && songs && !keep) return p.kind === 'song' ? [{ ...base, key: p.id, note: p.note, look: { kind: 'chip', song: p.song }, aspect: CHIP_ASPECT }] : [];
+    if (!everything && songs && !keep) {
+      if (p.kind === 'song') return [{ ...base, key: p.id, note: p.note, look: { kind: 'chip', song: p.song }, aspect: CHIP_ASPECT }];
+      return p.kind === 'note' ? [{ ...base, key: p.id, look: { kind: 'note', text: textOf(p).trim() }, aspect: noteAspect(textOf(p).trim()) }] : [];
+    }
     if (!everything) return [];
     if (p.kind === 'song') {
       const title = [p.song.title, p.song.artist].filter(Boolean).join(' · ');
@@ -229,7 +238,7 @@ function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => bo
           : { ...base, key: p.id, note: p.note, look: { kind: 'song', title }, aspect: 1 },
       ];
     }
-    return [{ ...base, key: p.id, look: { kind: 'note', text: textOf(p) }, aspect: NOTE_ASPECT }];
+    return [{ ...base, key: p.id, look: { kind: 'note', text: textOf(p).trim() }, aspect: noteAspect(textOf(p).trim()) }];
   });
 }
 /**
@@ -749,10 +758,14 @@ const MapPhoto = memo(function MapPhoto({
       if (now !== before) runOnJS(setShows)(now);
     },
   );
-  if (full.look.kind === 'chip')
+  if (full.look.kind === 'chip' || full.look.kind === 'note')
     return (
       <>
-        <MapChip item={full as ChipItem} view={view} middle={middle} reach={reach} fade={fade} />
+        {full.look.kind === 'chip' ? (
+          <MapChip item={full as ChipItem} view={view} middle={middle} reach={reach} fade={fade} />
+        ) : (
+          <MapNote item={full as NoteItem} view={view} middle={middle} reach={reach} fade={fade} />
+        )}
         {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} /> : null}
       </>
     );
@@ -788,9 +801,7 @@ const MapPhoto = memo(function MapPhoto({
           </Animated.View>
         ) : full.look.kind === 'song' ? (
           <SongDisc uri={full.look.uri} size={photo.width} />
-        ) : (
-          <NoteCard text={full.look.text} width={photo.width} height={photo.height} />
-        )}
+        ) : null}
       </Animated.View>
       {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} /> : null}
     </>
@@ -968,7 +979,8 @@ function MapChip({ item, view, middle, reach, fade }: { item: ChipItem; view: Ca
     return {
       fontSize: 13 * k(s),
       lineHeight: THUMB * k(s),
-      width: width > 0 ? width : 1000,
+      // Wide enough that it never wraps or is cut short with …, whatever its measured width: the chip clips it.
+      width: 4000,
       transform: [{ translateX: -slide.value * (width + CHIP_SLIDE_GAP * k(s)) }],
     };
   });
@@ -990,11 +1002,11 @@ function MapChip({ item, view, middle, reach, fade }: { item: ChipItem; view: Ca
         {song.artworkUrl ? <Image source={{ uri: song.artworkUrl }} contentFit="cover" allowDownscaling={false} style={StyleSheet.absoluteFill} /> : null}
       </Animated.View>
       <Animated.View style={[title, { overflow: 'hidden' }]}>
-        <Animated.Text numberOfLines={1} style={[type.widgetText, text, { position: 'absolute', left: 0, top: 0, color: colors.onBoard }]}>
+        <Animated.Text style={[type.widgetText, text, { position: 'absolute', left: 0, top: 0, color: colors.onBoard }]}>
           {song.title}
         </Animated.Text>
         {natural > CHIP_TITLE_ROOM ? (
-          <Animated.Text numberOfLines={1} style={[type.widgetText, text, again, { position: 'absolute', top: 0, color: colors.onBoard }]}>
+          <Animated.Text style={[type.widgetText, text, again, { position: 'absolute', top: 0, color: colors.onBoard }]}>
             {song.title}
           </Animated.Text>
         ) : null}
@@ -1010,26 +1022,39 @@ function MapChip({ item, view, middle, reach, fade }: { item: ChipItem; view: Ca
   );
 }
 
-/** A note's words on a card the size of a photo, laid out at `NOTE_WIDTH` and shrunk to fit, so they wrap the same at any size. */
-function NoteCard({ text, width, height }: { text: string; width: number; height: number }) {
+type NoteItem = Placed & { look: { kind: 'note'; text: string } };
+/**
+ * A note's words, in the space a photo takes with its date below (no card), drawn at exactly the size it is on screen (the space and its words
+ * each resized by the map's zoom, never scaled as a picture, which blurs them). Its words wrap about as they would laid out
+ * at `NOTE_WIDTH`, at any size.
+ */
+function MapNote({ item, view, middle, reach, fade }: { item: NoteItem; view: Camera; middle: { x: number; y: number }; reach: number; fade: SharedValue<number> }) {
   const { colors, type } = useTheme();
-  const scale = width / NOTE_WIDTH;
+  const photo = useMemo(() => geoOf(item), [item]);
+  // How much bigger than at NOTE_WIDTH it's drawn.
+  const k = (s: number) => {
+    'worklet';
+    return (photo.width * s) / NOTE_WIDTH;
+  };
+  const card = useAnimatedStyle(() => {
+    const { x, y, scale } = drawn(photo, view, middle, reach);
+    const press = view.pressed.value === photo.key ? view.press.value : 1;
+    const s = scale * press;
+    return {
+      opacity: showing(photo, view) * fade.value,
+      width: photo.width * s,
+      height: photo.height * s,
+      transform: [{ translateX: x - (photo.width * s) / 2 }, { translateY: y - (photo.height * s) / 2 }],
+    };
+  });
+  const words = useAnimatedStyle(() => {
+    const s = drawn(photo, view, middle, reach).scale;
+    return { fontSize: 15 * k(s), lineHeight: NOTE_LINE_HEIGHT * k(s) };
+  });
   return (
-    <View
-      style={{
-        position: 'absolute',
-        left: 0,
-        top: 0,
-        width: NOTE_WIDTH,
-        height: height / scale,
-        padding: 18,
-        overflow: 'hidden',
-        transformOrigin: 'left top',
-        transform: [{ scale }],
-      }}
-    >
-      <RNText style={[type.postCaption, { fontSize: 15, lineHeight: 20, color: colors.onBoard }]}>{text}</RNText>
-    </View>
+    <Animated.View pointerEvents="none" style={[card, { position: 'absolute', left: 0, top: 0, overflow: 'hidden' }]}>
+      <Animated.Text numberOfLines={NOTE_LINES} style={[type.postCaption, words, { color: colors.onBoard }]}>{item.look.text}</Animated.Text>
+    </Animated.View>
   );
 }
 
@@ -1386,7 +1411,7 @@ export function PostMap({
 }: {
   posts: Post[];
   everything?: boolean;
-  /** Song posts too, each as a song chip among the photos (`everything` draws them as discs, with the notes). */
+  /** Song posts (each as a song chip) and notes (their words on a card) too, among the photos. (`everything` draws songs as discs.) */
   songs?: boolean;
   /** Which photos to show, if not all of them. */
   keep?: (photo: Photo) => boolean;
@@ -1506,6 +1531,12 @@ export function PostMap({
     () => (onOpenPost ? new Set(placed.filter((p) => byId.get(p.postId)?.kind === 'photo').map((p) => p.key)) : new Set<string>()),
     [placed, byId, onOpenPost],
   );
+  // A song or a note has no photo to glide to the feed's: a tap on it just opens its post in the feed (see MapFeed's `openPost`).
+  const plainOpens = useMemo(
+    () => (onOpenPost ? new Set(placed.filter((p) => byId.get(p.postId)?.kind !== 'photo').map((p) => p.key)) : new Set<string>()),
+    [placed, byId, onOpenPost],
+  );
+  const openPlain = (postId: string) => onOpenPost?.(postId, 0);
   // The photo being opened in the feed, which glides to where it is there once that's known. It's over once the map's shown
   // again (another `startAt`).
   const [openingFrom, setOpeningFrom] = useState<{ key: string; n: number } | null>(null);
@@ -2156,6 +2187,10 @@ export function PostMap({
         if (now?.on === hit.key && !roaming.value) {
           if (opens.has(hit.key)) openInFeed(hit);
         } else focusOn(hit);
+        return;
+      }
+      if (hit && plainOpens.has(hit.key)) {
+        runOnJS(openPlain)(hit.postId);
         return;
       }
       // After a tap zoomed in, tapping that photo again or off the photos zooms back out: to where the map was, or, if it's been
