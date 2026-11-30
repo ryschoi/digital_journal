@@ -82,6 +82,8 @@ export type MapFeedHandle = {
   show: (view: PhotosView) => void;
   /** Shows the feed at once (it's off screen), scrolled to a day. */
   openDay: (day: string) => void;
+  /** Shows the feed at once, scrolled to a post (centred). */
+  openPost: (postId: string) => void;
 };
 
 /**
@@ -257,6 +259,15 @@ export function MapFeed({
       else showMapAt({});
       setView(to);
       lift(to);
+    },
+    openPost: (id) => {
+      const post = posts.find((p) => p.id === id);
+      if (!post) return;
+      setFeedBuilt(true);
+      setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo: 0, n: (f?.n ?? 0) + 1 }));
+      showNow(feedLook);
+      hideNow(mapLook);
+      setView('feed');
     },
     openDay: (day) => {
       setFeedBuilt(true);

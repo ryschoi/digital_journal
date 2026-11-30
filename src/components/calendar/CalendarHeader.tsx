@@ -5,12 +5,11 @@ import Animated, { Easing, Keyframe, LayoutAnimationConfig } from 'react-native-
 import { BoardHeader, useHeaderHeight } from '@/components/BoardHeader';
 import { READABLE, TopBlur } from '@/components/TopBlur';
 import { PagerContext, PageSwipe } from '@/components/home/pager';
-import type { Month } from '@/components/calendar/MonthView';
 import { Icon } from '@/components/feed/Icon';
 import type { PhotosView } from '@/components/feed/MapFeed';
 import { useTheme } from '@/theme/useTheme';
 
-/** The Posts page, counting from the calendar. */
+/** The Posts page, counting from the dots. */
 const PHOTOS = 1;
 /** The view button's new icon turns in as the Posts page switches, in step with it. */
 const ICON_IN = new Keyframe({
@@ -21,43 +20,30 @@ const ICON_IN = new Keyframe({
 const BLUR_BELOW = 20;
 
 /**
- * The names of the pages along the top: the month scrolled to (`month`, this one if none), Posts, Songs, the one you're
- * on (`page`) brightest. Tap one to go to it (the month and year, once you're on the calendar, goes back to this month:
- * `onThisMonth`), or swipe along it to turn the pages, even from the photo map, which keeps sideways drags for itself. It
+ * The names of the pages along the top: Dots, Posts, Songs, Collections, the one you're
+ * on (`page`) brightest. Tap one to go to it, or swipe along it to turn the pages, even from the photo map, which keeps sideways drags for itself. It
  * stays put while the pages move under it. On the Posts page, a button on the right switches it between the map and the
  * feed (`view`, `onView`).
  */
 export function CalendarHeader({
   page,
-  month: shown,
-  onThisMonth,
   view,
   onView,
 }: {
   page: number;
-  month: Month | null;
-  onThisMonth: () => void;
   view: PhotosView;
   onView: (view: PhotosView) => void;
 }) {
   const { colors, space, type } = useTheme();
   const pager = useContext(PagerContext);
   const width = pager?.width ?? 0;
-  const month = shown ? new Date(shown.year, shown.month, 1) : new Date();
   const headerHeight = useHeaderHeight();
 
   const titles = [
-    {
-      label: 'Calendar',
-      title: (color: string) => (
-        <>
-          <RNText style={[type.boardDateStrong, { color }]}>{month.toLocaleDateString(undefined, { month: 'short' })}</RNText>
-          <RNText style={[type.boardDate, { color }]}>{month.getFullYear()}</RNText>
-        </>
-      ),
-    },
+    { label: 'Dots', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Dots</RNText> },
     { label: 'Posts', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Posts</RNText> },
     { label: 'Songs', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Songs</RNText> },
+    { label: 'Collections', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Collections</RNText> },
   ];
 
   return (
@@ -73,9 +59,7 @@ export function CalendarHeader({
               {titles.map((t, i) => (
                 <Pressable
                   key={t.label}
-                  onPress={() =>
-                    i === 0 && page === 0 ? onThisMonth() : pager?.ref.current?.scrollTo({ x: i * width, animated: true })
-                  }
+                  onPress={() => pager?.ref.current?.scrollTo({ x: i * width, animated: true })}
                   accessibilityRole="tab"
                   accessibilityLabel={t.label}
                   accessibilityState={{ selected: i === page }}

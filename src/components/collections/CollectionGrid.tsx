@@ -29,7 +29,7 @@ export function confirmDeleteCollection(name: string, onConfirm: () => void) {
 
 /**
  * Your collections, two to a row under the calendar: each one's cover, name and how many posts are in it. Tap one to open
- * it; hold it to rename or delete it. The last square starts a new one; posts are added to them from a post's menu.
+ * it; hold it to rename or delete it. The first square starts a new one; posts are added to them from a post's menu.
  */
 export function CollectionGrid({ collections, posts }: { collections: Collection[]; posts: Post[] }) {
   const { colors, space, type } = useTheme();
@@ -74,8 +74,30 @@ export function CollectionGrid({ collections, posts }: { collections: Collection
 
   return (
     <View style={{ paddingHorizontal: margin, gap: space[4] }}>
-      <RNText style={[type.boardDateStrong, { color: colors.onBoard }]}>Collections</RNText>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
+        <Pressable
+          onPress={newCollection}
+          accessibilityRole="button"
+          accessibilityLabel="New collection"
+          style={({ pressed }) => ({ width: size, gap: space[2], opacity: pressed ? 0.7 : 1 })}
+        >
+          <View
+            style={{
+              width: size,
+              height: size,
+              borderRadius: RADIUS,
+              borderCurve: 'continuous',
+              borderWidth: 1,
+              borderStyle: 'dashed',
+              borderColor: colors.onBoardMuted,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Icon ios="plus" material="add" size={24} color={colors.onBoardMuted} />
+          </View>
+          <RNText style={[type.widgetText, { color: colors.onBoardMuted }]}>New Collection</RNText>
+        </Pressable>
         {collections.map((c) => {
           const inIt = postsIn(c, byId);
           return (
@@ -100,29 +122,6 @@ export function CollectionGrid({ collections, posts }: { collections: Collection
             </Pressable>
           );
         })}
-        <Pressable
-          onPress={newCollection}
-          accessibilityRole="button"
-          accessibilityLabel="New collection"
-          style={({ pressed }) => ({ width: size, gap: space[2], opacity: pressed ? 0.7 : 1 })}
-        >
-          <View
-            style={{
-              width: size,
-              height: size,
-              borderRadius: RADIUS,
-              borderCurve: 'continuous',
-              borderWidth: 1,
-              borderStyle: 'dashed',
-              borderColor: colors.onBoardMuted,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Icon ios="plus" material="add" size={24} color={colors.onBoardMuted} />
-          </View>
-          <RNText style={[type.widgetText, { color: colors.onBoardMuted }]}>New Collection</RNText>
-        </Pressable>
       </View>
       {prompt}
     </View>

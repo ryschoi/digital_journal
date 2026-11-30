@@ -6,13 +6,12 @@ import Animated, { runOnJS, useAnimatedRef, useAnimatedScrollHandler, useSharedV
 import { useHeaderHeight } from '@/components/BoardHeader';
 import { LaunchScreen } from '@/components/LaunchScreen';
 import { CalendarHeader } from '@/components/calendar/CalendarHeader';
-import type { Month } from '@/components/calendar/MonthView';
 import { PhotoMap } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
 import { MapFeed, type MapFeedHandle, type PhotosView } from '@/components/feed/MapFeed';
 import { PhotoZoomProvider } from '@/components/feed/PhotoZoom';
-import { Profile } from '@/components/profile/Profile';
-import { byDay } from '@/posts/days';
+import { CollectionsPage } from '@/components/collections/CollectionsPage';
+import { DotTimeline } from '@/components/dots/DotTimeline';
 import { useJournal } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
 
@@ -21,11 +20,13 @@ import { PagerContext } from './pager';
 type HomeActions = {
   /** Slides to the Posts page as a feed, scrolled to a day. */
   openDay: (day: string) => void;
+  /** Slides to the Posts page as a feed, scrolled to a post. */
+  openPost: (postId: string) => void;
   /** Stops the pages from swiping, while a swipe or drag means something else. */
   setLocked: (locked: boolean) => void;
 };
 
-const HomeContext = createContext<HomeActions>({ openDay: () => {}, setLocked: () => {} });
+const HomeContext = createContext<HomeActions>({ openDay: () => {}, openPost: () => {}, setLocked: () => {} });
 
 export const useHome = () => useContext(HomeContext);
 
@@ -38,15 +39,14 @@ export function useHomeLock(locked: boolean) {
   }, [locked, setLocked]);
 }
 
-/** The pages: your profile (the calendar, then your collections), every photo, every song. */
-const CALENDAR = 0;
+/** The pages: your dots (a timeline), every photo, every song, your collections. */
+const DOTS = 0;
 const PHOTOS = 1;
-const PAGES = 3;
+const PAGES = 4;
 
 /**
- * The app's pages side by side, swiped between: your profile (the calendar, and
- * your collections under it), every photo, and every song, under a header naming
- * them. It opens on your profile. The photos show on the map or, switched from
+ * The app's pages side by side, swiped between: your dots (a timeline of your posts), every photo, every song, and your
+ * collections, under a header naming them. It opens on the dots. The photos show on the map or, switched from
  * the header, as a feed of every post one after another (where new posts are made). There's no history: wherever you go is where you
  * are, so there's nothing to go back to.
  */
@@ -62,21 +62,16 @@ function HomePages() {
   const { width } = useWindowDimensions();
   const headerHeight = useHeaderHeight();
   const { posts, collections, loadingMore, waiting } = useJournal();
-  const days = useMemo(() => byDay(posts), [posts]);
   const [locked, setLocked] = useState(false);
-  // The month the calendar's scrolled to, for its header; this one when it's not been scrolled, or once you've left it.
-  const [month, setMonth] = useState<Month | null>(null);
-  // Counts taps on the month and year while on the calendar, each one going back to this month.
-  const [toThisMonth, setToThisMonth] = useState(0);
   // The Posts page: the map or the feed (see MapFeed), for the header's button.
   const [photosView, setPhotosView] = useState<PhotosView>('map');
   const mapFeed = useRef<MapFeedHandle>(null);
 
   const pager = useAnimatedRef<Animated.ScrollView>();
   const x = useSharedValue(0);
-  // Opens on your profile: the calendar, and your collections under it.
-  const [page, setPage] = useState(CALENDAR);
-  const shown = useSharedValue(CALENDAR);
+  // Opens on the dots.
+  const [page, setPage] = useState(DOTS);
+  const shown = useSharedValue(DOTS);
   const onScroll = useAnimatedScrollHandler((e) => {
     x.set(e.contentOffset.x);
     const p = Math.round(e.contentOffset.x / width);
@@ -101,6 +96,10 @@ function HomePages() {
         mapFeed.current?.openDay(day);
         pager.current?.scrollTo({ x: PHOTOS * width, animated: true });
       },
+      openPost: (postId) => {
+        mapFeed.current?.openPost(postId);
+        pager.current?.scrollTo({ x: PHOTOS * width, animated: true });
+      },
       setLocked,
     }),
     [pager, width],
@@ -121,16 +120,16 @@ function HomePages() {
                 scrollEnabled={!locked}
                 showsHorizontalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
-                // Opens on the calendar and collections.
-                contentOffset={{ x: CALENDAR * width, y: 0 }}
+                // Opens on the dots.
+                contentOffset={{ x: DOTS * width, y: 0 }}
                 onScroll={onScroll}
                 scrollEventThrottle={16}
                 style={{ flex: 1 }}
               >
-                {/* The pages start under the header. The profile, the photos and the feed run on up under it (behind its blur)
+                {/* The pages start under the header. The dots, the photos and the feed run on up under it (behind its blur)
                     as they scroll, rather than being cut off below it; the songs stay below it. */}
                 <View style={{ width }}>
-                  <Profile days={days} posts={posts} collections={collections} active={page === CALENDAR} onMonth={setMonth} toThisMonth={toThisMonth} />
+                  <DotTimeline posts={posts} />
                 </View>
                 <View style={{ width }}>
                   <MapFeed
@@ -149,13 +148,14 @@ function HomePages() {
                 <View style={{ width, paddingTop: headerHeight }}>
                   <SongStack posts={posts} />
                 </View>
+                <View style={{ width }}>
+                  <CollectionsPage posts={posts} collections={collections} />
+                </View>
               </Animated.ScrollView>
             </GestureDetector>
 
             <CalendarHeader
               page={page}
-              month={month}
-              onThisMonth={() => setToThisMonth((n) => n + 1)}
               view={photosView}
               onView={(view) => mapFeed.current?.show(view)}
             />
