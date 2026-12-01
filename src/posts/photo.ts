@@ -17,6 +17,23 @@ const MAX_EDGE = 1200;
 export const MAX_PHOTOS = 10;
 
 /**
+ * When a picked photo was taken, from its EXIF (`2024:05:01 13:22:10`, in the camera's local time, or with an offset when it has one).
+ * Undefined if it has none.
+ */
+function takenAt(asset: ImagePickerAsset): number | undefined {
+  const exif = asset.exif as Record<string, unknown> | null | undefined;
+  const raw = exif?.DateTimeOriginal ?? exif?.DateTimeDigitized;
+  const m = typeof raw === 'string' ? /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(raw) : null;
+  if (!m) return undefined;
+  const [y, mo, d, h, mi, sec] = m.slice(1).map(Number);
+  const offset = typeof exif?.OffsetTimeOriginal === 'string' ? /^([+-])(\d{2}):(\d{2})$/.exec(exif.OffsetTimeOriginal) : null;
+  const t = offset
+    ? Date.UTC(y, mo - 1, d, h, mi, sec) - (offset[1] === '-' ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3])) * 60000
+    : new Date(y, mo - 1, d, h, mi, sec).getTime();
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/**
  * Shrinks a picked photo to a JPEG. The result is stored inside the post's
  * encrypted entry, so the original never leaves the device.
  */
@@ -30,7 +47,7 @@ async function shrink(asset: ImagePickerAsset): Promise<Photo> {
   if (!saved.base64) throw new Error("Couldn't read that photo.");
   // Its colours and what's in it go in the encrypted entry with it; if either can't be worked out, it's done again later.
   const [palette, scene] = await Promise.all([measure(saved.uri).catch(() => undefined), see(saved.base64)]);
-  return { jpeg: saved.base64, width: saved.width, height: saved.height, palette, scene };
+  return { jpeg: saved.base64, width: saved.width, height: saved.height, palette, scene, takenAt: takenAt(asset) };
 }
 
 const shrinkAll = async (picked: ImagePickerResult) => (picked.canceled ? [] : Promise.all((picked.assets ?? []).map(shrink)));
@@ -38,7 +55,7 @@ const shrinkAll = async (picked: ImagePickerResult) => (picked.canceled ? [] : P
 /** The system photo picker, for up to `limit` photos, in the order they were picked. Empty if cancelled. */
 export async function pickPhotos(limit = MAX_PHOTOS): Promise<Photo[]> {
   return shrinkAll(
-    await launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1, allowsMultipleSelection: true, selectionLimit: limit, orderedSelection: true }),
+    await launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1, allowsMultipleSelection: true, selectionLimit: limit, orderedSelection: true, exif: true }),
   );
 }
 
@@ -46,5 +63,5 @@ export async function pickPhotos(limit = MAX_PHOTOS): Promise<Photo[]> {
 export async function takePhoto(): Promise<Photo[]> {
   const { granted } = await requestCameraPermissionsAsync();
   if (!granted) throw new Error('To take a photo, allow camera access in Settings.');
-  return shrinkAll(await launchCameraAsync({ mediaTypes: ['images'], quality: 1 }));
+  return shrinkAll(await launchCameraAsync({ mediaTypes: ['images'], quality: 1, exif: true }));
 }

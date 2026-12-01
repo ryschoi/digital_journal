@@ -48,7 +48,8 @@
           "imageWidth": 56,
           "resizeMode": "contain"
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "scheme": "journal",
     "experiments": {

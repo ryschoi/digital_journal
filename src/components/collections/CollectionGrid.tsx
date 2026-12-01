@@ -73,7 +73,7 @@ export function CollectionGrid({ collections, posts }: { collections: Collection
   };
 
   return (
-    <View style={{ paddingHorizontal: margin, gap: space[4] }}>
+    <View style={{ paddingHorizontal: margin, paddingTop: space[4], gap: space[4] }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
         <Pressable
           onPress={newCollection}

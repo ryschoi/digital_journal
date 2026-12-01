@@ -1,15 +1,17 @@
 import { useState } from 'react';
-import { Alert, Modal, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD, PAD } from '@/components/BoardHeader';
 import { MAX_PHOTOS, pickPhotos } from '@/posts/photo';
 import type { SongInfo } from '@/posts/song';
+import { Text } from '@/components/ui';
 import { textOf, type Photo, type PostContent, type SongSize } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { GlassButton } from './Glass';
 import { Icon } from './Icon';
+import { DateField } from './DateField';
 import { PhotoSongField } from './PhotoSongField';
 import { Photos, photosHeight, PostMedia } from './PostView';
 import { SheetToolbar } from './SheetToolbar';
@@ -28,21 +30,21 @@ const EDIT_TITLES: Record<PostContent['kind'], string> = { note: 'Edit note', so
 /** The sheet's title for a new post, by what's being posted. */
 const NEW_TITLES: Record<PostContent['kind'], string> = { note: 'New Note', song: 'New Song', photo: 'New Photo' };
 
-/** What's being posted, or a post being edited (`id`). */
-export type Draft = { content: PostContent; id?: string };
+/** What's being posted, or a post being edited (`id`, with its current date as `createdAt`). */
+export type Draft = { content: PostContent; id?: string; createdAt?: number };
 
 /** The draft with what was chosen and typed: the note, a song's cover size, and the photos, where they were taken and their song. Blank fields are left out. */
-function withTyped(content: PostContent, text: string, location: string, size: SongSize, song: SongInfo | undefined, photos: Photo[]): PostContent {
-  if (content.kind === 'note') return { ...content, text, song };
+function withTyped(content: PostContent, text: string, location: string, size: SongSize, song: SongInfo | undefined, photos: Photo[], date: number | undefined): PostContent {
+  if (content.kind === 'note') return { ...content, text, song, date };
   const note = text.trim() ? text : undefined;
-  if (content.kind === 'song') return { ...content, note, size: size === 'large' ? 'large' : undefined };
-  return { ...content, photos, note, location: location.trim() || undefined, song };
+  if (content.kind === 'song') return { ...content, note, size: size === 'large' ? 'large' : undefined, date };
+  return { ...content, photos, note, location: location.trim() || undefined, song, date };
 }
 
 /**
  * A sheet for writing a post: the song or photos at the top, as they'll look
  * in the feed, and the note to go with them; or just the note. More photos can be
- * added from the button on them, and each one removed from its corner. Editing never changes the date.
+ * added from the button on them, and each one removed from its corner. The date can be set; it's left alone unless it's changed.
  */
 export function Composer({ draft, onPost, onClose }: { draft: Draft | null; onPost: (draft: Draft) => void; onClose: () => void }) {
   return (
@@ -67,7 +69,40 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
   const isNote = draft.content.kind === 'note';
   const canPost = !isNote || text.trim().length > 0;
   const editing = draft.id !== undefined;
+  // The post's date: what it was (or now, for a new post), and whether it's been changed. Only a changed date is saved.
+  const [shownDate, setShownDate] = useState(() => draft.createdAt ?? Date.now());
+  // When the sheet opened, to tell whether the date shown is today's.
+  const [opened] = useState(() => Date.now());
+  const [dateChanged, setDateChanged] = useState(false);
+  const date = dateChanged ? shownDate : draft.content.date;
+  // When the earliest of the photos was taken, if they say.
+  const takenTimes = photos.flatMap((p) => (p.takenAt === undefined ? [] : [p.takenAt]));
+  const taken = takenTimes.length > 0 ? Math.min(...takenTimes) : undefined;
+  // The date, and a link under it to jump to the date the photo was taken, or to today: whichever isn't what's shown.
+  const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+  const shortcut =
+    taken !== undefined && shownDate !== taken
+      ? { label: 'Use date photo was taken', to: () => taken }
+      : !sameDay(shownDate, opened)
+        ? { label: "Use today's date", to: () => opened }
+        : null;
+  const setDate = (d: number) => {
+    setShownDate(d);
+    setDateChanged(true);
+  };
   // The song as it'll look, without what's being typed below. (Photos have their own layout.)
+  const dateField = (
+    <View style={{ marginTop: space[3], gap: space[2] }}>
+      <DateField value={shownDate} onChange={setDate} />
+      {shortcut ? (
+        <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'flex-start', paddingHorizontal: 20 }}>
+          <Text variant="label" style={{ color: colors.onBoardSelected, fontSize: 16, lineHeight: 22 }}>
+            {shortcut.label}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
   const media = draft.content.kind === 'song' ? { ...draft.content, note: undefined, size } : null;
   // The photos' preview is smaller than in the feed, to leave room for the rows below it.
   const previewWidth = Math.round((width - PHOTO_SHEET_PAD * 2) * PREVIEW_SCALE);
@@ -94,7 +129,7 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
         doneLabel={editing ? 'Save' : 'Post'}
         canDone={canPost}
         onCancel={onClose}
-        onDone={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos) })}
+        onDone={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos, date) })}
       />
 
       {draft.content.kind === 'photo' ? (
@@ -148,6 +183,7 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
             placeholderTextColor={colors.onBoardMuted}
             style={[type.composerLabel, { color: colors.onBoard, padding: 0, marginTop: 20, minHeight: 44, textAlignVertical: 'top' }, noOutline]}
           />
+          {dateField}
         </ScrollView>
       ) : (
         <ScrollView
@@ -174,6 +210,7 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
             // A note is written in the type it's shown in.
             style={[isNote ? type.postCaption : type.sheetBody, { color: colors.onBoard, padding: 0, minHeight: isNote ? 160 : 60, textAlignVertical: 'top' }, noOutline]}
           />
+          {dateField}
         </ScrollView>
       )}
     </View>

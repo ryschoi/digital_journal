@@ -25,7 +25,7 @@ function postChoices(p: Post, onChange: (content: PostContent) => void, onCollec
   return {
     cover:
       p.kind === 'song'
-        ? { size: p.size ?? 'default', onChange: (size) => onChange({ kind: 'song', song: p.song, note: p.note, size: size === 'large' ? 'large' : undefined }) }
+        ? { size: p.size ?? 'default', onChange: (size) => onChange({ kind: 'song', song: p.song, note: p.note, size: size === 'large' ? 'large' : undefined, date: p.date }) }
         : undefined,
     actions: [
       { label: 'Add to Collection', systemImage: 'rectangle.stack.badge.plus', materialIcon: 'library_add', onPress: onCollect },
@@ -57,7 +57,7 @@ export function usePostActions({ posts, collections, onSaved }: { posts: Post[];
       p,
       (content) => save({ id: p.id, content }),
       () => setCollecting(p),
-      () => setDraft({ id: p.id, content: contentOf(p) }),
+      () => setDraft({ id: p.id, content: contentOf(p), createdAt: p.createdAt }),
       () => confirmDelete(() => void deletePost(p.id)),
     );
 
