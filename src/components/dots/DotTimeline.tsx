@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { memo, useMemo, useState } from 'react';
-import { Text as RNText, useWindowDimensions, View } from 'react-native';
+import { ScrollView, Text as RNText, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, useSimultaneousGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
@@ -55,6 +55,8 @@ const DOT_OPACITY = 0.7;
 /** The posts, on the left: the room left of them, between a day's two columns, between its rows, and below each day. */
 const LEFT = 20;
 const COLUMN_GAP = 14;
+/** The space between a day's song chips. */
+const CHIP_GAP = 6;
 const ROW_GAP = 14;
 const DAY_GAP = 40;
 /** A day's date above its posts, and the room under it. */
@@ -68,8 +70,8 @@ const NOTE_PER_LINE = 30;
 
 type Item = { kind: 'month'; key: string; label: string } | { kind: 'dot'; key: string; day: number };
 
-/** A row of a day's posts: one or two across, or a note on its own. */
-type Row = { posts: Post[]; height: number; wide: boolean };
+/** A row of a day's posts: a row of song chips, photos one or two across, or a note on its own. */
+type Row = { posts: Post[]; height: number; wide: boolean; chips?: boolean };
 type Section = { day: Day; rows: Row[]; height: number; top: number };
 
 const noteLines = (text: string) => Math.min(NOTE_LINES, text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / NOTE_PER_LINE)), 0));
@@ -87,24 +89,17 @@ function heightOf(post: Post, cell: number) {
   return post.kind === 'song' ? CHIP_HEIGHT : noteHeight(post);
 }
 
-/** A day's posts in rows, newest first: two across, except notes, which take a row each. */
+/** A day's posts in rows, newest first, in this order: its songs in a row of their own, then its photos two across, then its notes, a row each. */
 function rowsOf(day: Day, cell: number): Row[] {
   const rows: Row[] = [];
-  let pair: Post[] = [];
-  const flush = () => {
-    if (pair.length) rows.push({ posts: pair, height: Math.max(...pair.map((p) => heightOf(p, cell))), wide: false });
-    pair = [];
-  };
-  for (const p of day.posts) {
-    if (p.kind === 'note') {
-      flush();
-      rows.push({ posts: [p], height: noteHeight(p), wide: true });
-    } else {
-      pair.push(p);
-      if (pair.length === 2) flush();
-    }
+  const songs = day.posts.filter((p) => p.kind === 'song');
+  if (songs.length) rows.push({ posts: songs, height: CHIP_HEIGHT, wide: true, chips: true });
+  const others = day.posts.filter((p) => p.kind !== 'song' && p.kind !== 'note');
+  for (let i = 0; i < others.length; i += 2) {
+    const pair = others.slice(i, i + 2);
+    rows.push({ posts: pair, height: Math.max(...pair.map((p) => heightOf(p, cell))), wide: false });
   }
-  flush();
+  for (const p of day.posts) if (p.kind === 'note') rows.push({ posts: [p], height: noteHeight(p), wide: true });
   return rows;
 }
 
@@ -115,7 +110,7 @@ function Cell({ post, width }: { post: Post; width: number }) {
   if (photo) return <Image source={{ uri: photoUri(photo) }} contentFit="cover" style={{ width, height: heightOf(post, width) }} />;
   if (post.kind === 'song')
     return (
-      <View style={{ width, alignItems: 'flex-start' }}>
+      <View style={{ alignItems: 'flex-start' }}>
         <Chip song={post.song} label={post.song.title} onPress={() => {}} accessibilityLabel={`Song: ${songLabel(post.song)}`} />
       </View>
     );
@@ -136,11 +131,19 @@ const DaySection = memo(function DaySection({ section, cell, wide }: { section: 
     <View style={{ height: section.height, paddingLeft: LEFT }}>
       <RNText style={[type.widgetCaption, { fontSize: 15, lineHeight: DATE_HEIGHT, height: DATE_HEIGHT, color: colors.onBoardMuted }]}>{dateOf(section.day.posts[0].createdAt)}</RNText>
       {section.rows.map((row, i) => (
-        <View key={i} style={{ flexDirection: 'row', gap: COLUMN_GAP, marginTop: i === 0 ? DATE_GAP : ROW_GAP, height: row.height }}>
-          {row.posts.map((p) => (
-            <Cell key={p.id} post={p} width={row.wide ? wide : cell} />
-          ))}
-        </View>
+        row.chips ? (
+          <ScrollView key={i} horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginTop: i === 0 ? DATE_GAP : ROW_GAP, height: row.height }} contentContainerStyle={{ gap: CHIP_GAP, paddingRight: LEFT }}>
+            {row.posts.map((p) => (
+              <Cell key={p.id} post={p} width={wide} />
+            ))}
+          </ScrollView>
+        ) : (
+          <View key={i} style={{ flexDirection: 'row', gap: COLUMN_GAP, marginTop: i === 0 ? DATE_GAP : ROW_GAP, height: row.height }}>
+            {row.posts.map((p) => (
+              <Cell key={p.id} post={p} width={row.wide ? wide : cell} />
+            ))}
+          </View>
+        )
       ))}
     </View>
   );

@@ -937,16 +937,22 @@ function MapChip({ item, view, middle, reach, fade }: { item: ChipItem; view: Ca
     'worklet';
     return (photo.width * s) / CHIP_WIDTH;
   };
+  const [natural, setNatural] = useState(0);
+  const naturalSV = useSharedValue(0);
+  const slide = useSharedValue(0);
   const box = useAnimatedStyle(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
     const press = view.pressed.value === photo.key ? view.press.value : 1;
     const s = scale * press;
+    // As wide as its title needs (until measured, the full width), and no wider than CHIP_WIDTH.
+    const width = (naturalSV.value > 0 ? Math.min(CHIP_WIDTH, naturalSV.value + CHIP_WIDTH - CHIP_TITLE_ROOM) : CHIP_WIDTH) * k(s);
     return {
       opacity: showing(photo, view) * fade.value,
-      width: photo.width * s,
+      width,
       height: photo.height * s,
       borderRadius: (photo.height * s) / 2,
       paddingHorizontal: 10 * k(s),
+      // Left-aligned in its slot, over the same left edge as its date.
       transform: [{ translateX: x - (photo.width * s) / 2 }, { translateY: y - (photo.height * s) / 2 }],
     };
   });
@@ -956,9 +962,6 @@ function MapChip({ item, view, middle, reach, fade }: { item: ChipItem; view: Ca
   });
   // A title too long for the chip slides along it to the end and back, as a song's name does in Spotify. Its natural width is
   // measured once, from an unseen copy; the slide's length follows from how much of it is out of sight at the size drawn.
-  const [natural, setNatural] = useState(0);
-  const naturalSV = useSharedValue(0);
-  const slide = useSharedValue(0);
   useEffect(() => {
     naturalSV.set(natural);
     cancelAnimation(slide);
