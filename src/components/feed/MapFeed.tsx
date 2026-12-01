@@ -18,6 +18,7 @@ import { dayKey } from '@/posts/days';
 import type { Collection, Post } from '@/posts/types';
 
 import { Feed, type FeedFocus, type FeedStage, type PhotoRect } from './Feed';
+import { FlipPhoto } from './FlipPhoto';
 
 /** How the posts show: scattered on the map, or one after another down the page as a feed. */
 export type PhotosView = 'map' | 'feed';
@@ -34,6 +35,9 @@ const LIFT_OUT = { duration: 200, easing: Easing.in(Easing.quad) };
 const OPEN_GIVE_UP_MS = 4000;
 /** The feed's built unseen this long after it's first shown, so it's ready before it's first switched to. */
 const FEED_EARLY_MS = 600;
+
+/** TEMPORARY: photos tapped on the map flip open (see FlipPhoto) rather than gliding into the feed. Set to false for the glide. */
+const FLIP_PHOTOS: boolean = true;
 
 /** How one of the two is drawn: how much it shows, how much bigger, and how far down. */
 type Look = { opacity: SharedValue<number>; scale: SharedValue<number>; y: SharedValue<number> };
@@ -158,6 +162,9 @@ export function MapFeed({
   const [opening, setOpening] = useState<{ postId: string; to: PhotoRect | null } | null>(null);
   // Going back to the map from a post tapped in the feed (see `closePost`).
   const [closing, setClosing] = useState(false);
+  // TEMPORARY: the photo opened big over the map (see FlipPhoto).
+  const [flipped, setFlipped] = useState<{ postId: string; photo: number } | null>(null);
+  const flippedPost = flipped ? posts.find((p) => p.id === flipped.postId) : undefined;
   // The post being brought on or taken off around its photo, and how much of everything else in the feed shows meanwhile.
   const [staged, setStaged] = useState<string | null>(null);
   const around = useSharedValue(1);
@@ -184,6 +191,8 @@ export function MapFeed({
   const openPost = useStable((id: string, photo: number) => {
     const post = posts.find((p) => p.id === id);
     if (!post || opening || closing) return;
+    // TEMPORARY: a photo opens big and flips to its song and caption, instead of gliding into the feed (see FlipPhoto).
+    if (FLIP_PHOTOS && post.kind === 'photo') return setFlipped({ postId: id, photo });
     setFeedBuilt(true);
     // A song or a note has no photo to glide to its place in the feed: the feed just fades in, scrolled to it, as it does from the header's button.
     if (post.kind !== 'photo') {
@@ -307,6 +316,7 @@ export function MapFeed({
           />
         </Animated.View>
       ) : null}
+      {flipped && flippedPost?.kind === 'photo' ? <FlipPhoto post={flippedPost} photo={flipped.photo} onClose={() => setFlipped(null)} /> : null}
     </View>
   );
 }
