@@ -1,5 +1,21 @@
-import { useImperativeHandle, useRef, useState, type Ref } from 'react';
-import { Alert, Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
+import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { Image } from 'expo-image';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import {
+  Alert,
+  Keyboard,
+  LayoutAnimation,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type ScrollViewInstance,
+  type TextStyle,
+} from 'react-native';
+import Animated, { LayoutAnimationConfig, useAnimatedStyle, useSharedValue, withSpring, withTiming, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD, PAD } from '@/components/BoardHeader';
@@ -9,11 +25,11 @@ import { Text } from '@/components/ui';
 import { textOf, type Photo, type PostContent, type SongSize } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { GlassButton } from './Glass';
+import { Glass, GlassButton } from './Glass';
 import { Icon } from './Icon';
 import { DateField } from './DateField';
 import { PhotoSongField } from './PhotoSongField';
-import { Photos, photosHeight, PostMedia } from './PostView';
+import { photoUri, Photos, photosHeight, PostMedia, type ShowPage } from './PostView';
 import { SheetToolbar } from './SheetToolbar';
 import { SizeSwitch } from './SizeSwitch';
 
@@ -25,25 +41,86 @@ const PHOTO_SHEET_PAD = 20;
 const PREVIEW_SCALE = 0.76;
 
 /** The sheet's title while editing, by what's being edited. */
-const EDIT_TITLES: Record<PostContent['kind'], string> = { note: 'Edit note', song: 'Edit music', photo: 'Edit post' };
+const EDIT_TITLES: Record<PostContent['kind'], string> = {
+  note: 'Edit note',
+  song: 'Edit music',
+  photo: 'Edit post',
+};
 
 /** The sheet's title for a new post, by what's being posted. */
-const NEW_TITLES: Record<PostContent['kind'], string> = { note: 'New Note', song: 'New Song', photo: 'New Photo' };
+const NEW_TITLES: Record<PostContent['kind'], string> = {
+  note: 'New Note',
+  song: 'New Song',
+  photo: 'New Photo',
+};
 
 /** What's being posted, or a post being edited (`id`, with its current date as `createdAt`). */
 export type Draft = { content: PostContent; id?: string; createdAt?: number };
 
 /** The draft with what was chosen and typed: the note, a song's cover size, and the photos, where they were taken and their song. Blank fields are left out. */
-function withTyped(content: PostContent, text: string, location: string, size: SongSize, song: SongInfo | undefined, photos: Photo[], date: number | undefined): PostContent {
+function withTyped(
+  content: PostContent,
+  text: string,
+  location: string,
+  size: SongSize,
+  song: SongInfo | undefined,
+  photos: Photo[],
+  date: number | undefined,
+): PostContent {
   if (content.kind === 'note') return { ...content, text, song, date };
   const note = text.trim() ? text : undefined;
-  if (content.kind === 'song') return { ...content, note, size: size === 'large' ? 'large' : undefined, date };
-  return { ...content, photos, note, location: location.trim() || undefined, song, date };
+  if (content.kind === 'song')
+    return {
+      ...content,
+      note,
+      size: size === 'large' ? 'large' : undefined,
+      date,
+    };
+  return {
+    ...content,
+    photos,
+    note,
+    location: location.trim() || undefined,
+    song,
+    date,
+  };
 }
 
-/** A batch's cards are this much of the screen's width, so the next one's edge shows; and the space between them. */
-const CARD_SCALE = 0.86;
-const CARD_GAP = 12;
+/** The size of each photo in a batch's strip. */
+const THUMB = 52;
+/** The add button on another post's tile. */
+const ADD_SIZE = 26;
+const liquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
+/**
+ * How the photos of a stack lie, front first: a little turn and shift each, like a pile on a table. Three piles, by post, so a
+ * row of stacks doesn't look stamped out.
+ */
+const STACK_POSES = [
+  [
+    { r: 1.5, x: 0, y: 0 },
+    { r: -8, x: -3, y: -1 },
+    { r: 7, x: 4, y: -3 },
+  ],
+  [
+    { r: -1.5, x: 0, y: 0 },
+    { r: 6, x: 3, y: -2 },
+    { r: -9, x: -4, y: 1 },
+  ],
+  [
+    { r: 0, x: 0, y: 0 },
+    { r: -5, x: -2, y: -3 },
+    { r: 10, x: 3, y: 0 },
+  ],
+];
+/** A spring like the system's own: quick, with a little give at the end. */
+const SPRING = { damping: 16, stiffness: 220, mass: 1 };
+/** The same, for the system's layout animations (tiles making room for each other). */
+const LAYOUT_SPRING = {
+  duration: 380,
+  create: { type: 'spring' as const, property: 'opacity' as const, springDamping: 0.8 },
+  update: { type: 'spring' as const, springDamping: 0.8 },
+  delete: { type: 'spring' as const, property: 'opacity' as const, springDamping: 0.8 },
+};
 
 /** What a sheet inside a batch (see `BatchSheet`) gives back when the batch is posted: its draft, with what was typed and chosen. */
 export type SheetHandle = { build: () => Draft };
@@ -61,7 +138,7 @@ export function Composer({
   onClose,
 }: {
   draft: Draft | null;
-  /** Several new posts written side by side, swiped between (photos picked together), posted all at once. */
+  /** Several new posts written side by side, swiped between (photos picked together; some can be joined into one post), posted all at once. */
   batch?: Draft[] | null;
   onPost: (draft: Draft) => void;
   onPostBatch?: (drafts: Draft[]) => void;
@@ -79,58 +156,297 @@ export function Composer({
   );
 }
 
+/** One of a batch's posts, with a key that changes when it's joined or split, so its sheet starts over from the new draft. */
+type BatchPost = { key: number; draft: Draft; /** Which photo its carousel opens on: the first one just added, after a join. */ showPhoto?: number };
+
+const photosOf = (d: Draft): Photo[] => (d.content.kind === 'photo' ? d.content.photos : []);
+
+/** A photo added to a stack grows in from a little under its size, with a spring, but only a little. */
+const dropIn = () => {
+  'worklet';
+  return {
+    initialValues: { opacity: 0, transform: [{ scale: 0.82 }] },
+    animations: { opacity: withTiming(1, { duration: 140 }), transform: [{ scale: withSpring(1, SPRING) }] },
+  };
+};
+
 /**
- * Several new posts, each in the post sheet as usual, laid side by side to swipe between, with dots under the title for where you
- * are. Posting posts them all, each as it's written; cancelling drops them all.
+ * One photo in a stack in the batch's strip. It springs to where it lies when that changes (the one in front goes, so the next
+ * comes forward), and a photo added to the stack grows in a little with a spring, and one taken out fades away.
+ */
+function StackLayer({
+  photo,
+  pose,
+  front,
+  open,
+  depth,
+}: {
+  photo: Photo;
+  pose: { r: number; x: number; y: number };
+  front: boolean;
+  open: boolean;
+  depth: number;
+}) {
+  const { colors } = useTheme();
+  const r = useSharedValue(pose.r);
+  const x = useSharedValue(pose.x);
+  const y = useSharedValue(pose.y);
+  useEffect(() => {
+    r.value = withSpring(pose.r, SPRING);
+    x.value = withSpring(pose.x, SPRING);
+    y.value = withSpring(pose.y, SPRING);
+  }, [pose.r, pose.x, pose.y, r, x, y]);
+  const moving = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { rotate: `${r.value}deg` }] }));
+  return (
+    <Animated.View
+      entering={dropIn}
+      exiting={FadeOut.duration(120)}
+      style={{ position: 'absolute', alignSelf: 'center', top: '50%', marginTop: -THUMB / 2, zIndex: depth }}
+    >
+      <Animated.View
+        style={[
+          {
+            width: THUMB,
+            height: THUMB,
+            borderRadius: 12,
+            overflow: 'hidden',
+            borderWidth: 2,
+            // The ring shows the open post on the photo in front; the rest are edged in the board's colour to set them apart.
+            borderColor: open && front ? colors.onBoardSelected : colors.board,
+          },
+          moving,
+        ]}
+      >
+        <Image source={{ uri: photoUri(photo) }} contentFit="cover" style={{ flex: 1 }} />
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+/** On another post's tile in a batch's strip: adds that post's photos to the open one. A small plus in Liquid Glass (frosted blur before iOS 26), on the tile's bottom-right corner. */
+function AddBadge({ onPress, label }: { onPress: () => void; label: string }) {
+  const { colors } = useTheme();
+  const shape = { width: ADD_SIZE, height: ADD_SIZE, borderRadius: ADD_SIZE / 2, alignItems: 'center', justifyContent: 'center' } as const;
+  const plus = <Icon ios="plus" material="add" size={12} color={colors.onBoard} />;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => ({ position: 'absolute', right: -6, bottom: -6, opacity: pressed ? 0.6 : 1 })}
+    >
+      {liquidGlass ? (
+        <GlassView colorScheme="dark" glassEffectStyle="regular" style={shape}>
+          {plus}
+        </GlassView>
+      ) : (
+        <Glass style={shape}>{plus}</Glass>
+      )}
+    </Pressable>
+  );
+}
+
+/**
+ * Several new posts, written in the post sheet as usual and swiped between. A strip under the title has one tile per post: a post
+ * of several photos (a carousel) is a stack of them. The open post's tile is ringed; tapping a tile opens its post. The link on
+ * another tile adds that whole post's photos to the open one; the link on the open post's tile, when it has several photos,
+ * splits it back into one post a photo. The strip follows the page you swipe to. Posting posts them all, each as it's written;
+ * cancelling drops them all.
  */
 function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (drafts: Draft[]) => void; onClose: () => void }) {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
-  const [height, setHeight] = useState(0);
+  const nextKey = useRef(drafts.length);
+  const [posts, setPosts] = useState<BatchPost[]>(() => drafts.map((draft, key) => ({ key, draft })));
   const [index, setIndex] = useState(0);
-  // Each is a card a little narrower than the screen, so the edges of the ones either side show, and the cards sit apart.
-  const page = Math.round(width * CARD_SCALE);
-  const step = page + CARD_GAP;
-  const side = (width - page) / 2;
+  const [height, setHeight] = useState(0);
+  // Each post's photos as they are now, as ones are removed in its sheet, so its tile in the strip follows.
+  const [live, setLive] = useState<Record<number, Photo[]>>({});
   const sheets = useRef<(SheetHandle | null)[]>([]);
+  const pager = useRef<ScrollViewInstance>(null);
+  const strip = useRef<ScrollViewInstance>(null);
+  const groupX = useRef<number[]>([]);
 
-  const post = () => onPost(sheets.current.flatMap((s) => (s ? [s.build()] : [])));
+  // What's been typed so far, so a post that's joined or split keeps it.
+  const current = (): BatchPost[] =>
+    posts.map((p, i) => ({
+      ...p,
+      draft: sheets.current[i]?.build() ?? p.draft,
+    }));
+  const post = () => onPost(current().map((p) => p.draft));
+
+  // After a join or split the pager is made afresh, at its first page: back to the open one.
+  const postKeys = posts.map((p) => p.key).join(',');
+  useEffect(() => {
+    pager.current?.scrollTo({ x: index * width, animated: false });
+    // Only when the posts change, not as the open one does (swiping and tapping move the pager themselves).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postKeys, height > 0]);
+
+  const go = (i: number, animated: boolean) => {
+    setIndex(i);
+    pager.current?.scrollTo({ x: i * width, animated });
+    strip.current?.scrollTo({
+      x: Math.max(0, (groupX.current[i] ?? 0) - 20),
+      animated: true,
+    });
+  };
+
+  // All of post `i`'s photos into the open post, after its own, and its note and song with them; the post `i` is dropped.
+  const addToOpen = (i: number) => {
+    const now = current();
+    const into = now[index].draft;
+    const from = now[i].draft;
+    if (into.content.kind !== 'photo' || from.content.kind !== 'photo' || i === index) return;
+    const photos = [...into.content.photos, ...from.content.photos];
+    if (photos.length > MAX_PHOTOS) {
+      Alert.alert(`A post holds up to ${MAX_PHOTOS} photos`, 'Take some out to add these.');
+      return;
+    }
+    const note = [textOf(into.content), textOf(from.content)].filter((t) => t.trim()).join('\n\n');
+    const merged: BatchPost = {
+      key: nextKey.current++,
+      showPhoto: into.content.photos.length,
+      draft: {
+        ...into,
+        content: {
+          ...into.content,
+          photos,
+          note: note || undefined,
+          song: into.content.song ?? from.content.song,
+        },
+      },
+    };
+    LayoutAnimation.configureNext(LAYOUT_SPRING);
+    setPosts(now.flatMap((p, j) => (j === index ? [merged] : j === i ? [] : [p])));
+    // Dropping a post before the open one moves it up a place.
+    setIndex(i < index ? index - 1 : index);
+  };
+
+  // A photo the open post's sheet has just let go of, as a post of its own just after it, without a note or song. The open post and its
+  // sheet are left as they are, so only the strip changes.
+  const splitOff = (photo: Photo) => {
+    const open = posts[index].draft;
+    if (open.content.kind !== 'photo') return;
+    const out: BatchPost = { key: nextKey.current++, draft: { ...open, content: { ...open.content, photos: [photo], note: undefined, song: undefined } } };
+    LayoutAnimation.configureNext(LAYOUT_SPRING);
+    setPosts([...posts.slice(0, index + 1), out, ...posts.slice(index + 1)]);
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
-      <SheetToolbar title={`New Photo (${index + 1} of ${drafts.length})`} doneLabel={`Post ${drafts.length}`} canDone onCancel={onClose} onDone={post} />
-      {/* Where you are among them. */}
-      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, paddingTop: 10, paddingBottom: 4 }}>
-        {drafts.map((_, i) => (
-          <View key={i} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: i === index ? colors.onBoard : colors.onBoardMuted, opacity: i === index ? 1 : 0.4 }} />
-        ))}
+      <SheetToolbar
+        title={posts.length > 1 ? `New Photo (${index + 1} of ${posts.length})` : 'New Photo'}
+        doneLabel={posts.length > 1 ? `Post ${posts.length}` : 'Post'}
+        canDone
+        onCancel={onClose}
+        onDone={post}
+      />
+      <View style={{ height: THUMB + 36 }}>
+        {/* The tiles already there aren't animated in as the sheet opens. */}
+        <LayoutAnimationConfig skipEntering>
+          <ScrollView
+            ref={strip}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              paddingHorizontal: 20,
+              paddingVertical: 10,
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexGrow: 1,
+            }}
+          >
+            {posts.map((p, i) => {
+              const photos = live[p.key] ?? photosOf(p.draft);
+              const open = i === index;
+              // A stack: the first photo in front, up to two more peeking out behind it, up and to the right.
+              const layers = Math.min(photos.length, 3);
+              const poses = STACK_POSES[p.key % STACK_POSES.length];
+              // Room for the photos' turns when there are several.
+              const size = THUMB + (layers > 1 ? 16 : 8);
+              return (
+                <View
+                  key={p.key}
+                  onLayout={(e) => void (groupX.current[i] = e.nativeEvent.layout.x)}
+                  style={{ width: size, height: size, marginHorizontal: 4 }}
+                >
+                  <Pressable
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      go(i, false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Post ${i + 1}${photos.length > 1 ? `, ${photos.length} photos` : ''}`}
+                    accessibilityState={{ selected: open }}
+                    style={{ flex: 1, opacity: open ? 1 : 0.6 }}
+                  >
+                    {/* Back to front, so the first photo is on top. */}
+                    {photos.slice(0, layers).map((photo, k) => (
+                      <StackLayer key={k} photo={photo} pose={layers === 1 ? { r: 0, x: 0, y: 0 } : poses[k]} front={k === 0} open={open} depth={layers - k} />
+                    ))}
+                    {photos.length > 3 ? (
+                      <View
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          bottom: 0,
+                          zIndex: 9,
+                          minWidth: 18,
+                          height: 18,
+                          borderRadius: 9,
+                          paddingHorizontal: 4,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: colors.board,
+                        }}
+                      >
+                        <Text variant="label" style={{ color: colors.onBoard, fontSize: 11, lineHeight: 14 }}>
+                          {photos.length}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </Pressable>
+                  {/* Another post's tile can be added to the open one. */}
+                  {open ? null : <AddBadge onPress={() => addToOpen(i)} label={`Add post ${i + 1} to the open post`} />}
+                </View>
+              );
+            })}
+          </ScrollView>
+        </LayoutAnimationConfig>
       </View>
       <View style={{ flex: 1 }} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
         {height > 0 ? (
           <ScrollView
+            ref={pager}
             horizontal
-            snapToInterval={step}
-            decelerationRate="fast"
+            pagingEnabled
             showsHorizontalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingHorizontal: side - CARD_GAP / 2 }}
-            onMomentumScrollEnd={(e) => setIndex(Math.min(drafts.length - 1, Math.max(0, Math.round(e.nativeEvent.contentOffset.x / step))))}
+            onMomentumScrollEnd={(e) => {
+              const i = Math.min(posts.length - 1, Math.max(0, Math.round(e.nativeEvent.contentOffset.x / width)));
+              if (i !== index) {
+                setIndex(i);
+                strip.current?.scrollTo({
+                  x: Math.max(0, (groupX.current[i] ?? 0) - 20),
+                  animated: true,
+                });
+              }
+            }}
           >
-            {drafts.map((d, i) => (
-              <View
-                key={i}
-                style={{
-                  width: page,
-                  height,
-                  marginHorizontal: CARD_GAP / 2,
-                  borderRadius: 28,
-                  overflow: 'hidden',
-                  backgroundColor: colors.widgetFill,
-                  // The ones not in front are dimmed a little, as well as cut off.
-                  opacity: i === index ? 1 : 0.55,
-                }}
-              >
-                <Sheet embedded pageWidth={page} ref={(s) => void (sheets.current[i] = s)} draft={d} onPost={() => {}} onClose={onClose} />
+            {posts.map((p, i) => (
+              <View key={p.key} style={{ width, height }}>
+                <Sheet
+                  embedded
+                  ref={(s) => void (sheets.current[i] = s)}
+                  draft={p.draft}
+                  startPhoto={p.showPhoto}
+                  onPost={() => {}}
+                  onClose={onClose}
+                  onSplitOff={splitOff}
+                  onPhotos={(photos) => setLive((now) => ({ ...now, [p.key]: photos }))}
+                />
               </View>
             ))}
           </ScrollView>
@@ -145,7 +461,9 @@ function Sheet({
   onPost,
   onClose,
   embedded = false,
-  pageWidth,
+  onSplitOff,
+  onPhotos,
+  startPhoto,
   ref,
 }: {
   draft: Draft;
@@ -153,22 +471,33 @@ function Sheet({
   onClose: () => void;
   /** One of a batch's pages: no toolbar of its own, and it hands over its draft when asked (`ref`). */
   embedded?: boolean;
-  /** How wide it's laid out, when that's less than the screen (a batch's cards, which show the next one's edge). */
-  pageWidth?: number;
+  /** In a batch: gets a photo that's been taken out, to make a post of its own. */
+  onSplitOff?: (photo: Photo) => void;
+  /** In a batch: told the photos each time they change, so the strip can show them. */
+  onPhotos?: (photos: Photo[]) => void;
+  /** Which photo to open on, when it's one that's just been added. */
+  startPhoto?: number;
   ref?: Ref<SheetHandle>;
 }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const screen = useWindowDimensions();
-  // As wide as the screen, or the card it's laid out in, when it's one of a batch's.
-  const width = pageWidth ?? screen.width;
+  const width = screen.width;
   const [text, setText] = useState(textOf(draft.content));
   // Location's field is hidden for now; a post that already has one keeps it.
   const [location] = useState(draft.content.kind === 'photo' ? (draft.content.location ?? '') : '');
   const [size, setSize] = useState<SongSize>(draft.content.kind === 'song' ? (draft.content.size ?? 'default') : 'default');
   // The song added to photos or a note.
   const [photoSong, setPhotoSong] = useState<SongInfo | undefined>(draft.content.kind === 'song' ? undefined : draft.content.song);
-  const [photos, setPhotos] = useState<Photo[]>(draft.content.kind === 'photo' ? draft.content.photos : []);
+  const [photos, setPhotosState] = useState<Photo[]>(draft.content.kind === 'photo' ? draft.content.photos : []);
+  // Which photo the carousel is showing, when it's asked to show one (the ones just added).
+  const [show, setShow] = useState<ShowPage>({ page: startPhoto ?? 0, n: 0 });
+  const setPhotos = (next: Photo[]) => {
+    // The photos, and what's below them, ease to their new places rather than jumping.
+    LayoutAnimation.configureNext(LAYOUT_SPRING);
+    setPhotosState(next);
+    onPhotos?.(next);
+  };
   const isNote = draft.content.kind === 'note';
   const canPost = !isNote || text.trim().length > 0;
   const editing = draft.id !== undefined;
@@ -193,14 +522,26 @@ function Sheet({
     setShownDate(d);
     setDateChanged(true);
   };
-  useImperativeHandle(ref, () => ({ build: () => ({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos, date) }) }));
+  useImperativeHandle(ref, () => ({
+    build: () => ({
+      ...draft,
+      content: withTyped(draft.content, text, location, size, photoSong, photos, date),
+    }),
+  }));
   // The song as it'll look, without what's being typed below. (Photos have their own layout.)
   const dateField = (
     <View style={{ marginTop: space[3], gap: space[2] }}>
       <DateField value={shownDate} onChange={setDate} />
       {shortcut ? (
         <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'flex-start', paddingHorizontal: 20 }}>
-          <Text variant="label" style={{ color: colors.onBoardSelected, fontSize: 16, lineHeight: 22 }}>
+          <Text
+            variant="label"
+            style={{
+              color: colors.onBoardSelected,
+              fontSize: 16,
+              lineHeight: 22,
+            }}
+          >
             {shortcut.label}
           </Text>
         </Pressable>
@@ -211,6 +552,20 @@ function Sheet({
   // The photos' preview is smaller than in the feed, to leave room for the rows below it.
   const previewWidth = Math.round((width - PHOTO_SHEET_PAD * 2) * PREVIEW_SCALE);
 
+  // In a batch, a photo can leave the stack for a post of its own, or be removed altogether.
+  const askWhatToDo = (i: number) =>
+    Alert.alert(`Photo ${i + 1}`, undefined, [
+      {
+        text: 'Separate from post',
+        onPress: () => {
+          setPhotos(photos.filter((_, j) => j !== i));
+          onSplitOff?.(photos[i]);
+        },
+      },
+      { text: 'Remove photo', style: 'destructive', onPress: () => setPhotos(photos.filter((_, j) => j !== i)) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+
   // The system picker can't open with these already selected, so what's picked is added after them rather than replacing them.
   async function addPhotos() {
     const room = MAX_PHOTOS - photos.length;
@@ -220,21 +575,34 @@ function Sheet({
     }
     try {
       const picked = await pickPhotos(room);
-      if (picked.length > 0) setPhotos((now) => [...now, ...picked].slice(0, MAX_PHOTOS));
+      if (picked.length > 0) {
+        setPhotos([...photos, ...picked].slice(0, MAX_PHOTOS));
+        setShow((now) => ({ page: photos.length, n: now.n + 1 }));
+      }
     } catch (e) {
       Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));
     }
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: embedded ? 'transparent' : colors.board }}>
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: embedded ? 'transparent' : colors.board,
+      }}
+    >
       {embedded ? null : (
         <SheetToolbar
           title={editing ? EDIT_TITLES[draft.content.kind] : NEW_TITLES[draft.content.kind]}
           doneLabel={editing ? 'Save' : 'Post'}
           canDone={canPost}
           onCancel={onClose}
-          onDone={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos, date) })}
+          onDone={() =>
+            onPost({
+              ...draft,
+              content: withTyped(draft.content, text, location, size, photoSong, photos, date),
+            })
+          }
         />
       )}
 
@@ -244,11 +612,16 @@ function Sheet({
           automaticallyAdjustKeyboardInsets
           keyboardShouldPersistTaps="handled"
           // From Figma (130:123): a smaller preview, then the caption and a row each for the song and location.
-          contentContainerStyle={{ paddingHorizontal: PHOTO_SHEET_PAD, paddingTop: space[6], paddingBottom: insets.bottom + PAD }}
+          contentContainerStyle={{
+            paddingHorizontal: PHOTO_SHEET_PAD,
+            paddingTop: space[6],
+            paddingBottom: insets.bottom + PAD,
+          }}
         >
           <View style={{ alignSelf: 'center' }}>
             <Photos
               photos={photos}
+              showPage={show}
               width={previewWidth}
               // A photo post keeps at least one.
               overlay={
@@ -257,7 +630,7 @@ function Sheet({
                       <View style={{ position: 'absolute', top: 8, right: 8 }}>
                         <GlassButton
                           icon={<Icon ios="xmark" material="close" size={14} color={colors.onBoard} />}
-                          onPress={() => setPhotos((now) => now.filter((_, j) => j !== i))}
+                          onPress={() => (onSplitOff ? askWhatToDo(i) : setPhotos(photos.filter((_, j) => j !== i)))}
                           accessibilityLabel={`Remove photo ${i + 1}`}
                         />
                       </View>
@@ -266,7 +639,13 @@ function Sheet({
               }
             />
             {/* In the photo's bottom-right corner (above the dots, when there are several). */}
-            <View style={{ position: 'absolute', right: 8, top: photosHeight(photos, previewWidth) - 36 - 8 }}>
+            <View
+              style={{
+                position: 'absolute',
+                right: 8,
+                top: photosHeight(photos, previewWidth) - 36 - 8,
+              }}
+            >
               <GlassButton
                 icon={<Icon ios="plus" material="add" size={16} color={colors.onBoard} />}
                 onPress={() => void addPhotos()}
@@ -287,7 +666,17 @@ function Sheet({
             keyboardAppearance="dark"
             placeholder="Add caption"
             placeholderTextColor={colors.onBoardMuted}
-            style={[type.composerLabel, { color: colors.onBoard, padding: 0, marginTop: 20, minHeight: 44, textAlignVertical: 'top' }, noOutline]}
+            style={[
+              type.composerLabel,
+              {
+                color: colors.onBoard,
+                padding: 0,
+                marginTop: 20,
+                minHeight: 44,
+                textAlignVertical: 'top',
+              },
+              noOutline,
+            ]}
           />
           {dateField}
         </ScrollView>
@@ -297,7 +686,12 @@ function Sheet({
           automaticallyAdjustKeyboardInsets
           keyboardShouldPersistTaps="handled"
           // The same side margins as the feed, so the preview is the size it will be.
-          contentContainerStyle={{ paddingHorizontal: FEED_PAD, paddingTop: PAD, paddingBottom: insets.bottom + PAD, gap: space[5] }}
+          contentContainerStyle={{
+            paddingHorizontal: FEED_PAD,
+            paddingTop: PAD,
+            paddingBottom: insets.bottom + PAD,
+            gap: space[5],
+          }}
         >
           {media ? <PostMedia post={media} width={width - FEED_PAD * 2} /> : null}
           {/* A note can have a song too, above its words as in the feed. */}
@@ -314,7 +708,16 @@ function Sheet({
             placeholder={isNote ? 'What’s on your mind?' : 'Add a note…'}
             placeholderTextColor={colors.onBoardMuted}
             // A note is written in the type it's shown in.
-            style={[isNote ? type.postCaption : type.sheetBody, { color: colors.onBoard, padding: 0, minHeight: isNote ? 160 : 60, textAlignVertical: 'top' }, noOutline]}
+            style={[
+              isNote ? type.postCaption : type.sheetBody,
+              {
+                color: colors.onBoard,
+                padding: 0,
+                minHeight: isNote ? 160 : 60,
+                textAlignVertical: 'top',
+              },
+              noOutline,
+            ]}
           />
           {dateField}
         </ScrollView>

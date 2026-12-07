@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD } from '@/components/BoardHeader';
 import { useHomeLock } from '@/components/home/Home';
-import { photoPosts, type Grouping } from '@/posts/bulk';
+import { photoPosts } from '@/posts/bulk';
 import { BULK_PHOTOS, MAX_PHOTOS, pickPhotos, takePhoto } from '@/posts/photo';
 import type { Photo } from '@/posts/types';
 import type { SongInfo } from '@/posts/song';
@@ -60,28 +60,16 @@ export function NewPost({
     try {
       const photos = option === 'camera' ? await takePhoto() : await pickPhotos(BULK_PHOTOS);
       if (photos.length === 1) setDraft({ content: { kind: 'photo', photos } });
-      else if (photos.length > 1) askHowToPost(photos);
+      else if (photos.length > 1) startEach(photos);
     } catch (e) {
       Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));
     }
   }
 
-  // Several photos picked at once: as posts of up to ten photos each, or one each, written side by side in the post sheet.
-  function askHowToPost(photos: Photo[]) {
-    const start = (grouping: Grouping) => {
-      const posts = photoPosts(photos, grouping, MAX_PHOTOS);
-      // Each starts from the date its photos were taken, if they say; the sheet can switch it to today.
-      startBatch(posts.map((content) => ({ content, createdAt: content.date })));
-    };
-    const together = Math.ceil(photos.length / MAX_PHOTOS);
-    Alert.alert(`${photos.length} photos`, 'How should they be posted?', [
-      {
-        text: together === 1 ? 'One post' : `${together} posts of up to ${MAX_PHOTOS}`,
-        onPress: () => start('together'),
-      },
-      { text: `A post for each photo (${photos.length})`, onPress: () => start('each') },
-      { text: 'Cancel', style: 'cancel' },
-    ]);
+  // Several photos picked at once: a post for each, written side by side in the post sheet, where they can be grouped into carousels.
+  // Each starts from the date its photo was taken, if it says; the sheet can switch it to today.
+  function startEach(photos: Photo[]) {
+    startBatch(photoPosts(photos, 'each', MAX_PHOTOS).map((content) => ({ content, createdAt: content.date })));
   }
 
   // iOS: the system text prompt, as when adding a bookmark in Safari.
