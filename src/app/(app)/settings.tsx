@@ -1,7 +1,11 @@
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { useState } from 'react';
 import { Alert, Platform, View } from 'react-native';
 
 import { useAuth } from '@/auth/AuthProvider';
 import { Button, Card, Notice, Screen, Tag, Text } from '@/components/ui';
+import { localStore } from '@/db/localStore';
 import { LOCAL_ONLY } from '@/lib/localMode';
 import { syncEngine } from '@/sync/syncEngine';
 import { describeSyncStatus, syncTone, useSyncStatus } from '@/sync/useSyncStatus';
@@ -17,8 +21,20 @@ function confirm(message: string, onConfirm: () => void) {
   ]);
 }
 
+// TEMPORARY: saves every stored entry exactly as it is on the device (still encrypted, nothing readable) to one file and
+// opens the share sheet, so a copy can be kept before signing up clears them. Remove once that's done.
+async function exportEncryptedEntries(): Promise<string> {
+  const entries = await localStore.listActive();
+  const file = new File(Paths.cache, 'journal-encrypted-entries.json');
+  file.create({ overwrite: true });
+  file.write(JSON.stringify({ exportedAt: Date.now(), count: entries.length, entries }));
+  if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri, { mimeType: 'application/json' });
+  return `${entries.length} entries`;
+}
+
 export default function Settings() {
   const { email, signOut } = useAuth();
+  const [exporting, setExporting] = useState(false);
   const sync = useSyncStatus();
 
   function handleSignOut() {
@@ -37,6 +53,28 @@ export default function Settings() {
           There is no account. Entries are saved only on this device and do not sync. Turn this off by removing
           EXPO_PUBLIC_LOCAL_ONLY from .env.local.
         </Notice>
+        <Card>
+          <Text variant="h3">Export encrypted entries</Text>
+          <Text tone="muted">Saves a copy of every entry on this device, still encrypted, to a file you can keep.</Text>
+          <View style={{ alignItems: 'flex-start', marginTop: 4 }}>
+            <Button
+              label="Export"
+              variant="secondary"
+              size="small"
+              loading={exporting}
+              onPress={async () => {
+                setExporting(true);
+                try {
+                  Alert.alert('Exported', await exportEncryptedEntries());
+                } catch (e) {
+                  Alert.alert('Could not export', e instanceof Error ? e.message : String(e));
+                } finally {
+                  setExporting(false);
+                }
+              }}
+            />
+          </View>
+        </Card>
       </Screen>
     );
   }
