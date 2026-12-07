@@ -22,9 +22,10 @@ import { syncEngine } from '../sync/syncEngine';
  * signedOut      no account session
  * recoveryPhrase just signed up; showing the recovery phrase before continuing
  * locked         account session exists but the master key isn't on this device (e.g. a new browser tab)
+ * keyMissing    local-only mode: entries are on this device but their key isn't (see `startFresh`); nothing is overwritten
  * ready          unlocked; entries can be read and written
  */
-export type AuthStatus = 'loading' | 'signedOut' | 'recoveryPhrase' | 'locked' | 'ready';
+export type AuthStatus = 'loading' | 'signedOut' | 'recoveryPhrase' | 'locked' | 'keyMissing' | 'ready';
 
 type PendingSignUp = { phrase: string; masterKey: Uint8Array };
 
@@ -38,6 +39,10 @@ type AuthContextValue = {
   signIn(email: string, password: string): Promise<void>;
   unlock(password: string): Promise<void>;
   signOut(): Promise<void>;
+  /** Local-only mode, key missing: look for the key again (say, after restoring a backup). */
+  retryKey(): Promise<void>;
+  /** Local-only mode, key missing: gives up on the entries here, deletes them, and starts with a new key. */
+  startFresh(): Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -47,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [unlocked, setUnlocked] = useState(false);
   const [pending, setPending] = useState<PendingSignUp | null>(null);
+  const [keyMissing, setKeyMissing] = useState(false);
 
   const activate = useCallback(async (masterKey: Uint8Array) => {
     await saveMasterKey(masterKey);
@@ -54,17 +60,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUnlocked(true);
   }, []);
 
+  // Local-only mode: no account, so reuse this device's key. A new key is only made when there's nothing it could be
+  // mistaken for: if entries are here but the key isn't (or can't be read right now), it's never replaced, since that
+  // would leave every entry unreadable for good.
+  const openLocal = useCallback(async () => {
+    let key: Uint8Array | null = null;
+    let unreadable = false;
+    try {
+      key = await loadMasterKey();
+    } catch {
+      unreadable = true;
+    }
+    if (!key && (unreadable || (await localStore.listActiveStamps()).length > 0)) {
+      setKeyMissing(true);
+      return;
+    }
+    // Marks the local data as not belonging to an account, so a later real
+    // sign-in clears it instead of syncing entries encrypted with this key.
+    await localStore.setMeta('userId', 'local');
+    await activate(key ?? randomBytes(32));
+    setKeyMissing(false);
+  }, [activate]);
+
+  const retryKey = useCallback(() => openLocal(), [openLocal]);
+
+  const startFresh = useCallback(async () => {
+    await localStore.clear();
+    await clearMasterKey();
+    await openLocal();
+  }, [openLocal]);
+
   useEffect(() => {
     let cancelled = false;
     if (LOCAL_ONLY) {
-      // No account: reuse this device's key, or make one the first time.
       (async () => {
-        const key = (await loadMasterKey()) ?? randomBytes(32);
+        await openLocal();
         if (cancelled) return;
-        // Marks the local data as not belonging to an account, so a later real
-        // sign-in clears it instead of syncing entries encrypted with this key.
-        await localStore.setMeta('userId', 'local');
-        await activate(key);
         setInitializing(false);
       })();
       return () => {
@@ -86,17 +117,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       sub.subscription.unsubscribe();
     };
-  }, [activate]);
+  }, [activate, openLocal]);
 
   const status: AuthStatus = initializing
     ? 'loading'
     : pending
       ? 'recoveryPhrase'
-      : !session && !LOCAL_ONLY
-        ? 'signedOut'
-        : !unlocked
-          ? 'locked'
-          : 'ready';
+      : keyMissing
+        ? 'keyMissing'
+        : !session && !LOCAL_ONLY
+          ? 'signedOut'
+          : !unlocked
+            ? 'locked'
+            : 'ready';
 
   useEffect(() => {
     if (status !== 'ready' || LOCAL_ONLY) return;
@@ -187,8 +220,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn,
       unlock,
       signOut,
+      retryKey,
+      startFresh,
     }),
-    [status, session, pending, signUp, acknowledgeRecoveryPhrase, signIn, unlock, signOut],
+    [status, session, pending, signUp, acknowledgeRecoveryPhrase, signIn, unlock, signOut, retryKey, startFresh],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

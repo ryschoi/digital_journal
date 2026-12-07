@@ -19,8 +19,8 @@ import type { Collection, Post } from '@/posts/types';
 
 import { Feed, type FeedFocus, type FeedStage, type PhotoRect } from './Feed';
 
-/** How the posts show: scattered on the map, or one after another down the page as a feed. */
-export type PhotosView = 'map' | 'feed';
+/** How the posts show: scattered on the map, one after another down the page as a feed, or all at once in a grid (when it's given one). */
+export type PhotosView = 'map' | 'feed' | 'grid';
 
 /**
  * Switching between the map and the feed from a header: the one being left lifts a little towards you as it fades, and the
@@ -98,6 +98,7 @@ export function MapFeed({
   collections,
   topInset,
   map,
+  grid,
   onView,
   newPost = true,
   loadingMore,
@@ -112,6 +113,8 @@ export function MapFeed({
   /** How tall the header floating over both is. */
   topInset: number;
   map: (wiring: MapWiring) => ReactNode;
+  /** A grid of every post to open on, which opens one in the feed with `open`, and where going back from the feed returns to. */
+  grid?: (open: (postId: string) => void) => ReactNode;
   onView?: (view: PhotosView) => void;
   /** Whether the feed has its + for posting. */
   newPost?: boolean;
@@ -121,16 +124,21 @@ export function MapFeed({
 }) {
   // The day to scroll the feed to; `n` counts asks, so asking for the same day again scrolls again.
   const [focus, setFocus] = useState<FeedFocus | null>(null);
-  const [view, setViewOnly] = useState<PhotosView>('map');
+  const [view, setViewOnly] = useState<PhotosView>(grid ? 'grid' : 'map');
+  // Where tapping a post in the feed goes back to: the grid, if that's where the feed was opened from, otherwise the map.
+  const backTo = useRef<'map' | 'grid'>(grid ? 'grid' : 'map');
   const heard = useStable((v: PhotosView) => onView?.(v));
   const setView = (v: PhotosView) => {
     setViewOnly(v);
     heard(v);
   };
-  const mapLook = useLook(true);
+  const mapLook = useLook(!grid);
   const feedLook = useLook(false);
+  const gridLook = useLook(!!grid);
   const mapStyle = useAnimatedStyle(() => lookStyle(mapLook));
   const feedStyle = useAnimatedStyle(() => lookStyle(feedLook));
+  const gridStyle = useAnimatedStyle(() => lookStyle(gridLook));
+  const looks = { map: mapLook, feed: feedLook, grid: gridLook };
   // The feed's built unseen soon after it's first shown (or as soon as it's needed), then kept.
   const [feedBuilt, setFeedBuilt] = useState(false);
   useEffect(() => {
@@ -138,8 +146,8 @@ export function MapFeed({
     return () => clearTimeout(later);
   }, []);
   // From the header: the one being left lifts away, the other settles in.
-  const lift = (to: PhotosView) => {
-    const [coming, going] = to === 'feed' ? [feedLook, mapLook] : [mapLook, feedLook];
+  const lift = (to: PhotosView, leaving: PhotosView = view) => {
+    const [coming, going] = [looks[to], looks[leaving]];
     const from = (start: number, end: number) =>
       withSequence(withTiming(start, { duration: 0 }), withDelay(LIFT_IN_DELAY_MS, withTiming(end, LIFT_IN)));
     coming.opacity.set(from(0, 1));
@@ -188,10 +196,12 @@ export function MapFeed({
     // A song or a note has no photo to glide to its place in the feed: the feed just fades in, scrolled to it, as it does from the header's button.
     if (post.kind !== 'photo') {
       setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo, n: (f?.n ?? 0) + 1 }));
+      backTo.current = 'map';
       setView('feed');
       lift('feed');
       return;
     }
+    backTo.current = 'map';
     hideNow(feedLook);
     cancelAnimation(around);
     around.set(0);
@@ -201,6 +211,17 @@ export function MapFeed({
     // Where it's going, straight away, so the header's button turns with it (nothing can be touched meanwhile).
     setView('feed');
     giveUp.current = setTimeout(revealFeed, OPEN_GIVE_UP_MS);
+  });
+  // A post tapped in the grid: the feed fades in over it, scrolled to the post (as from the header's button, since a tile
+  // isn't a photo to glide into its place).
+  const openFromGrid = useStable((id: string) => {
+    const post = posts.find((p) => p.id === id);
+    if (!post || opening || closing) return;
+    setFeedBuilt(true);
+    backTo.current = 'grid';
+    setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo: 0, n: (f?.n ?? 0) + 1 }));
+    setView('feed');
+    lift('feed');
   });
   const onFocusPhoto = useStable((to: PhotoRect) => {
     setOpening((o) => (o && !o.to ? { ...o, to } : o));
@@ -228,6 +249,11 @@ export function MapFeed({
   const onPlaced = useStable(() => closeStep('placed'));
   const closePost = useStable((postId: string, photo: PhotoRect | null, page: number) => {
     if (opening || closing) return;
+    if (backTo.current === 'grid') {
+      setView('grid');
+      lift('grid');
+      return;
+    }
     const post = posts.find((p) => p.id === postId);
     const from = post?.kind === 'photo' ? photo : null;
     showMapAt({ postId, photo: page, from });
@@ -255,8 +281,10 @@ export function MapFeed({
       if (to === view || between) return;
       setStaged(null);
       setFeedBuilt(true);
-      if (to === 'feed') setFocus((f) => ({ day: dayKey(), n: (f?.n ?? 0) + 1 }));
-      else showMapAt({});
+      if (to === 'feed') {
+        setFocus((f) => ({ day: dayKey(), n: (f?.n ?? 0) + 1 }));
+        if (view !== 'feed') backTo.current = view === 'grid' ? 'grid' : 'map';
+      } else if (to === 'map') showMapAt({});
       setView(to);
       lift(to);
     },
@@ -267,6 +295,7 @@ export function MapFeed({
       setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo: 0, n: (f?.n ?? 0) + 1 }));
       showNow(feedLook);
       hideNow(mapLook);
+      hideNow(gridLook);
       setView('feed');
     },
     openDay: (day) => {
@@ -274,6 +303,7 @@ export function MapFeed({
       setFocus((f) => ({ day, n: (f?.n ?? 0) + 1 }));
       showNow(feedLook);
       hideNow(mapLook);
+      hideNow(gridLook);
       setView('feed');
     },
   }));
@@ -290,6 +320,11 @@ export function MapFeed({
       <Animated.View pointerEvents={view === 'map' && !between ? 'auto' : 'none'} style={[fill, mapStyle]}>
         {map(wiring)}
       </Animated.View>
+      {grid ? (
+        <Animated.View pointerEvents={view === 'grid' && !between ? 'auto' : 'none'} style={[fill, gridStyle]}>
+          {grid(openFromGrid)}
+        </Animated.View>
+      ) : null}
       {feedBuilt ? (
         <Animated.View pointerEvents={view === 'feed' && !between ? 'auto' : 'none'} style={[fill, feedStyle]}>
           <Feed

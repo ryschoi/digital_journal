@@ -9,8 +9,8 @@ import { Icon } from '@/components/feed/Icon';
 import type { PhotosView } from '@/components/feed/MapFeed';
 import { useTheme } from '@/theme/useTheme';
 
-/** The Posts page, counting from the dots. */
-const PHOTOS = 1;
+/** The Posts page, the first. */
+const PHOTOS = 0;
 /** The view button's new icon turns in as the Posts page switches, in step with it. */
 const ICON_IN = new Keyframe({
   0: { opacity: 0, transform: [{ rotate: '-90deg' }, { scale: 0.6 }] },
@@ -20,7 +20,7 @@ const ICON_IN = new Keyframe({
 const BLUR_BELOW = 20;
 
 /**
- * The names of the pages along the top: Dots, Posts, Songs, Collections, the one you're
+ * The names of the pages along the top: Posts, Songs, Collections, the one you're
  * on (`page`) brightest. Tap one to go to it, or swipe along it to turn the pages, even from the photo map, which keeps sideways drags for itself. It
  * stays put while the pages move under it. On the Posts page, a button on the right switches it between the map and the
  * feed (`view`, `onView`).
@@ -40,7 +40,6 @@ export function CalendarHeader({
   const headerHeight = useHeaderHeight();
 
   const titles = [
-    { label: 'Dots', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Dots</RNText> },
     { label: 'Posts', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Posts</RNText> },
     { label: 'Songs', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Songs</RNText> },
     { label: 'Collections', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Collections</RNText> },
@@ -72,7 +71,7 @@ export function CalendarHeader({
             </View>
           }
           right={
-            page === PHOTOS ? <ViewToggle view={view} onView={onView} /> : undefined
+            page === PHOTOS ? <ViewToggle view={view} onView={onView} views={['grid', 'feed', 'map']} /> : undefined
           }
         />
       </PageSwipe>
@@ -81,24 +80,35 @@ export function CalendarHeader({
 }
 
 /**
- * Switches posts between the map and the feed (see MapFeed): just its icon, no circle behind it, which turns in on each
- * switch, but not as the button appears.
+ * Switches posts between the views they show in (see MapFeed; the map and the feed unless `views` says otherwise), one after
+ * the other: its icon is the next one's, with no circle behind it, and turns in on each switch, but not as the button appears.
  */
-export function ViewToggle({ view, onView }: { view: PhotosView; onView: (view: PhotosView) => void }) {
+export function ViewToggle({
+  view,
+  onView,
+  views = ['map', 'feed'],
+}: {
+  view: PhotosView;
+  onView: (view: PhotosView) => void;
+  views?: PhotosView[];
+}) {
+  const next = views[(views.indexOf(view) + 1) % views.length];
   const { colors } = useTheme();
   return (
     <LayoutAnimationConfig skipEntering>
       <Pressable
-        onPress={() => onView(view === 'map' ? 'feed' : 'map')}
+        onPress={() => onView(next)}
         accessibilityRole="button"
-        accessibilityLabel={view === 'map' ? 'Show as a feed' : 'Show on the map'}
+        accessibilityLabel={next === 'feed' ? 'Show as a feed' : next === 'grid' ? 'Show as a grid' : 'Show on the map'}
         hitSlop={12}
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         {/* Keyed, so each switch turns the new icon in. */}
         <Animated.View key={view} entering={ICON_IN}>
-          {view === 'map' ? (
+          {next === 'feed' ? (
             <Icon ios="rectangle.grid.1x2" material="view_agenda" size={20} color={colors.onBoard} />
+          ) : next === 'grid' ? (
+            <Icon ios="square.grid.3x3" material="grid_view" size={20} color={colors.onBoard} />
           ) : (
             <Icon ios="photo.on.rectangle.angled" material="dashboard" size={20} color={colors.onBoard} />
           )}

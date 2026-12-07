@@ -10,8 +10,8 @@ import { PhotoMap } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
 import { MapFeed, type MapFeedHandle, type PhotosView } from '@/components/feed/MapFeed';
 import { PhotoZoomProvider } from '@/components/feed/PhotoZoom';
+import { PostGrid } from '@/components/feed/PostGrid';
 import { CollectionsPage } from '@/components/collections/CollectionsPage';
-import { DotTimeline } from '@/components/dots/DotTimeline';
 import { useJournal } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
 
@@ -39,15 +39,14 @@ export function useHomeLock(locked: boolean) {
   }, [locked, setLocked]);
 }
 
-/** The pages: your dots (a timeline), every photo, every song, your collections. */
-const DOTS = 0;
-const PHOTOS = 1;
-const PAGES = 4;
+/** The pages: your posts, every song, your collections. (The dots page, a timeline of your posts, is hidden for now.) */
+const PHOTOS = 0;
+const PAGES = 3;
 
 /**
- * The app's pages side by side, swiped between: your dots (a timeline of your posts), every photo, every song, and your
- * collections, under a header naming them. It opens on the dots. The photos show on the map or, switched from
- * the header, as a feed of every post one after another (where new posts are made). There's no history: wherever you go is where you
+ * The app's pages side by side, swiped between: your posts, every song, and your
+ * collections, under a header naming them. It opens on the posts, which show in a grid (a finger over one enlarges it) or, switched
+ * from the header, on the map or as a feed of every post one after another (where new posts are made). There's no history: wherever you go is where you
  * are, so there's nothing to go back to.
  */
 export function Home() {
@@ -63,15 +62,15 @@ function HomePages() {
   const headerHeight = useHeaderHeight();
   const { posts, collections, loadingMore, waiting } = useJournal();
   const [locked, setLocked] = useState(false);
-  // The Posts page: the map or the feed (see MapFeed), for the header's button.
-  const [photosView, setPhotosView] = useState<PhotosView>('map');
+  // The Posts page: the grid, the map or the feed (see MapFeed), for the header's button.
+  const [photosView, setPhotosView] = useState<PhotosView>('grid');
   const mapFeed = useRef<MapFeedHandle>(null);
 
   const pager = useAnimatedRef<Animated.ScrollView>();
   const x = useSharedValue(0);
-  // Opens on the dots.
-  const [page, setPage] = useState(DOTS);
-  const shown = useSharedValue(DOTS);
+  // Opens on the posts.
+  const [page, setPage] = useState(PHOTOS);
+  const shown = useSharedValue(PHOTOS);
   const onScroll = useAnimatedScrollHandler((e) => {
     x.set(e.contentOffset.x);
     const p = Math.round(e.contentOffset.x / width);
@@ -120,17 +119,14 @@ function HomePages() {
                 scrollEnabled={!locked}
                 showsHorizontalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
-                // Opens on the dots.
-                contentOffset={{ x: DOTS * width, y: 0 }}
+                // Opens on the posts.
+                contentOffset={{ x: PHOTOS * width, y: 0 }}
                 onScroll={onScroll}
                 scrollEventThrottle={16}
                 style={{ flex: 1 }}
               >
-                {/* The pages start under the header. The dots, the photos and the feed run on up under it (behind its blur)
-                    as they scroll, rather than being cut off below it; the songs stay below it. */}
-                <View style={{ width }}>
-                  <DotTimeline posts={posts} />
-                </View>
+                {/* The pages start under the header. The posts run on up under it (behind its blur) as they scroll, rather
+                    than being cut off below it; the songs stay below it. */}
                 <View style={{ width }}>
                   <MapFeed
                     ref={mapFeed}
@@ -140,6 +136,7 @@ function HomePages() {
                     onView={setPhotosView}
                     loadingMore={loadingMore}
                     waiting={waiting}
+                    grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} />}
                     map={(wiring) => (
                       <PhotoMap posts={posts} collections={collections} topInset={headerHeight} loadingMore={loadingMore} waiting={waiting} {...wiring} />
                     )}

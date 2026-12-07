@@ -40,6 +40,9 @@ function RootNavigator() {
       <Stack.Protected guard={status === 'locked'}>
         <Stack.Screen name="unlock" />
       </Stack.Protected>
+      <Stack.Protected guard={status === 'keyMissing'}>
+        <Stack.Screen name="key-missing" />
+      </Stack.Protected>
     </Stack>
   );
 }
