@@ -50,7 +50,8 @@
         }
       ],
       "@react-native-community/datetimepicker",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-audio"
     ],
     "scheme": "journal",
     "experiments": {

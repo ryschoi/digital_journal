@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { BlurTargetView } from "expo-blur";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   Linking,
   Pressable,
@@ -63,7 +63,8 @@ const GAP = COVER * 0.75;
 const PACKED = 14;
 /** How many songs show on each side of the front one before the stacks fade out. */
 const BEHIND = 14;
-const BEFORE = 8;
+/** Past songs run off the bottom left of the screen before they fade, so none visibly goes see-through. */
+const BEFORE = 14;
 
 /** How far along the axis a cover sits, `p` places from the front (negative: scrolled past, toward the bottom left). */
 function along(p: number) {
@@ -75,7 +76,7 @@ function along(p: number) {
 
 type Song = SongOf;
 
-function StackedCover({
+const StackedCover = memo(function StackedCover({
   song,
   index,
   scroll,
@@ -92,7 +93,8 @@ function StackedCover({
   /** Where the front cover's top-left sits, in the stack's own space. */
   front: { x: number; y: number };
   isFront: boolean;
-  onPress: () => void;
+  /** Stable across renders, so a cover only re-renders when its own props change. */
+  onPress: (index: number, url: string) => void;
 }) {
   const { colors, shadow } = useTheme();
   const style = useAnimatedStyle(() => {
@@ -123,7 +125,7 @@ function StackedCover({
       style={[style, { boxShadow: shadow.high, borderRadius: RADIUS }]}
     >
       <Pressable
-        onPress={onPress}
+        onPress={() => onPress(index, song.song.url)}
         accessibilityRole="button"
         accessibilityLabel={
           isFront
@@ -138,9 +140,14 @@ function StackedCover({
             borderRadius: RADIUS,
             overflow: "hidden",
             borderCurve: "continuous",
-            backgroundColor: colors.widgetFill,
+            // Solid, so covers behind never show through one that has no art yet.
+            backgroundColor: colors.board,
           }}
         >
+          <View
+            pointerEvents="none"
+            style={[StyleSheet.absoluteFill, { backgroundColor: colors.widgetFill }]}
+          />
           {song.song.artworkUrl ? (
             <Image
               source={{ uri: song.song.artworkUrl }}
@@ -165,7 +172,7 @@ function StackedCover({
       </Pressable>
     </Animated.View>
   );
-}
+});
 
 /**
  * Every song posted, newest first, as covers standing in a row that
@@ -185,17 +192,14 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
   const songs = useMemo(() => songsOf(posts), [posts]);
 
   const ref = useAnimatedRef<Animated.ScrollView>();
-  const scroll = useSharedValue(0);
+  // It opens scrolled to the bottom, so dragging down (the way the covers move) brings older songs forward.
+  const end = (songs.length - 1) * STEP;
+  // Starts where the list opens, so the covers never disagree with it, even before its first scroll event.
+  const scroll = useSharedValue(end);
   const onScroll = useAnimatedScrollHandler((e) => {
     scroll.set(e.contentOffset.y);
   });
-  // It opens scrolled to the bottom, so dragging down (the way the covers move) brings older songs forward.
-  const end = (songs.length - 1) * STEP;
   const at = useDerivedValue(() => (end - scroll.value) / STEP);
-  // Match where the list opens, before its first scroll event.
-  useEffect(() => {
-    scroll.set(end);
-  }, [end, scroll]);
 
   // The song at the front, for its caption and so the covers already scrolled past don't take taps.
   const [frontIndex, setFrontIndex] = useState(0);
@@ -220,12 +224,25 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
     },
   );
 
-  function bringForward(i: number) {
-    scheduleOnUI(() => {
-      "worklet";
-      scrollTo(ref, 0, end - i * STEP, true);
-    });
-  }
+  // Read through refs so the cover handlers never change, and swiping doesn't re-render every cover.
+  const frontRef = useRef(frontIndex);
+  frontRef.current = frontIndex;
+  const endRef = useRef(end);
+  endRef.current = end;
+  const onCoverPress = useCallback(
+    (index: number, url: string) => {
+      if (index === frontRef.current) {
+        void Linking.openURL(url);
+        return;
+      }
+      const to = endRef.current - index * STEP;
+      scheduleOnUI(() => {
+        "worklet";
+        scrollTo(ref, 0, to, true);
+      });
+    },
+    [ref],
+  );
 
   // The scroll bar along the bottom, from the oldest song (left) to the newest (right). Dragging it moves the covers along, and
   // they settle on the nearest song once it's let go. Out of the way while a note's open.
@@ -244,6 +261,16 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
   };
   const scrubHidden = useDerivedValue(() => noteOpen);
 
+  const front = useMemo(
+    () =>
+      size
+        ? {
+            x: size.width / 2 - COVER / 2,
+            y: size.height * 0.55 - COVER / 2 + COVERS_LOWER,
+          }
+        : { x: 0, y: 0 },
+    [size],
+  );
   if (songs.length === 0) {
     return (
       <View style={{ flex: 1 }}>
@@ -262,12 +289,8 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
   }
 
   // The front cover sits in the middle, with the stacks running off toward the corners on either side.
-  const front = size
-    ? {
-        x: size.width / 2 - COVER / 2,
-        y: size.height * 0.55 - COVER / 2 + COVERS_LOWER,
-      }
-    : { x: 0, y: 0 };
+  // The room below the container, down to the bottom of the screen.
+  const below = insets.bottom + BOTTOM_SPACE + (songs.length > 1 ? SCRUB_ROOM + SCRUB_LOWER : 0);
   const current = songs[Math.min(frontIndex, songs.length - 1)];
 
   return (
@@ -284,24 +307,44 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
       >
         {size ? (
           // On Android, the note's blur needs to know what's under it.
-          <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
+          // Reaches down past the container, to the bottom of the screen, so covers and their shadows fade out under the
+          // scroll bar's shade instead of being cut off in a hard line where the container ends.
+          <BlurTargetView
+            ref={blurTarget}
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: 0,
+              bottom: -below,
+            }}
+          >
             <Animated.ScrollView
               ref={ref}
-              // Remount when songs are added or removed, so it starts at the bottom again.
-              key={songs.length}
               contentOffset={{ x: 0, y: end }}
+              // When songs are added or removed, go back to the bottom. Remounting here left the covers
+              // out of step with the list, shifting the whole stack down.
+              onContentSizeChange={() =>
+                ref.current?.scrollTo({ x: 0, y: end, animated: false })
+              }
               onScroll={onScroll}
               scrollEventThrottle={16}
               showsVerticalScrollIndicator={false}
               snapToInterval={STEP}
               decelerationRate="fast"
               contentContainerStyle={{
-                height: size.height + (songs.length - 1) * STEP,
+                height: size.height + below + (songs.length - 1) * STEP,
               }}
             >
               {/* Oldest first, so newer covers are drawn over the ones behind them. */}
+              {/* Only those near the front are drawn: the rest are invisible, and a cover (with its image) for every song used enough memory to crash. */}
               {songs
                 .map((song, index) => ({ song, index }))
+                .filter(
+                  ({ index }) =>
+                    index >= frontIndex - BEFORE - 3 &&
+                    index <= frontIndex + BEHIND + 3,
+                )
                 .reverse()
                 .map(({ song, index }) => (
                   <StackedCover
@@ -312,11 +355,7 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
                     at={at}
                     front={front}
                     isFront={index === frontIndex}
-                    onPress={() =>
-                      index === frontIndex
-                        ? void Linking.openURL(song.song.url)
-                        : bringForward(index)
-                    }
+                    onPress={onCoverPress}
                   />
                 ))}
             </Animated.ScrollView>

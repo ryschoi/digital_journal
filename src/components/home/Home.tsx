@@ -39,13 +39,13 @@ export function useHomeLock(locked: boolean) {
   }, [locked, setLocked]);
 }
 
-/** The pages: your posts, every song, your collections. (The dots page, a timeline of your posts, is hidden for now.) */
+/** The pages: your posts, your collections, every song. (The dots page, a timeline of your posts, is hidden for now.) */
 const PHOTOS = 0;
 const PAGES = 3;
 
 /**
- * The app's pages side by side, swiped between: your posts, every song, and your
- * collections, under a header naming them. It opens on the posts, which show in a grid (a finger over one enlarges it) or, switched
+ * The app's pages side by side, swiped between: your posts, your collections, and
+ * every song, under a header naming them. It opens on the posts, which show in a grid (a finger over one enlarges it) or, switched
  * from the header, on the map or as a feed of every post one after another (where new posts are made). There's no history: wherever you go is where you
  * are, so there's nothing to go back to.
  */
@@ -142,11 +142,11 @@ function HomePages() {
                     )}
                   />
                 </View>
-                <View style={{ width, paddingTop: headerHeight }}>
-                  <SongStack posts={posts} />
-                </View>
                 <View style={{ width }}>
                   <CollectionsPage posts={posts} collections={collections} />
+                </View>
+                <View style={{ width, paddingTop: headerHeight }}>
+                  <SongStack posts={posts} />
                 </View>
               </Animated.ScrollView>
             </GestureDetector>

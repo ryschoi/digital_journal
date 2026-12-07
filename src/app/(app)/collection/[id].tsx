@@ -40,6 +40,7 @@ import {
   linerPosts,
   Tracklist,
 } from "@/components/collections/LinerNotesContent";
+import { usePreview } from "@/posts/usePreview";
 import { useTheme } from "@/theme/useTheme";
 
 /** How long after leaving a deleted collection's screen it's deleted: about as long as going back takes. */
@@ -144,6 +145,8 @@ export default function CollectionScreen() {
   // Without photos, the songs and notes are listed on the screen itself.
   const listed = !hasPhotos && hasLinerNotes(shown);
   const { songs, notes } = useMemo(() => linerPosts(shown), [shown]);
+  // The soundtrack in order, oldest first: what a preview that ends goes on to (see usePreview).
+  const soundtrack = useMemo(() => songs.map((s) => s.song), [songs]);
   // Without photos there's no map or feed, and with one added again it starts on the map.
   if (!hasPhotos && view !== "map") setView("map");
   // The liner notes are only over the map; the feed has the songs and notes in it.
@@ -161,6 +164,27 @@ export default function CollectionScreen() {
   const map = useRef<PostMapHandle>(null);
   const [touring, setTouring] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  // The photo in focus on the map, or the post the feed rests on, plays its song's preview, if it has one (see usePreview).
+  const [focusedPost, setFocusedPost] = useState<string | null>(null);
+  const [feedPost, setFeedPost] = useState<string | null>(null);
+  const inFeed = view === "feed";
+  const watched = inFeed ? feedPost : focusedPost;
+  const watchedPost = byId.get(watched ?? "");
+  // On the map only photos have songs in focus; in the feed, any post with one (a song post, or a note or photos with a song).
+  const watchedSong =
+    watchedPost?.kind === "photo" || (inFeed && watchedPost)
+      ? watchedPost.song
+      : undefined;
+  // A photo or post with no song leaves the music going; it fades out when nothing's in focus any more (or the page is left).
+  const { state: preview, playing } = usePreview(
+    watchedSong,
+    focused && !picking && (view === "map" || inFeed) && watched !== null,
+    soundtrack,
+    touring && !inFeed,
+    watched,
+    // In the feed it's the post's own song, over and over.
+    inFeed,
+  );
   const { choicesFor, sheets } = usePostActions({ posts, collections });
 
   // Holding a photo on the map: its menu, as its ⋮ has it (Edit, Delete), and taking it out of the collection, in between.
@@ -214,7 +238,12 @@ export default function CollectionScreen() {
               posts={shown}
               collections={collections}
               topInset={headerHeight}
-              onView={setView}
+              onView={(to) => {
+                setView(to);
+                // The post it rested on is stale once it's left.
+                if (to !== "feed") setFeedPost(null);
+              }}
+              onCentred={setFeedPost}
               // Posts are added from the header's +, from all of them.
               newPost={false}
               // Its feed goes one post at a time, the one in the middle lit up.
@@ -234,6 +263,8 @@ export default function CollectionScreen() {
                   ref={map}
                   onTouring={setTouring}
                   onFocus={setZoomed}
+                  onFocusPost={setFocusedPost}
+                  preview={preview}
                   // An empty collection is just empty board.
                   empty={collection ? "" : "This collection was deleted."}
                 />
@@ -310,6 +341,7 @@ export default function CollectionScreen() {
           <LinerNotes
             ref={liner}
             posts={shown}
+            playing={playing}
             onHold={(postId) =>
               askToRemove(() => void setInCollection(id, postId, false))
             }

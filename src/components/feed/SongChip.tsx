@@ -46,7 +46,7 @@ function Bar({ ms, delay, color }: { ms: number; delay: number; color: string })
 }
 
 /** Three little bars bouncing, as music apps show beside the song that's playing. They hold still with Reduce Motion on. */
-function SoundBars() {
+export function SoundBars() {
   const { colors } = useTheme();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 1.5, height: BAR_MAX }}>

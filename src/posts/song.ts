@@ -81,4 +81,63 @@ async function fetchAppleMusicInfo(link: string): Promise<SongInfo> {
   return { url: song ? `${base}?i=${song}` : base, title, artist: result.artistName, artworkUrl };
 }
 
-type AppleResult = { trackName?: string; collectionName?: string; artistName?: string; artworkUrl100?: string };
+type AppleResult = {
+  trackName?: string;
+  collectionName?: string;
+  artistName?: string;
+  artworkUrl100?: string;
+  previewUrl?: string;
+};
+
+const previews = new Map<string, Promise<string | null>>();
+
+const plain = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    // "(feat. X)" and "- Remastered 2011" don't change which song it is; a remix, live or acoustic version does.
+    .replace(/[(\[]\s*(?:feat|ft|with|from)\b.*?[)\]]|\s-\s(?:feat|ft|with|remaster).*$/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/**
+ * The Apple Music equivalent of a song (by its title and artist), if there's a confident one: same title, and the artist
+ * named in both. A near miss is left out, as a preview of the wrong song is worse than none.
+ */
+export function matchPreview(song: Pick<SongInfo, 'title' | 'artist'>, results: AppleResult[]): string | null {
+  const title = plain(song.title);
+  const artist = song.artist ? plain(song.artist.split(/,|&| and /)[0]) : '';
+  if (!title) return null;
+  const hit = results.find((r) => {
+    if (!r.previewUrl || !r.trackName || plain(r.trackName) !== title) return false;
+    return !artist || plain(r.artistName ?? '').includes(artist) || artist.includes(plain(r.artistName ?? ''));
+  });
+  return hit?.previewUrl ?? null;
+}
+
+async function lookUpPreview(song: Pick<SongInfo, 'url' | 'title' | 'artist'>): Promise<string | null> {
+  const parsed = isAppleMusic(song.url) ? parseAppleMusicLink(song.url) : null;
+  const api = parsed
+    ? `https://itunes.apple.com/lookup?id=${parsed.id}&country=${parsed.country}`
+    : `https://itunes.apple.com/search?entity=song&limit=10&term=${encodeURIComponent([song.title, song.artist].filter(Boolean).join(' '))}`;
+  const res = await fetch(api);
+  if (!res.ok) return null;
+  const results = ((await res.json()) as { results?: AppleResult[] }).results ?? [];
+  return parsed ? (results[0]?.previewUrl ?? null) : matchPreview(song, results);
+}
+
+/**
+ * The ~30 second preview of a song, if it has one. Spotify no longer gives previews out, so a Spotify song is matched to
+ * Apple Music's by title and artist (only those two words leave the device); an Apple Music song is looked up by its id. Done
+ * when it's wanted rather than saved with the post. Remembered for the session; null when there's none, or on any failure.
+ */
+export function fetchPreviewUrl(song: Pick<SongInfo, 'url' | 'title' | 'artist'>): Promise<string | null> {
+  const cached = previews.get(song.url);
+  if (cached) return cached;
+  const found = lookUpPreview(song).catch(() => null);
+  // A failed lookup isn't remembered, so it's tried again next time.
+  void found.then((url) => url ?? previews.delete(song.url));
+  previews.set(song.url, found);
+  return found;
+}

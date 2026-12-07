@@ -4,33 +4,16 @@ import type { ReactNode } from 'react';
 import { Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 
 import { PAD } from '@/components/BoardHeader';
+import type { SongInfo } from '@/posts/song';
 import { songsOf, type NotePost, type Post, type SongOf } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
+import { SoundBars } from '../feed/SongChip';
 
 type Song = SongOf;
 type Note = NotePost & Post;
 
-/**
- * The covers in the peek row stand as on the Songs page (SongStack), only small: upright, turned to face the bottom left,
- * lined up along an axis rising to the top right at the same angle, evenly spaced, the newest at the front. At most
- * `STACKED` of them.
- */
-const PEEK_COVER = 32;
-const ANGLE = 30;
-const TURN = Math.cos((ANGLE * Math.PI) / 180);
-const AXIS = { x: Math.cos((ANGLE * Math.PI) / 180), y: Math.sin((ANGLE * Math.PI) / 180) };
-/** How far down a cover's near edge slopes from its middle, once it's turned. */
-const SLOPE = ((PEEK_COVER * TURN) / 2) * Math.tan((ANGLE * Math.PI) / 180);
-/** How far apart along the axis each cover is from the next. */
-const SPACING = 8;
-const STACKED = 3;
-/** Its corners and the faint edge just inside it, in proportion to the Songs page's. */
-const PEEK_RADIUS = 4;
-const PEEK_OUTLINE = 1;
-/** How far along the axis a cover sits, `i` places back from the front. */
-const alongAt = (i: number) => i * SPACING;
 /** A song's cover in the tracklist. */
 const ROW_COVER = 44;
 
@@ -52,59 +35,26 @@ export function countsOf(songs: Song[], notes: Note[]) {
   return [songs.length ? plural(songs.length, 'song') : null, notes.length ? plural(notes.length, 'note') : null].filter(Boolean).join(' · ');
 }
 
-/** The row that shows while the sheet's down: the first few songs' covers stacked up, how many songs and notes, and `trailing` (a chevron). */
-export function PeekRow({ songs, notes, trailing }: { songs: Song[]; notes: Note[]; trailing?: ReactNode }) {
-  const { colors, space, type, shadow } = useTheme();
-  // Newest at the front. (`songs` is oldest first.)
-  const stacked = songs.filter((s) => s.song.artworkUrl).reverse().slice(0, STACKED);
-  const furthest = alongAt(stacked.length - 1);
-  const rise = furthest * AXIS.y;
-  // The covers are narrowed as they turn, so their sides sit this far in from their boxes.
-  const inset = (PEEK_COVER * (1 - TURN)) / 2;
+/** The row that shows while the sheet's down: how many songs and notes (or, while a preview plays, the song), and `trailing` (a chevron). */
+export function PeekRow({ songs, notes, playing, trailing }: { songs: Song[]; notes: Note[]; playing?: SongInfo | null; trailing?: ReactNode }) {
+  const { colors, space, type } = useTheme();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3], paddingHorizontal: PAD }}>
-      {stacked.length ? (
-        <View style={{ width: PEEK_COVER * TURN + furthest * AXIS.x, height: PEEK_COVER + SLOPE * 2 + rise }}>
-          {/* Furthest back first, so the ones in front are drawn over them. */}
-          {stacked
-            .map((s, i) => ({ s, i }))
-            .reverse()
-            .map(({ s, i }) => (
-              <View
-                key={s.id}
-                style={{
-                  position: 'absolute',
-                  left: alongAt(i) * AXIS.x - inset,
-                  top: SLOPE + rise - alongAt(i) * AXIS.y,
-                  width: PEEK_COVER,
-                  height: PEEK_COVER,
-                  borderRadius: PEEK_RADIUS,
-                  boxShadow: shadow.low,
-                  transform: [{ skewY: `${ANGLE}deg` }, { scaleX: TURN }],
-                }}
-              >
-                <View
-                  style={{
-                    flex: 1,
-                    borderRadius: PEEK_RADIUS,
-                    borderCurve: 'continuous',
-                    overflow: 'hidden',
-                    backgroundColor: colors.widgetFill,
-                  }}
-                >
-                  <Image source={{ uri: s.song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} />
-                  <View
-                    pointerEvents="none"
-                    style={[StyleSheet.absoluteFill, { borderRadius: PEEK_RADIUS, borderCurve: 'continuous', borderWidth: PEEK_OUTLINE, borderColor: colors.coverOutline }]}
-                  />
-                </View>
-              </View>
-            ))}
+      {/* Centred (the chevron's width is left empty at the other end to balance it). Whatever's playing takes the counts' place:
+          its sound bars, then its name and artist. */}
+      {trailing ? <View style={{ width: 16 }} /> : null}
+      {playing ? (
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space[2] }}>
+          <SoundBars />
+          <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard, flexShrink: 1, textAlign: 'center' }]}>
+            {[playing.title, playing.artist].filter(Boolean).join(' · ')}
+          </RNText>
         </View>
-      ) : null}
-      <RNText numberOfLines={1} style={[type.fanLabel, { color: colors.onBoardMuted, flex: 1 }]}>
-        {countsOf(songs, notes)}
-      </RNText>
+      ) : (
+        <RNText numberOfLines={1} style={[type.fanLabel, { color: colors.onBoardMuted, flex: 1, textAlign: 'center' }]}>
+          {countsOf(songs, notes)}
+        </RNText>
+      )}
       {trailing}
     </View>
   );

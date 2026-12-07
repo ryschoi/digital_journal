@@ -98,18 +98,18 @@ const liquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlass
 const STACK_POSES = [
   [
     { r: 1.5, x: 0, y: 0 },
-    { r: -8, x: -3, y: -1 },
-    { r: 7, x: 4, y: -3 },
+    { r: -11, x: -9, y: -1 },
+    { r: 9, x: 9, y: -3 },
   ],
   [
     { r: -1.5, x: 0, y: 0 },
-    { r: 6, x: 3, y: -2 },
-    { r: -9, x: -4, y: 1 },
+    { r: 8, x: 8, y: -2 },
+    { r: -12, x: -9, y: 2 },
   ],
   [
     { r: 0, x: 0, y: 0 },
-    { r: -5, x: -2, y: -3 },
-    { r: 10, x: 3, y: 0 },
+    { r: -8, x: -6, y: -4 },
+    { r: 12, x: 8, y: 1 },
   ],
 ];
 /** A spring like the system's own: quick, with a little give at the end. */
@@ -365,12 +365,13 @@ function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (dra
               const layers = Math.min(photos.length, 3);
               const poses = STACK_POSES[p.key % STACK_POSES.length];
               // Room for the photos' turns when there are several.
-              const size = THUMB + (layers > 1 ? 16 : 8);
+              const width = THUMB + (layers > 1 ? 32 : 8);
+            const height = THUMB + (layers > 1 ? 16 : 8);
               return (
                 <View
                   key={p.key}
                   onLayout={(e) => void (groupX.current[i] = e.nativeEvent.layout.x)}
-                  style={{ width: size, height: size, marginHorizontal: 4 }}
+                  style={{ width, height, marginHorizontal: 4 }}
                 >
                   <Pressable
                     onPress={() => {

@@ -1,4 +1,4 @@
-import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
+import DateTimePicker, { type DateTimePickerChangeEvent } from '@react-native-community/datetimepicker';
 import { useState } from 'react';
 import { Platform } from 'react-native';
 
@@ -15,19 +15,18 @@ export function DateField({ value, onChange }: DateFieldProps) {
   if (Platform.OS === 'ios') {
     return (
       <DateCard value={value} adjusting={adjusting} onPress={() => setAdjusting((a) => !a)}>
-        <DateTimePicker value={date} mode="datetime" display="inline" themeVariant="dark" onChange={(_, picked) => picked && onChange(picked.getTime())} />
+        <DateTimePicker value={date} mode="datetime" display="inline" themeVariant="dark" onValueChange={(_, picked) => onChange(picked.getTime())} />
       </DateCard>
     );
   }
 
-  const change = (e: DateTimePickerEvent, picked?: Date) => {
-    if (e.type !== 'set' || !picked) return setStep(null);
+  const change = (_: DateTimePickerChangeEvent, picked: Date) => {
     onChange(picked.getTime());
     setStep(step === 'date' ? 'time' : null);
   };
   return (
     <DateCard value={value} adjusting={false} onPress={() => setStep('date')}>
-      {step ? <DateTimePicker value={date} mode={step} onChange={change} /> : null}
+      {step ? <DateTimePicker value={date} mode={step} onValueChange={change} onDismiss={() => setStep(null)} /> : null}
     </DateCard>
   );
 }

@@ -24,9 +24,11 @@ import {
   type PostContent,
   type SongSize,
 } from "@/posts/types";
+import type { PreviewState } from "@/posts/usePreview";
 import { useTheme } from "@/theme/useTheme";
 
 import { Icon } from "./Icon";
+import { SoundBars } from "./SongChip";
 import { PINCH_BACK, PinchBackContext, usePhotoZoom, ZOOM_MOST, ZOOM_SETTLE } from "./PhotoZoom";
 import { showActionSheet, type PostChoices } from "./postActions";
 import { usePostMenu } from "./PostMenu";
@@ -458,12 +460,12 @@ export function PostMedia({
 }
 
 /** What's above a photo post's photos: its song, and where they were taken. Nothing, if it has neither. */
-export function PhotosTopline({ post, onLongPress }: { post: PhotoPost; onLongPress?: () => void }) {
+export function PhotosTopline({ post, onLongPress, preview }: { post: PhotoPost; onLongPress?: () => void; preview?: PreviewState | null }) {
   const { colors, type } = useTheme();
   if (!post.song && !post.location) return null;
   return (
     <View style={{ gap: 6 }}>
-      {post.song ? <PhotoSong song={post.song} onLongPress={onLongPress} /> : null}
+      {post.song ? <PhotoSong song={post.song} onLongPress={onLongPress} preview={preview} /> : null}
       {post.location ? (
         <View
           style={{
@@ -495,7 +497,7 @@ export function PhotosTopline({ post, onLongPress }: { post: PhotoPost; onLongPr
 }
 
 /** The song with some photos: a small cover, then its title and artist on one line. Tapping it opens it in its app. */
-export function PhotoSong({ song, onLongPress }: { song: SongInfo; onLongPress?: () => void }) {
+export function PhotoSong({ song, onLongPress, preview }: { song: SongInfo; onLongPress?: () => void; preview?: PreviewState | null }) {
   const { colors, type } = useTheme();
   const words = [song.title, song.artist].filter(Boolean).join(" · ");
   return (
@@ -530,6 +532,9 @@ export function PhotoSong({ song, onLongPress }: { song: SongInfo; onLongPress?:
       <RNText numberOfLines={1} style={[type.postTime, { flexShrink: 1, color: colors.onBoard, includeFontPadding: false, textAlignVertical: "center" }]}>
         {words}
       </RNText>
+      {/* Whether its preview is playing (see usePreview): the sound bars, as in a new post, while it is; a slashed speaker for a song with none. */}
+      {preview === 'playing' ? <SoundBars /> : null}
+      {preview === 'none' ? <Icon ios="speaker.slash.fill" material="volume_off" size={12} color={colors.onBoardMuted} /> : null}
     </Pressable>
   );
 }

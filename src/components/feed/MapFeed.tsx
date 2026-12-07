@@ -104,10 +104,13 @@ export function MapFeed({
   loadingMore,
   waiting,
   paged = false,
+  onCentred,
   ref,
 }: {
   /** The feed one post at a time (see Feed's `paged`): a collection's. */
   paged?: boolean;
+  /** Hears which post the paged feed is resting on (see Feed's `onCentred`). */
+  onCentred?: (postId: string | null) => void;
   posts: Post[];
   collections: Collection[];
   /** How tall the header floating over both is. */
@@ -339,6 +342,7 @@ export function MapFeed({
             loadingMore={loadingMore}
             waiting={waiting}
             paged={paged}
+            onCentred={onCentred}
           />
         </Animated.View>
       ) : null}

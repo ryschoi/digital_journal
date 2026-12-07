@@ -34,6 +34,8 @@ import { usePostActions } from '@/components/feed/usePostActions';
 import { Text } from '@/components/ui';
 import { hasHue, HUES, measureOld, paletteOf, type Hue } from '@/posts/colors';
 import { dayKey } from '@/posts/days';
+import { spreadSongs } from '@/posts/spreadSongs';
+import type { PreviewState } from '@/posts/usePreview';
 import { textOf, type Collection, type Photo, type PhotoPost, type Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
@@ -118,7 +120,11 @@ const FLY_SLOWER_MAX = 0.6;
 /** On a collection's map, a pinch that ends at less than this much of the zoom it began at goes back out to all of it. */
 const PINCH_OUT = 0.9;
 /** How much the photos around the one in focus still show, faded back (see Camera's `spotlight`), and how long they take to. */
-const FADED = 0.25;
+const FADED = 0.45;
+/** How much of their size they keep as well, so more of the map shows around (and between) them. */
+const SHRUNK = 0.8;
+/** The song above a collection's focused photo has 4pt of padding at its left (as in the feed); pulled back by that, its cover lines up with the photo's left edge. */
+const TOPLINE_SHIFT = -4;
 const FADE_MS = 700;
 
 /** Moving a map (see PostMap) from outside it. */
@@ -740,12 +746,14 @@ const MapPhoto = memo(function MapPhoto({
       if (now !== before) fade.set(withTiming(now ? FADED : 1, { duration: FADE_MS }));
     },
   );
+  // Fading back, it shrinks too (about its middle), to show more around the one in focus.
+  const shrink = useDerivedValue(() => 1 - (1 - SHRUNK) * ((1 - fade.value) / (1 - FADED)));
   const style = useAnimatedStyle(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
     const press = view.pressed.value === photo.key ? view.press.value : 1;
     return {
       opacity: showing(photo, view) * fade.value,
-      transform: [{ translateX: x - photo.width / 2 }, { translateY: y - photo.height / 2 }, { scale: scale * press }],
+      transform: [{ translateX: x - photo.width / 2 }, { translateY: y - photo.height / 2 }, { scale: scale * press * shrink.value }],
     };
   });
   // Its corners round off as it grows towards showing as its post, as if it's being shaped into the feed's, and are the feed's
@@ -828,9 +836,15 @@ function FocusedPost({
   reach,
   height,
   choices,
+  preview,
+  only,
 }: {
   photo: Placed;
   post: PhotoPost & { createdAt: number };
+  /** How its song's preview is going, shown by the song. */
+  preview?: PreviewState | null;
+  /** Just what's above the photo, without the caption below it. */
+  only?: 'topline';
   view: Camera;
   middle: { x: number; y: number };
   reach: number;
@@ -866,10 +880,13 @@ function FocusedPost({
     <>
       <Animated.View pointerEvents="box-none" entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)} style={[above, { position: 'absolute' }]}>
         <Animated.View pointerEvents="box-none" style={faded}>
-          <PhotosTopline post={post} />
+          {/* A collection's, which is just the song and place, lines up with the photo's left edge. */}
+          <View style={only ? { marginLeft: TOPLINE_SHIFT } : null}>
+            <PhotosTopline post={post} preview={preview} />
+          </View>
         </Animated.View>
       </Animated.View>
-      <Animated.View
+      {only ? null : <Animated.View
         pointerEvents="box-none"
         entering={FadeIn.duration(200)}
         exiting={FadeOut.duration(150)}
@@ -883,7 +900,7 @@ function FocusedPost({
             onMore={choices ? () => showActionSheet(choices) : undefined}
           />
         </Animated.View>
-      </Animated.View>
+      </Animated.View>}
     </>
   );
 }
@@ -1415,6 +1432,8 @@ export function PostMap({
   waiting = 0,
   onTouring,
   onFocus,
+  onFocusPost,
+  preview = null,
   stepThrough = false,
   ref,
 }: {
@@ -1450,6 +1469,10 @@ export function PostMap({
   onTouring?: (touring: boolean) => void;
   /** Hears a photo's been tapped to show as its post, and that it's been left again. */
   onFocus?: (focused: boolean) => void;
+  /** Hears which post's photo is in focus (tapped, or the tour's), or null once none is. Unlike the fade, it holds through a drag. */
+  onFocusPost?: (postId: string | null) => void;
+  /** How the focused photo's song preview is going (see usePreview), shown by its song above the photo. */
+  preview?: PreviewState | null;
   /**
    * Makes the map step through its photos (a collection's): a tap zooms in on a photo (the rest fade back around it), more taps
    * go on to the photos faded around it or, off them, to the next (right of the screen) or last (left third), and a tap on the one
@@ -1722,14 +1745,17 @@ export function PostMap({
 
   // A cluster opens on the whole of it across the screen (or as it is, if that's smaller), centred.
   const fitAcross = size ? Math.min(1, Math.max(minZoom, (size.width - PAD * 2) / (extent.right - extent.left))) : 1;
+  // Which photos are on it. `placed` is rebuilt whenever the posts come in again (a sync, an edit, a label arriving) even with
+  // the same photos, and pulling the camera back out each time threw away the photo being looked at.
+  const photoKeys = useMemo(() => placed.map((p) => p.key).join('|'), [placed]);
   useEffect(() => {
     if (!round || !size) return;
     zoom.set(fitAcross);
     x.set(whole.x);
     y.set(whole.y);
-    // Once, when it's first laid out on screen, and again if its posts change.
+    // Once, when it's first laid out on screen, and again if photos come or go.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [round, size !== null, placed]);
+  }, [round, size !== null, photoKeys]);
 
   // The tour (see PostMapHandle): the camera goes to each photo in turn, oldest first, close enough in for its date and
   // caption to show under it but not so close it shows as its post, with the ones around it still in view. It glides there,
@@ -1740,11 +1766,16 @@ export function PostMap({
   useEffect(() => () => clearTimeout(tour.current.timer), []);
   // Where the map was when the tour started, which zooming back out from it goes to.
   const tourBase = useSharedValue<{ x: number; y: number; zoom: number } | null>(null);
-  // Oldest first, and a post's photos first to last.
-  const tourOrder = useMemo(
-    () => [...onMap].sort((a, b) => a.createdAt - b.createdAt || photoIndexOf(a.key, a.postId) - photoIndexOf(b.key, b.postId)),
-    [onMap],
-  );
+  // Oldest first, and a post's photos first to last. A collection's has its photos with songs spread out among the rest, so
+  // the music changes less often as it's stepped or toured through (see spreadSongs); where they sit on the map is unchanged.
+  const tourOrder = useMemo(() => {
+    const oldestFirst = [...onMap].sort((a, b) => a.createdAt - b.createdAt || photoIndexOf(a.key, a.postId) - photoIndexOf(b.key, b.postId));
+    if (!stepThrough) return oldestFirst;
+    return spreadSongs(oldestFirst, (postId) => {
+      const post = byId.get(postId);
+      return post?.kind === 'photo' ? post.song?.url : undefined;
+    });
+  }, [onMap, stepThrough, byId]);
   const tourGeo = useMemo(() => tourOrder.map(geoOf), [tourOrder]);
   // How far in a photo is zoomed in on, by the tour, or (closer) by a tap.
   const focusZoom = (p: Geo, tapped = false) => {
@@ -1815,6 +1846,11 @@ export function PostMap({
     void Haptics.selectionAsync();
     tour.current.timer = setTimeout(() => visit(i + 1), glide + stay);
   };
+  // Carries the tour on from photo `i`, wherever it was (a tap moved it).
+  const tourTo = (i: number) => {
+    clearTimeout(tour.current.timer);
+    visit(i);
+  };
   // Back out from a photo zoomed in on: to where the map was, or, if it's been dragged since, just to the zoom it was at.
   const zoomOut = () => {
     const back = beforeTap.value;
@@ -1854,6 +1890,25 @@ export function PostMap({
     () => beforeTap.value !== null,
     (now, before) => {
       if (onFocus && now !== (before ?? false)) runOnJS(onFocus)(now);
+    },
+  );
+
+  const heardFocusPost = useRef(onFocusPost);
+  const placedRef = useRef(placed);
+  useEffect(() => {
+    heardFocusPost.current = onFocusPost;
+    placedRef.current = placed;
+  });
+  // The photo in focus, for its song to show above it (a collection's map, where a tap opens the feed instead).
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const tellFocusPost = (key: string | null) => {
+    setFocusKey(key);
+    heardFocusPost.current?.(key === null ? null : (placedRef.current.find((p) => p.key === key)?.postId ?? null));
+  };
+  useAnimatedReaction(
+    () => (touring.value ? tourKey.value : (beforeTap.value?.on ?? null)),
+    (now, before) => {
+      if (now !== before) runOnJS(tellFocusPost)(now);
     },
   );
 
@@ -1974,7 +2029,8 @@ export function PostMap({
       if (now !== before) runOnJS(setSideways)(now);
     },
   );
-  // A touch on the map takes it over from the tour.
+  // Changing the zoom (a pinch) takes the map over from the tour. Taps and drags don't: a tap goes on to another photo, and the
+  // tour carries on from there.
   const takeOver = () => {
     'worklet';
     if (!touring.value) return;
@@ -1984,7 +2040,7 @@ export function PostMap({
   };
   const dragBegin = () => {
     'worklet';
-    takeOver();
+    // (A drag doesn't stop the tour; only changing the zoom does, see the pinch. The tour carries on to its next photo.)
     // Catch the map mid-glide. On a collection's map, not until it's really a drag: a tap there glides on to another photo,
     // and stopping the glide it's in the middle of as the finger goes down would leave it caught part way, twitching.
     if (stepwise) return;
@@ -2150,7 +2206,6 @@ export function PostMap({
     maxDuration: 1500,
     onBegin: (e) => {
       'worklet';
-      takeOver();
       tapped.set(false);
       const hit = onMapGeo.find((p) => {
         const d = drawn(p, view, middle, reach);
@@ -2182,6 +2237,16 @@ export function PostMap({
       // (oldest to newest) and the left third back to the last, round from the newest to the oldest and back, so a tap always
       // goes somewhere.
       if (stepwise) {
+        // Touring, a tap just moves the tour on: a photo tapped is where it goes on from, and off the photos it goes a photo
+        // forward (right of the screen) or back (left third), as if it had got there sooner.
+        if (touring.value) {
+          const n = tourGeo.length;
+          const at = tourGeo.findIndex((g) => g.key === tourKey.value);
+          const step = e.x < middle.x * 2 * BACK_ZONE ? -1 : 1;
+          const to = hit ? tourGeo.findIndex((g) => g.key === hit.key) : at < 0 ? 0 : (at + step + n) % n;
+          if (to >= 0) runOnJS(tourTo)(to);
+          return;
+        }
         const now = beforeTap.value;
         if (!hit) {
           const n = tourGeo.length;
@@ -2417,6 +2482,15 @@ export function PostMap({
                   height={size.height}
                   choices={choicesFor?.(post)}
                 />
+              ) : null;
+            })
+          : null}
+        {/* In a collection a tap opens the feed rather than showing the post's details, so the photo in focus gets just its song (a tap zooms in short of the size a post shows at, so this doesn't wait for that). */}
+        {size
+          ? onMap.map((p) => {
+              const post = stepThrough && p.key === focusKey && opens.has(p.key) ? byId.get(p.postId) : undefined;
+              return post?.kind === 'photo' && (post.song || post.location) ? (
+                <FocusedPost key={p.key} photo={p} post={post} view={view} middle={middle} reach={reach} height={size.height} preview={preview} only="topline" />
               ) : null;
             })
           : null}

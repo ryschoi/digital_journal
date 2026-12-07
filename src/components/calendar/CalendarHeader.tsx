@@ -21,7 +21,7 @@ const ICON_IN = new Keyframe({
 const BLUR_BELOW = 20;
 
 /**
- * The names of the pages along the top: Posts, Songs, Collections, the one you're
+ * The names of the pages along the top: Posts, Collections, Songs, the one you're
  * on (`page`) brightest. Tap one to go to it, or swipe along it to turn the pages, even from the photo map, which keeps sideways drags for itself. It
  * stays put while the pages move under it. On the Posts page, a button on the right switches it between the map and the
  * feed (`view`, `onView`).
@@ -42,8 +42,8 @@ export function CalendarHeader({
 
   const titles = [
     { label: 'Posts', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Posts</RNText> },
-    { label: 'Songs', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Songs</RNText> },
     { label: 'Collections', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Collections</RNText> },
+    { label: 'Songs', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Songs</RNText> },
   ];
 
   return (

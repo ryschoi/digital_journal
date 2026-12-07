@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeaderHeight } from '@/components/BoardHeader';
 import { FadeTop } from '@/components/FadeTop';
 import { READABLE, TopBlur } from '@/components/TopBlur';
+import type { SongInfo } from '@/posts/song';
 import type { Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
@@ -31,6 +32,8 @@ const SPRING = { damping: 22, stiffness: 220, mass: 0.8 };
 
 export type LinerNotesProps = {
   posts: Post[];
+  /** The song whose preview is playing, shown (with sound bars) where the counts are while the sheet's down. */
+  playing?: SongInfo | null;
   /** A song or note was held, to take it out of the collection. */
   onHold: (postId: string) => void;
   /** Whether it's on screen. Hidden, it hears `onDismiss` once it's gone, so whatever's next can show. */
@@ -57,7 +60,7 @@ export type LinerNotesHandle = {
  * to the top. The map above it still moves while it's up. Swipe down on the list (at its top) or drag the handle to bring it
  * back down, or tap the map, which calls `close` on `ref`, to put it away. Nothing shows if there are neither songs nor notes.
  */
-export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'closed', ref }: LinerNotesProps) {
+export function LinerNotes({ posts, playing, onHold, visible, onDismiss, initial = 'closed', ref }: LinerNotesProps) {
   const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
@@ -267,7 +270,7 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
                 accessibilityLabel={`Open liner notes: ${countsOf(songs, notes)}`}
                 style={[{ position: 'absolute', left: 0, right: 0, top: 0, height: PEEK, justifyContent: 'center' }, peekRow]}
               >
-                <PeekRow songs={songs} notes={notes} trailing={<Icon ios="chevron.up" material="expand_less" size={16} color={colors.onBoardMuted} />} />
+                <PeekRow songs={songs} notes={notes} playing={playing} trailing={<Icon ios="chevron.up" material="expand_less" size={16} color={colors.onBoardMuted} />} />
               </Animated.View>
           </GestureDetector>
         </View>

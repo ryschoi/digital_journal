@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { findSongLink, parseAppleMusicLink, readMeta } from './song';
+import { findSongLink, matchPreview, parseAppleMusicLink, readMeta } from './song';
 
 test('finds a link inside shared text', () => {
   assert.equal(
@@ -26,4 +26,15 @@ test('reads and decodes meta tags', () => {
   const html = '<meta property="og:title" content="Don&#39;t Stop &amp; Go"/><meta name="music:musician_description" content="A"/>';
   assert.equal(readMeta(html, 'og:title'), "Don't Stop & Go");
   assert.equal(readMeta(html, 'music:musician_description'), 'A');
+});
+
+test('matches a Spotify song to the same song on Apple Music', () => {
+  const results = [
+    { trackName: 'Blinding Lights (Remix)', artistName: 'The Weeknd', previewUrl: 'remix' },
+    { trackName: 'Blinding Lights', artistName: 'Someone Else', previewUrl: 'cover' },
+    { trackName: 'Blinding Lights - Remastered', artistName: 'The Weeknd', previewUrl: 'right' },
+  ];
+  assert.equal(matchPreview({ title: 'Blinding Lights', artist: 'The Weeknd' }, results), 'right');
+  assert.equal(matchPreview({ title: 'Heartless', artist: 'The Weeknd' }, results), null);
+  assert.equal(matchPreview({ title: 'Blinding Lights', artist: 'The Weeknd' }, []), null);
 });

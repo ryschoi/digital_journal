@@ -1,7 +1,7 @@
 import { BlurTargetView } from 'expo-blur';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FlatList, StyleSheet, Text as RNText, useWindowDimensions, View, type LayoutChangeEvent, type ListViewToken, type StyleProp, type ViewInstance, type ViewStyle } from 'react-native';
-import Animated, { runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
@@ -61,6 +61,9 @@ type Row = { post: Post; day: string; firstOfDay: boolean };
 /** The room above a row's post: more above the first of a day, so days read as groups; none above the first. */
 const roomAboveOf = (rows: Row[], i: number) => (i === 0 ? 0 : rows[i].firstOfDay ? DAY_GAP : GAP * 2);
 
+/** How long a post stays nearest the middle before `onCentred` hears of it. */
+const CENTRED_AFTER_MS = 300;
+
 /** Paged (see Feed's `paged`): how much a post above or below the one in the middle shows, once it's this far from it. */
 const UNFOCUSED = 0.4;
 const UNFOCUSED_FROM = 320;
@@ -116,12 +119,15 @@ export const Feed = memo(function Feed({
   loadingMore = false,
   waiting = 0,
   paged = false,
+  onCentred,
 }: {
   /**
    * One post at a time (a collection's feed): each comes to rest in the middle, a swipe goes on to just the next one, and
    * the ones above and below show less. Tapping one of those brings it to the middle, rather than being heard.
    */
   paged?: boolean;
+  /** Paged: hears which post is nearest the middle, once it's stayed there a moment (not as it passes), or null with none. */
+  onCentred?: (postId: string | null) => void;
   posts: Post[];
   collections: Collection[];
   focus: FeedFocus | null;
@@ -258,6 +264,31 @@ export const Feed = memo(function Feed({
     });
     return best;
   };
+
+  // Which post is nearest the middle, told once it's stayed there a moment so a swipe past several doesn't tell each.
+  const centredTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(centredTimer.current), []);
+  const tellCentred = useCallback(
+    (index: number) => {
+      clearTimeout(centredTimer.current);
+      centredTimer.current = setTimeout(() => onCentred?.(rows[index]?.post.id ?? null), CENTRED_AFTER_MS);
+    },
+    [onCentred, rows],
+  );
+  useAnimatedReaction(
+    () => {
+      if (!paged || !onCentred) return -1;
+      let best = -1;
+      for (let i = 0; i < snaps.length; i++) {
+        const s = snaps[i];
+        if (s !== null && (best < 0 || Math.abs(s - scrollY.value) < Math.abs((snaps[best] ?? 0) - scrollY.value))) best = i;
+      }
+      return best;
+    },
+    (now, before) => {
+      if (now !== before && now >= 0) runOnJS(tellCentred)(now);
+    },
+  );
 
   const targets = useMemo(() => {
     // Paged, a post's dot is where it's in the middle.
