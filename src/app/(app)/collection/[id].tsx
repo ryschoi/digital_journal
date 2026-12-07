@@ -160,12 +160,13 @@ export default function CollectionScreen() {
     else router.replace("/");
   };
 
-  // The map's tour and zoom (see PostMapHandle): whether it's touring, and whether a photo's zoomed in on.
+  // The map's tour (see PostMapHandle): whether it's touring.
   const map = useRef<PostMapHandle>(null);
   const [touring, setTouring] = useState(false);
-  const [zoomed, setZoomed] = useState(false);
   // The photo in focus on the map, or the post the feed rests on, plays its song's preview, if it has one (see usePreview).
   const [focusedPost, setFocusedPost] = useState<string | null>(null);
+  // Which photo of it, so another photo of the same post is a new focus (its song checked again) too.
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [feedPost, setFeedPost] = useState<string | null>(null);
   const inFeed = view === "feed";
   const watched = inFeed ? feedPost : focusedPost;
@@ -181,7 +182,7 @@ export default function CollectionScreen() {
     focused && !picking && (view === "map" || inFeed) && watched !== null,
     soundtrack,
     touring && !inFeed,
-    watched,
+    inFeed ? feedPost : focusedKey,
     // In the feed it's the post's own song, over and over.
     inFeed,
   );
@@ -252,7 +253,8 @@ export default function CollectionScreen() {
                 <PostMap
                   posts={shown}
                   scrollBar={false}
-                  round
+                  // Notes' words among the photos.
+                  notes
                   // It runs on under the floating header, but drags as if it started below it, so the top photos can be reached.
                   topInset={headerHeight}
                   onHold={onHold}
@@ -262,8 +264,10 @@ export default function CollectionScreen() {
                   stepThrough
                   ref={map}
                   onTouring={setTouring}
-                  onFocus={setZoomed}
-                  onFocusPost={setFocusedPost}
+                  onFocusPost={(postId, key) => {
+                    setFocusedPost(postId);
+                    setFocusedKey(key);
+                  }}
                   preview={preview}
                   // An empty collection is just empty board.
                   empty={collection ? "" : "This collection was deleted."}
@@ -298,7 +302,7 @@ export default function CollectionScreen() {
         </View>
 
         {/* Bottom right, above the liner notes' handle (or, with no songs or notes, down where it would be): play the tour from
-            the photo zoomed in on (or the first), or stop it; and, zoomed in on one, back out to all of them. */}
+            the photo zoomed in on (or the first), or stop it. */}
         {!loading && hasPhotos && view === "map" ? (
           <Animated.View
             entering={FadeIn.duration(200)}
@@ -315,24 +319,15 @@ export default function CollectionScreen() {
               alignItems: "center",
             }}
           >
-            {/* One at a time: zoomed in on a photo, the way back out; otherwise play (or, touring, pause). */}
-            {zoomed && !touring ? (
-              <CircleButton
-                systemImage="arrow.down.right.and.arrow.up.left"
-                materialIcon="zoom_out_map"
-                label="Zoom out"
-                onPress={() => map.current?.zoomOut()}
-              />
-            ) : (
-              <CircleButton
-                systemImage={touring ? "pause.fill" : "play.fill"}
-                materialIcon={touring ? "pause" : "play_arrow"}
-                label={touring ? "Pause" : "Play"}
-                onPress={() =>
-                  touring ? map.current?.pause() : map.current?.play()
-                }
-              />
-            )}
+            {/* Always the way into the tour (or, touring, to stop it), zoomed in or out: from the photo zoomed in on, or the first. */}
+            <CircleButton
+              systemImage={touring ? "pause.fill" : "play.fill"}
+              materialIcon={touring ? "pause" : "play_arrow"}
+              label={touring ? "Pause" : "Play"}
+              onPress={() =>
+                touring ? map.current?.pause() : map.current?.play()
+              }
+            />
           </Animated.View>
         ) : null}
 

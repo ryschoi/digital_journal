@@ -37,6 +37,7 @@ import { dayKey } from '@/posts/days';
 import { spreadSongs } from '@/posts/spreadSongs';
 import type { PreviewState } from '@/posts/usePreview';
 import { textOf, type Collection, type Photo, type PhotoPost, type Post } from '@/posts/types';
+import { type as typeScale } from '@/theme/typography';
 import { useTheme } from '@/theme/useTheme';
 
 import { alongPosts, BAR_BOTTOM, BAR_DROP, EdgeScrollBar, postMarks, scrolledFor, type ScrollMark } from '@/components/ScrollBar';
@@ -122,7 +123,7 @@ const PINCH_OUT = 0.9;
 /** How much the photos around the one in focus still show, faded back (see Camera's `spotlight`), and how long they take to. */
 const FADED = 0.45;
 /** How much of their size they keep as well, so more of the map shows around (and between) them. */
-const SHRUNK = 0.8;
+const SHRUNK = 0.5;
 /** The song above a collection's focused photo has 4pt of padding at its left (as in the feed); pulled back by that, its cover lines up with the photo's left edge. */
 const TOPLINE_SHIFT = -4;
 const FADE_MS = 700;
@@ -217,18 +218,20 @@ const DISC_BLEED = 2;
 const NOTE_WIDTH = 220;
 /** On the map, a note's words are cut off after this many lines, and it's only as tall as the lines it takes (about this many characters to a line). */
 const NOTE_LINES = 4;
-const NOTE_LINE_HEIGHT = 20;
-const NOTE_PER_LINE = 28;
+// A note's words are set in the caption's size (as under a photo), at NOTE_WIDTH.
+const NOTE_FONT = typeScale.postCaption.fontSize as number;
+const NOTE_LINE_HEIGHT = typeScale.postCaption.lineHeight as number;
+const NOTE_PER_LINE = 35;
 const noteAspect = (text: string) => {
   const lines = text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / NOTE_PER_LINE)), 0);
   return NOTE_WIDTH / (Math.min(NOTE_LINES, lines) * NOTE_LINE_HEIGHT);
 };
 
 /**
- * What goes on the map from `posts` (newest first): every photo; with `everything`, a song's cover (a song without one
+ * What goes on the map from `posts` (newest first): every photo (and, with `notes`, every note's words); with `everything`, a song's cover (a song without one
  * shows its title on a card) and a note's words too.
  */
-function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => boolean, songs = false): MapItem[] {
+function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => boolean, songs = false, notes = false): MapItem[] {
   return posts.flatMap((p): MapItem[] => {
     const base = { postId: p.id, day: dayKey(p.createdAt), createdAt: p.createdAt };
     if (p.kind === 'photo')
@@ -239,6 +242,11 @@ function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => bo
     if (!everything && songs && !keep) {
       if (p.kind === 'song') return [{ ...base, key: p.id, note: p.note, look: { kind: 'chip', song: p.song }, aspect: CHIP_ASPECT }];
       return p.kind === 'note' ? [{ ...base, key: p.id, look: { kind: 'note', text: textOf(p).trim() }, aspect: noteAspect(textOf(p).trim()) }] : [];
+    }
+    // Just the notes, with the photos (a collection's map): their words, as on the Posts map's everything view.
+    if (!everything && notes && p.kind === 'note') {
+      const text = textOf(p).trim();
+      return text ? [{ ...base, key: p.id, look: { kind: 'note', text }, aspect: noteAspect(text) }] : [];
     }
     if (!everything) return [];
     if (p.kind === 'song') {
@@ -1065,7 +1073,8 @@ function MapNote({ item, view, middle, reach, fade }: { item: NoteItem; view: Ca
   const card = useAnimatedStyle(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
     const press = view.pressed.value === photo.key ? view.press.value : 1;
-    const s = scale * press;
+    // Shrinks as it fades back, as the photos do (about its middle, so the card's left and top move in with it).
+    const s = scale * press * (1 - (1 - SHRUNK) * ((1 - fade.value) / (1 - FADED)));
     return {
       opacity: showing(photo, view) * fade.value,
       width: photo.width * s,
@@ -1074,8 +1083,8 @@ function MapNote({ item, view, middle, reach, fade }: { item: NoteItem; view: Ca
     };
   });
   const words = useAnimatedStyle(() => {
-    const s = drawn(photo, view, middle, reach).scale;
-    return { fontSize: 15 * k(s), lineHeight: NOTE_LINE_HEIGHT * k(s) };
+    const s = drawn(photo, view, middle, reach).scale * (1 - (1 - SHRUNK) * ((1 - fade.value) / (1 - FADED)));
+    return { fontSize: NOTE_FONT * k(s), lineHeight: NOTE_LINE_HEIGHT * k(s) };
   });
   return (
     <Animated.View pointerEvents="none" style={[card, { position: 'absolute', left: 0, top: 0, overflow: 'hidden' }]}>
@@ -1416,6 +1425,7 @@ export function PostMap({
   posts,
   everything = false,
   songs = false,
+  notes = false,
   empty,
   onHold,
   scrollBar = true,
@@ -1441,6 +1451,8 @@ export function PostMap({
   everything?: boolean;
   /** Song posts (each as a song chip) and notes (their words on a card) too, among the photos. (`everything` draws songs as discs.) */
   songs?: boolean;
+  /** Notes' words too, among the photos (a collection's map). */
+  notes?: boolean;
   /** Which photos to show, if not all of them. */
   keep?: (photo: Photo) => boolean;
   /** A round cluster with the newest in the middle (see `cluster`), rather than a timeline top to bottom; `tight` packs it closer. */
@@ -1469,8 +1481,8 @@ export function PostMap({
   onTouring?: (touring: boolean) => void;
   /** Hears a photo's been tapped to show as its post, and that it's been left again. */
   onFocus?: (focused: boolean) => void;
-  /** Hears which post's photo is in focus (tapped, or the tour's), or null once none is. Unlike the fade, it holds through a drag. */
-  onFocusPost?: (postId: string | null) => void;
+  /** Hears which post's photo is in focus (tapped, or the tour's), and which photo of the map it is, or null once none is. Unlike the fade, it holds through a drag. */
+  onFocusPost?: (postId: string | null, key: string | null) => void;
   /** How the focused photo's song preview is going (see usePreview), shown by its song above the photo. */
   preview?: PreviewState | null;
   /**
@@ -1492,9 +1504,9 @@ export function PostMap({
   // `posts` is newest first.
   // Only some of the photos showing, they're drawn closer together.
   const placed = useMemo(() => {
-    const items = itemsOf(posts, everything, keep, songs);
+    const items = itemsOf(posts, everything, keep, songs, notes);
     return round ? cluster(items, round === 'tight' ? TIGHT_CLUSTER : CLUSTER) : scatter(items, keep ? TIGHT_SPACING : ROOMY_SPACING);
-  }, [posts, everything, round, keep, songs]);
+  }, [posts, everything, round, keep, songs, notes]);
   const grow = round ? CLUSTER.grow : MIDDLE_SCALE;
   // The edges of every photo at its biggest, in the map's own units.
   const extent = useMemo(() => {
@@ -1841,7 +1853,9 @@ export function PostMap({
       return endTour();
     }
     tourKey.set(p.key);
-    const stay = TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, (p.note?.trim().length ?? 0) * TOUR_READ_MS_PER_CHAR);
+    // A note is read in full on the map, so its words give the time, as a photo's caption does.
+    const words = p.look.kind === 'note' ? p.look.text : (p.note ?? '');
+    const stay = TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, words.trim().length * TOUR_READ_MS_PER_CHAR);
     const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, { by: TOUR_LINGER, ms: stay });
     void Haptics.selectionAsync();
     tour.current.timer = setTimeout(() => visit(i + 1), glide + stay);
@@ -1903,7 +1917,7 @@ export function PostMap({
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const tellFocusPost = (key: string | null) => {
     setFocusKey(key);
-    heardFocusPost.current?.(key === null ? null : (placedRef.current.find((p) => p.key === key)?.postId ?? null));
+    heardFocusPost.current?.(key === null ? null : (placedRef.current.find((p) => p.key === key)?.postId ?? null), key);
   };
   useAnimatedReaction(
     () => (touring.value ? tourKey.value : (beforeTap.value?.on ?? null)),
@@ -2257,9 +2271,11 @@ export function PostMap({
           return;
         }
         // Dragged since, nothing's in focus, so even the one that was is brought back into focus first.
-        // The one in focus opens in the feed, with its post in the middle (a song or a note, which don't, just stay).
+        // The one in focus opens in the feed, with its post in the middle.
         if (now?.on === hit.key && !roaming.value) {
           if (opens.has(hit.key)) openInFeed(hit);
+          // A note has no photo to glide to the feed's: its post just opens there.
+          else if (plainOpens.has(hit.key)) runOnJS(openPlain)(hit.postId);
         } else focusOn(hit);
         return;
       }
