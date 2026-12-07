@@ -5,6 +5,7 @@ import Animated, { Easing, Keyframe, LayoutAnimationConfig } from 'react-native-
 import { BoardHeader, useHeaderHeight } from '@/components/BoardHeader';
 import { READABLE, TopBlur } from '@/components/TopBlur';
 import { PagerContext, PageSwipe } from '@/components/home/pager';
+import { SettingsButton } from '@/components/calendar/SettingsButton';
 import { Icon } from '@/components/feed/Icon';
 import type { PhotosView } from '@/components/feed/MapFeed';
 import { useTheme } from '@/theme/useTheme';
@@ -71,7 +72,12 @@ export function CalendarHeader({
             </View>
           }
           right={
-            page === PHOTOS ? <ViewToggle view={view} onView={onView} views={['grid', 'feed', 'map']} /> : undefined
+            page === PHOTOS ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
+                <SettingsButton />
+                <ViewToggle view={view} onView={onView} views={['grid', 'feed', 'map']} />
+              </View>
+            ) : undefined
           }
         />
       </PageSwipe>
