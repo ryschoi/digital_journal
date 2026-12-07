@@ -168,7 +168,7 @@ export function PostGrid({
   const insets = useSafeAreaInsets();
   const pagerGesture = usePagerGesture();
   const { colors, type } = useTheme();
-  const { sheets, draft, setDraft } = usePostActions({ posts, collections });
+  const { sheets, draft, setDraft, startBatch } = usePostActions({ posts, collections });
 
   const areaTop = topInset + GAP;
   const areaWidth = width - FEED_PAD * 2;
@@ -318,7 +318,7 @@ export function PostGrid({
       {posts.length === 0 && !loadingMore ? (
         <RNText style={[type.small, { position: 'absolute', alignSelf: 'center', top: areaTop + 40, color: colors.onBoardMuted }]}>No posts yet</RNText>
       ) : null}
-      <NewPost setDraft={setDraft} writing={draft !== null} />
+      <NewPost setDraft={setDraft} startBatch={startBatch} writing={draft !== null} />
       {sheets}
     </View>
   );

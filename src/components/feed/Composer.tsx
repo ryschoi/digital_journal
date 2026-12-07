@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Alert, Modal, Pressable, ScrollView, TextInput, useWindowDimensions, View, type TextStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -41,24 +41,127 @@ function withTyped(content: PostContent, text: string, location: string, size: S
   return { ...content, photos, note, location: location.trim() || undefined, song, date };
 }
 
+/** A batch's cards are this much of the screen's width, so the next one's edge shows; and the space between them. */
+const CARD_SCALE = 0.86;
+const CARD_GAP = 12;
+
+/** What a sheet inside a batch (see `BatchSheet`) gives back when the batch is posted: its draft, with what was typed and chosen. */
+export type SheetHandle = { build: () => Draft };
+
 /**
  * A sheet for writing a post: the song or photos at the top, as they'll look
  * in the feed, and the note to go with them; or just the note. More photos can be
  * added from the button on them, and each one removed from its corner. The date can be set; it's left alone unless it's changed.
  */
-export function Composer({ draft, onPost, onClose }: { draft: Draft | null; onPost: (draft: Draft) => void; onClose: () => void }) {
+export function Composer({
+  draft,
+  batch,
+  onPost,
+  onPostBatch,
+  onClose,
+}: {
+  draft: Draft | null;
+  /** Several new posts written side by side, swiped between (photos picked together), posted all at once. */
+  batch?: Draft[] | null;
+  onPost: (draft: Draft) => void;
+  onPostBatch?: (drafts: Draft[]) => void;
+  onClose: () => void;
+}) {
   return (
-    <Modal visible={draft !== null} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={draft !== null || !!batch} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       {/* Keyed so each draft starts from its own text. */}
-      {draft ? <Sheet key={draft.id ?? draft.content.kind} draft={draft} onPost={onPost} onClose={onClose} /> : null}
+      {batch ? (
+        <BatchSheet drafts={batch} onPost={onPostBatch ?? (() => {})} onClose={onClose} />
+      ) : draft ? (
+        <Sheet key={draft.id ?? draft.content.kind} draft={draft} onPost={onPost} onClose={onClose} />
+      ) : null}
     </Modal>
   );
 }
 
-function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft) => void; onClose: () => void }) {
+/**
+ * Several new posts, each in the post sheet as usual, laid side by side to swipe between, with dots under the title for where you
+ * are. Posting posts them all, each as it's written; cancelling drops them all.
+ */
+function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (drafts: Draft[]) => void; onClose: () => void }) {
+  const { colors } = useTheme();
+  const { width } = useWindowDimensions();
+  const [height, setHeight] = useState(0);
+  const [index, setIndex] = useState(0);
+  // Each is a card a little narrower than the screen, so the edges of the ones either side show, and the cards sit apart.
+  const page = Math.round(width * CARD_SCALE);
+  const step = page + CARD_GAP;
+  const side = (width - page) / 2;
+  const sheets = useRef<(SheetHandle | null)[]>([]);
+
+  const post = () => onPost(sheets.current.flatMap((s) => (s ? [s.build()] : [])));
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.board }}>
+      <SheetToolbar title={`New Photo (${index + 1} of ${drafts.length})`} doneLabel={`Post ${drafts.length}`} canDone onCancel={onClose} onDone={post} />
+      {/* Where you are among them. */}
+      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6, paddingTop: 10, paddingBottom: 4 }}>
+        {drafts.map((_, i) => (
+          <View key={i} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: i === index ? colors.onBoard : colors.onBoardMuted, opacity: i === index ? 1 : 0.4 }} />
+        ))}
+      </View>
+      <View style={{ flex: 1 }} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+        {height > 0 ? (
+          <ScrollView
+            horizontal
+            snapToInterval={step}
+            decelerationRate="fast"
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingHorizontal: side - CARD_GAP / 2 }}
+            onMomentumScrollEnd={(e) => setIndex(Math.min(drafts.length - 1, Math.max(0, Math.round(e.nativeEvent.contentOffset.x / step))))}
+          >
+            {drafts.map((d, i) => (
+              <View
+                key={i}
+                style={{
+                  width: page,
+                  height,
+                  marginHorizontal: CARD_GAP / 2,
+                  borderRadius: 28,
+                  overflow: 'hidden',
+                  backgroundColor: colors.widgetFill,
+                  // The ones not in front are dimmed a little, as well as cut off.
+                  opacity: i === index ? 1 : 0.55,
+                }}
+              >
+                <Sheet embedded pageWidth={page} ref={(s) => void (sheets.current[i] = s)} draft={d} onPost={() => {}} onClose={onClose} />
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function Sheet({
+  draft,
+  onPost,
+  onClose,
+  embedded = false,
+  pageWidth,
+  ref,
+}: {
+  draft: Draft;
+  onPost: (draft: Draft) => void;
+  onClose: () => void;
+  /** One of a batch's pages: no toolbar of its own, and it hands over its draft when asked (`ref`). */
+  embedded?: boolean;
+  /** How wide it's laid out, when that's less than the screen (a batch's cards, which show the next one's edge). */
+  pageWidth?: number;
+  ref?: Ref<SheetHandle>;
+}) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const screen = useWindowDimensions();
+  // As wide as the screen, or the card it's laid out in, when it's one of a batch's.
+  const width = pageWidth ?? screen.width;
   const [text, setText] = useState(textOf(draft.content));
   // Location's field is hidden for now; a post that already has one keeps it.
   const [location] = useState(draft.content.kind === 'photo' ? (draft.content.location ?? '') : '');
@@ -90,6 +193,7 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
     setShownDate(d);
     setDateChanged(true);
   };
+  useImperativeHandle(ref, () => ({ build: () => ({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos, date) }) }));
   // The song as it'll look, without what's being typed below. (Photos have their own layout.)
   const dateField = (
     <View style={{ marginTop: space[3], gap: space[2] }}>
@@ -123,14 +227,16 @@ function Sheet({ draft, onPost, onClose }: { draft: Draft; onPost: (draft: Draft
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.board }}>
-      <SheetToolbar
-        title={editing ? EDIT_TITLES[draft.content.kind] : NEW_TITLES[draft.content.kind]}
-        doneLabel={editing ? 'Save' : 'Post'}
-        canDone={canPost}
-        onCancel={onClose}
-        onDone={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos, date) })}
-      />
+    <View style={{ flex: 1, backgroundColor: embedded ? 'transparent' : colors.board }}>
+      {embedded ? null : (
+        <SheetToolbar
+          title={editing ? EDIT_TITLES[draft.content.kind] : NEW_TITLES[draft.content.kind]}
+          doneLabel={editing ? 'Save' : 'Post'}
+          canDone={canPost}
+          onCancel={onClose}
+          onDone={() => onPost({ ...draft, content: withTyped(draft.content, text, location, size, photoSong, photos, date) })}
+        />
+      )}
 
       {draft.content.kind === 'photo' ? (
         <ScrollView

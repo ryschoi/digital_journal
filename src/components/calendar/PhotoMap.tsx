@@ -49,6 +49,12 @@ import type { SongInfo } from '@/posts/song';
 import { useHomeLock } from '@/components/home/Home';
 import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
+/**
+ * Which way the map moves for a drag: 1, the map follows the finger, as in Apple Maps (swipe down and the photos move down, so
+ * you see more of what's above); -1, the opposite.
+ */
+const DRAG = 1;
+
 /** How far in from either side (while zoomed in), and down from the top, a swipe turns the page rather than moving the map, as with the iOS back swipe. */
 const EDGE = 24;
 const TOP_EDGE = 44;
@@ -60,7 +66,7 @@ const SWIPE_ROOM = -8;
 const SMALLEST = 60;
 const LARGEST = 100;
 /** Photos in the middle of the screen are drawn this much bigger, and ones at the edges this much smaller. */
-const MIDDLE_SCALE = 3.2;
+const MIDDLE_SCALE = 1.8;
 /**
  * A collection's map, where what matters is the things together rather than when: a round cluster spiralling out from the
  * newest in the middle, closer together, and growing less towards the middle (so they can sit closer without ever
@@ -123,33 +129,22 @@ export type PostMapHandle = {
   /** Backs out from a photo tapped to show as its post. */
   zoomOut: () => void;
 };
-const EDGE_SCALE = 0.3;
-/** How many standard deviations of the gaussian lens fit between the middle and `reach`: higher is a narrower bell. */
-const SIGMAS_TO_EDGE = 2;
-/**
- * The room kept for each photo when laying out, as if it were this much bigger. Little is needed: the map is magnified like
- * a lens (see `lens`), spreading the photos apart as much as it grows them, so the ones in the middle never overlap.
- */
-const LAYOUT_SCALE = 1.15;
-/** Extra room under each photo for its caption, which shows (a few lines of it) once the photo's grown big. */
-const CAPTION_ROOM = 20;
-/** How much of the growing and shrinking songs go through (1 is all of it), so they swell and shrink less abruptly than photos. */
-const SOFT = 0.35;
+const EDGE_SCALE = 0.8;
 /** The least space between two photos, even both at their biggest; each photo adds up to `ROOMY` more of its own. */
-const GAP = 4;
-const ROOMY = 10;
+const GAP = 12;
+const ROOMY = 40;
 /** Between photos down the map (newest first): how far each photo sits from the one before it on the same day, and how much further when it's from an earlier day (however many days earlier: days without photos take no room). */
-const SAME_DAY_STEP = 8;
-const DAY_STEP = 12;
+const SAME_DAY_STEP = 36;
+const DAY_STEP = 48;
 /** The timeline's spacing (see above), and closer together, for when it's only showing some of the photos (one colour, say). */
 const ROOMY_SPACING = { gap: GAP, roomy: ROOMY, sameDay: SAME_DAY_STEP, day: DAY_STEP };
-const TIGHT_SPACING = { gap: 3, roomy: 4, sameDay: 6, day: 6 };
+const TIGHT_SPACING = { gap: 6, roomy: 12, sameDay: 16, day: 16 };
 type Spacing = typeof ROOMY_SPACING;
 /** How far left or right of the middle a photo aims for, and the furthest it can go; a busy day spreads up and down instead. */
-const SPREAD = 0;
-const BAND = 0;
+const SPREAD = 70;
+const BAND = 130;
 /** How often a photo starts a pair with the next one from the same day: side by side. */
-const STACK = 0;
+const STACK = 0.6;
 /** On screen, the space kept beside the leftmost and rightmost photos; the map can't be dragged sideways any further. */
 const SIDE_SPACE = 24;
 /** Room kept on screen below a photo zoomed in on, for a caption above its date (which already has room). */
@@ -353,7 +348,7 @@ function stack(placed: Placed[], sx: number, width: number): Placed[] {
  * the UI thread, again each time it's made anew (each time what has it draws again), and a photo's picture is hundreds of
  * KB of base64: handed over with every photo, over and over, they ran the UI thread out of memory and closed the app.
  */
-type Geo = Pick<Placed, 'key' | 'postId' | 'createdAt' | 'x' | 'y' | 'width' | 'height' | 'postZoom' | 'feedY' | 'sx' | 'sy' | 'sscale'> & { soft?: boolean };
+type Geo = Pick<Placed, 'key' | 'postId' | 'createdAt' | 'x' | 'y' | 'width' | 'height' | 'postZoom' | 'feedY' | 'sx' | 'sy' | 'sscale'>;
 const geoOf = (p: Placed): Geo => ({
   key: p.key,
   postId: p.postId,
@@ -367,7 +362,6 @@ const geoOf = (p: Placed): Geo => ({
   sx: p.sx,
   sy: p.sy,
   sscale: p.sscale,
-  soft: p.look.kind === 'chip' || p.look.kind === 'song',
 });
 
 /** Which of its post's photos a photo on the map is, from its key (see `itemsOf`). */
@@ -454,9 +448,9 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
     const free = (x: number, y: number) =>
       placed.every(
         (q) =>
-          Math.abs(x - q.x) >= ((width + q.width) * LAYOUT_SCALE) / 2 + Math.max(room, q.room) ||
+          Math.abs(x - q.x) >= ((width + q.width) * MIDDLE_SCALE) / 2 + Math.max(room, q.room) ||
           // Each photo's date hangs below it, unscaled.
-          Math.abs(y - q.y) >= ((height + q.height) * LAYOUT_SCALE) / 2 + DATE_ROOM + CAPTION_ROOM + Math.max(room, q.room),
+          Math.abs(y - q.y) >= ((height + q.height) * MIDDLE_SCALE) / 2 + DATE_ROOM + Math.max(room, q.room),
       );
     // From `y`, the first free spot within the band, looking a little further left and right of `aim` each try; if it's full
     // there, step up and look again. `alsoFree` asks for another spot to be free too.
@@ -485,7 +479,7 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
       // height. It goes where there's room for both, keeping the other spot for the next one.
       if (photos[i + 1]?.day === photo.day && own() < STACK) {
         const side = own() < 0.5 ? -1 : 1;
-        const apart = width * LAYOUT_SCALE + room;
+        const apart = width * MIDDLE_SCALE + room;
         spot = find(start, (side * apart) / 2, (x, y) => free(x - side * apart, y));
         partnerSpot = { x: spot.x - side * apart, y: spot.y };
         placed.push({ ...photo, ...spot, width, height, room });
@@ -562,28 +556,10 @@ function placeOf(photo: Geo, view: Camera) {
   return { x: photo.x + (photo.sx - photo.x) * t, y: photo.y + (photo.sy + view.stackShift.value - photo.y) * t };
 }
 
-/** The error function (Abramowitz and Stegun 7.1.26, within 1.5e-7), for adding up the gaussian below. */
-function erf(x: number) {
+/** How much bigger a photo is drawn, for how far its centre is from the middle of the screen; `grow` is how much bigger at the middle. */
+function scaleAt(distance: number, reach: number, grow: number) {
   'worklet';
-  const t = 1 / (1 + 0.3275911 * Math.abs(x));
-  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-  return x < 0 ? -y : y;
-}
-
-/**
- * The map seen through a lens: `m` is how much bigger things are drawn `r` away from the middle of the screen, a gaussian
- * bell from `grow` at the middle down towards EDGE_SCALE (about a tenth of the way down by `reach`), and `f` is where that
- * distance lands on screen: the magnification added up along the way, so the more it magnifies, the more it spreads photos
- * apart. A photo's drawn at the size its own spot is magnified by, so the photos around the middle all grow and shrink
- * together, as an area, without overlapping.
- */
-function lens(r: number, reach: number, grow: number) {
-  'worklet';
-  const sigma = reach / SIGMAS_TO_EDGE;
-  const bell = Math.exp(-(r * r) / (2 * sigma * sigma));
-  const m = EDGE_SCALE + (grow - EDGE_SCALE) * bell;
-  const f = EDGE_SCALE * r + (grow - EDGE_SCALE) * sigma * Math.sqrt(Math.PI / 2) * erf(r / (sigma * Math.SQRT2));
-  return { m, f };
+  return interpolate(distance, [0, reach], [grow, EDGE_SCALE], Extrapolation.CLAMP);
 }
 
 /** Photos stop growing near the middle from this far towards the zoom where they show as posts, and have stopped by it. */
@@ -605,23 +581,14 @@ function drawn(photo: Geo, view: Camera, middle: { x: number; y: number }, reach
   'worklet';
   const zoom = view.zoom.value;
   const at = placeOf(photo, view);
-  const dx = (view.x.value + at.x) * zoom;
-  const dy = (view.y.value + at.y) * zoom;
-  const r = Math.hypot(dx, dy);
-  const { m, f } = lens(r, reach, view.grow);
-  const steady = towardsPost(photo, zoom);
-  const t = view.stacked.value;
-  // Seen through the lens, spread out from the middle; plain once it's zoomed in as a post, or lined up in the column.
-  const plain = Math.max(steady, t);
-  const spread = (r > 0 ? f / r : view.grow) * (1 - plain) + plain;
-  const x = middle.x + dx * spread;
-  const y = middle.y + dy * spread;
+  const x = middle.x + (view.x.value + at.x) * zoom;
+  const y = middle.y + (view.y.value + at.y) * zoom;
   const distance = Math.hypot(x - middle.x, y - middle.y);
-  const soft = photo.soft ? SOFT : 1;
-  const grow = 1 + (view.grow - 1) * soft;
-  const near = 1 + (m - 1) * soft;
-  const scattered = near + (grow - near) * steady;
+  const near = scaleAt(distance, reach, view.grow);
+  const steady = towardsPost(photo, zoom);
+  const scattered = near + (view.grow - near) * steady;
   // Lined up in the column, all as wide.
+  const t = view.stacked.value;
   const scale = t > 0 && photo.sscale !== undefined ? scattered + (photo.sscale - scattered) * t : scattered;
   return { x, y, distance, scale: scale * zoom };
 }
@@ -1240,7 +1207,7 @@ export const PhotoMap = memo(function PhotoMap({
 }) {
   const [hue, setHue] = useState<Hue | null>(null);
   // Its + posts from here, in the post sheet (`sheets`), as the feed's does.
-  const { choicesFor, sheets, draft, setDraft } = usePostActions({ posts, collections });
+  const { choicesFor, sheets, draft, setDraft, startBatch } = usePostActions({ posts, collections });
   const { version, measuring } = useMeasured(posts, COLOR_FILTERS);
   const keep = useMemo(() => {
     if (!hue) return undefined;
@@ -1274,7 +1241,7 @@ export const PhotoMap = memo(function PhotoMap({
       />
       {/* The colour button takes the +'s place while it's there. Not faded with the map's photos: it's the same + as the
           feed's, in the same place, so it stays put as one turns into the other. */}
-      {showFilters ? <ColorFilters hue={hue} onHue={setHue} /> : <NewPost setDraft={setDraft} writing={draft !== null} />}
+      {showFilters ? <ColorFilters hue={hue} onHue={setHue} /> : <NewPost setDraft={setDraft} startBatch={startBatch} writing={draft !== null} />}
       {sheets}
     </View>
   );
@@ -2033,16 +2000,16 @@ export function PostMap({
   const dragUpdate = (e: { changeX: number; changeY: number }) => {
     'worklet';
     // Step by step, so a pinch can move the map at the same time; it stops dead at the edges.
-    x.set(clampX(x.value + e.changeX / zoom.value, zoom.value));
+    x.set(clampX(x.value + (DRAG * e.changeX) / zoom.value, zoom.value));
     if (beforeTap.value && !beforeTap.value.moved) beforeTap.set({ ...beforeTap.value, moved: true });
     if (!roaming.value) roaming.set(true);
-    y.set(clampY(y.value + e.changeY / zoom.value, zoom.value));
+    y.set(clampY(y.value + (DRAG * e.changeY) / zoom.value, zoom.value));
   };
   const dragEnd = (e: { velocityX: number; velocityY: number }) => {
     'worklet';
     const b = boundsAt(zoom.value);
-    x.set(withDecay({ velocity: e.velocityX / zoom.value, clamp: b.x }));
-    y.set(withDecay({ velocity: e.velocityY / zoom.value, clamp: b.y }));
+    x.set(withDecay({ velocity: (DRAG * e.velocityX) / zoom.value, clamp: b.x }));
+    y.set(withDecay({ velocity: (DRAG * e.velocityY) / zoom.value, clamp: b.y }));
   };
   // Only up and down: a sideways swipe gives way, and turns the page instead. Sideways, it can't move the map anyway.
   const upAndDown = usePanGesture({

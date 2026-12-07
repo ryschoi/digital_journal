@@ -42,6 +42,8 @@ function postChoices(p: Post, onChange: (content: PostContent) => void, onCollec
  */
 export function usePostActions({ posts, collections, onSaved }: { posts: Post[]; collections: Collection[]; onSaved?: (isNew: boolean) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Several new posts written side by side, when photos were picked together.
+  const [batch, setBatch] = useState<Draft[] | null>(null);
   // The post whose collections are being picked.
   const [collecting, setCollecting] = useState<Post | null>(null);
 
@@ -50,6 +52,22 @@ export function usePostActions({ posts, collections, onSaved }: { posts: Post[];
     const saving = id ? updatePost(id, content) : createPost(content);
     saving.catch((e) => Alert.alert("Couldn't save the post", e instanceof Error ? e.message : String(e)));
     onSaved?.(!id);
+  }
+
+  function saveBatch(drafts: Draft[]) {
+    setBatch(null);
+    // One after another, so the first stays the oldest of any with no date of their own.
+    drafts
+      .reduce((done, d) => done.then(() => createPost(d.content)), Promise.resolve())
+      .catch((e) => Alert.alert("Couldn't save the posts", e instanceof Error ? e.message : String(e)));
+    onSaved?.(true);
+  }
+
+  function closeBatch() {
+    Alert.alert('Discard these posts?', `${batch?.length ?? 0} posts won't be added.`, [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => setBatch(null) },
+    ]);
   }
 
   const choicesFor = (p: Post) =>
@@ -63,10 +81,10 @@ export function usePostActions({ posts, collections, onSaved }: { posts: Post[];
 
   const sheets = (
     <>
-      <Composer draft={draft} onPost={save} onClose={() => setDraft(null)} />
+      <Composer draft={draft} batch={batch} onPost={save} onPostBatch={saveBatch} onClose={() => (batch ? closeBatch() : setDraft(null))} />
       <CollectionPicker post={collecting} posts={posts} collections={collections} onClose={() => setCollecting(null)} />
     </>
   );
 
-  return { choicesFor, sheets, draft, setDraft };
+  return { choicesFor, sheets, draft: draft ?? (batch ? batch[0] : null), setDraft, startBatch: setBatch };
 }

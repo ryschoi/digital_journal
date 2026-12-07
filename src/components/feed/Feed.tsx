@@ -151,7 +151,7 @@ export const Feed = memo(function Feed({
   // Not scrolled while a photo's pinched to zoom.
   const zooming = usePhotoZoom()?.active ?? false;
   // A new post goes to the top.
-  const { choicesFor, sheets, draft, setDraft } = usePostActions({
+  const { choicesFor, sheets, draft, setDraft, startBatch } = usePostActions({
     posts,
     collections,
     onSaved: (isNew) => {
@@ -530,7 +530,7 @@ export const Feed = memo(function Feed({
         />
       )}
 
-      {newPost ? <NewPost setDraft={setDraft} writing={draft !== null} style={restFade} /> : null}
+      {newPost ? <NewPost setDraft={setDraft} startBatch={startBatch} writing={draft !== null} style={restFade} /> : null}
       {sheets}
     </View>
   );

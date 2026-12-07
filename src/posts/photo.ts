@@ -15,6 +15,10 @@ import type { Photo } from './types';
 const MAX_EDGE = 1200;
 /** The most photos one post holds. */
 export const MAX_PHOTOS = 10;
+/** The most photos that can be picked at once to post (as one post of up to MAX_PHOTOS, or as many). */
+export const BULK_PHOTOS = 30;
+/** How many are shrunk at once: each is a full-size decode, so a big pick done all together can run the phone out of memory. */
+const SHRINK_AT_ONCE = 4;
 
 /**
  * When a picked photo was taken, from its EXIF (`2024:05:01 13:22:10`, in the camera's local time, or with an offset when it has one).
@@ -50,7 +54,15 @@ async function shrink(asset: ImagePickerAsset): Promise<Photo> {
   return { jpeg: saved.base64, width: saved.width, height: saved.height, palette, scene, takenAt: takenAt(asset) };
 }
 
-const shrinkAll = async (picked: ImagePickerResult) => (picked.canceled ? [] : Promise.all((picked.assets ?? []).map(shrink)));
+async function shrinkAll(picked: ImagePickerResult): Promise<Photo[]> {
+  if (picked.canceled) return [];
+  const assets = picked.assets ?? [];
+  const photos: Photo[] = [];
+  for (let i = 0; i < assets.length; i += SHRINK_AT_ONCE) {
+    photos.push(...(await Promise.all(assets.slice(i, i + SHRINK_AT_ONCE).map(shrink))));
+  }
+  return photos;
+}
 
 /** The system photo picker, for up to `limit` photos, in the order they were picked. Empty if cancelled. */
 export async function pickPhotos(limit = MAX_PHOTOS): Promise<Photo[]> {
