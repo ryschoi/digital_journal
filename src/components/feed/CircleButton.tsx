@@ -5,7 +5,7 @@ import { useTheme } from '@/theme/useTheme';
 import { GlassButton } from './Glass';
 import { Icon } from './Icon';
 
-export type CircleButtonProps = { systemImage: SFSymbol; materialIcon: AndroidSymbol; label: string; onPress: () => void };
+export type CircleButtonProps = { systemImage: SFSymbol; materialIcon: AndroidSymbol; label: string; onPress: () => void; /** Draw the symbol in a fixed box, so buttons with different symbols come out the same size. */ uniform?: boolean };
 
 /** A round frosted button with a symbol. iOS uses the system's glass button, as on a sheet's toolbar (CircleButton.ios.tsx). */
 export function CircleButton({ systemImage, materialIcon, label, onPress }: CircleButtonProps) {

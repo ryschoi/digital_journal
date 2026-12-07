@@ -216,16 +216,23 @@ const DISC_EDGE = 0.012;
 const DISC_BLEED = 2;
 /** A note is laid out this wide for its words to wrap the same at any size, then drawn as big as it is on the map. */
 const NOTE_WIDTH = 220;
-/** On the map, a note's words are cut off after this many lines, and it's only as tall as the lines it takes (about this many characters to a line). */
-const NOTE_LINES = 4;
-// A note's words are set in the caption's size (as under a photo), at NOTE_WIDTH.
+// A note's words are set in the caption's size (as under a photo), on the map at any zoom; its box is NOTE_WIDTH wide when it's
+// zoomed in on, for the words to wrap as they do at that size.
 const NOTE_FONT = typeScale.postCaption.fontSize as number;
 const NOTE_LINE_HEIGHT = typeScale.postCaption.lineHeight as number;
 const NOTE_PER_LINE = 35;
-const noteAspect = (text: string) => {
-  const lines = text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / NOTE_PER_LINE)), 0);
-  return NOTE_WIDTH / (Math.min(NOTE_LINES, lines) * NOTE_LINE_HEIGHT);
+/** How many lines a note's words take at NOTE_WIDTH, about, with `perLine` characters to a line. */
+const noteLines = (text: string, perLine = NOTE_PER_LINE) => {
+  'worklet';
+  return text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
 };
+/** A note's space on the map is always portrait, narrower than wide, whatever its words: the same shape unfocused and focused (when it only grows taller). */
+const NOTE_ASPECT = 0.75;
+const noteAspect = (_text: string) => NOTE_ASPECT;
+/**
+ * In focus, a note shows up to this many lines, its box growing taller to fit them.
+ */
+const NOTE_LINES_FOCUSED = 30;
 
 /**
  * What goes on the map from `posts` (newest first): every photo (and, with `notes`, every note's words); with `everything`, a song's cover (a song without one
@@ -362,7 +369,10 @@ function stack(placed: Placed[], sx: number, width: number): Placed[] {
  * the UI thread, again each time it's made anew (each time what has it draws again), and a photo's picture is hundreds of
  * KB of base64: handed over with every photo, over and over, they ran the UI thread out of memory and closed the app.
  */
-type Geo = Pick<Placed, 'key' | 'postId' | 'createdAt' | 'x' | 'y' | 'width' | 'height' | 'postZoom' | 'feedY' | 'sx' | 'sy' | 'sscale'>;
+type Geo = Pick<Placed, 'key' | 'postId' | 'createdAt' | 'x' | 'y' | 'width' | 'height' | 'postZoom' | 'feedY' | 'sx' | 'sy' | 'sscale'> & {
+  /** A note's words rather than a picture. */
+  isNote: boolean;
+};
 const geoOf = (p: Placed): Geo => ({
   key: p.key,
   postId: p.postId,
@@ -376,6 +386,7 @@ const geoOf = (p: Placed): Geo => ({
   sx: p.sx,
   sy: p.sy,
   sscale: p.sscale,
+  isNote: p.look.kind === 'note',
 });
 
 /** Which of its post's photos a photo on the map is, from its key (see `itemsOf`). */
@@ -641,6 +652,26 @@ type Camera = {
 };
 
 
+/** How much of its size a photo (or note) keeps, for how far it's faded back (see FADED, SHRUNK). */
+const shrinkOf = (fade: number) => {
+  'worklet';
+  return 1 - (1 - SHRUNK) * ((1 - fade) / (1 - FADED));
+};
+
+/**
+ * How tall a note's box is on screen, so its date can sit right under its words: as tall as they are (about: lines of `NOTE_FONT * k` text
+ * in a box `widthPx` wide, `k` being how much smaller than the caption's size they're drawn), but no taller than its own space on the map
+ * (`ownPx`) until it's brought into focus (`grown`, 0 to 1), when it takes all the lines it needs, up to NOTE_LINES_FOCUSED.
+ */
+const noteHeightPx = (text: string, widthPx: number, k: number, ownPx: number, grown: number) => {
+  'worklet';
+  const font = NOTE_FONT * k;
+  const perLine = Math.max(1, Math.floor(widthPx / (0.5 * font)));
+  const fullPx = Math.min(NOTE_LINES_FOCUSED, noteLines(text, perLine)) * NOTE_LINE_HEIGHT * k;
+  const fitPx = Math.min(ownPx, fullPx);
+  return fitPx + (fullPx - fitPx) * grown;
+};
+
 /** How much a photo (and its date) shows, for the others fading while one's opened or gone back to. */
 const showing = (photo: Geo, view: Camera) => {
   'worklet';
@@ -655,14 +686,22 @@ function MapCaption({
   reach,
   withCaption,
   fade,
+  box,
+  grown,
+  noteText,
 }: {
   photo: Placed;
   view: Camera;
   middle: { x: number; y: number };
   reach: number;
   withCaption: boolean;
+  /** Where its photo's middle is drawn, and how much it's scaled (see MapPhoto's `box`). */
+  box: SharedValue<{ x: number; y: number; s: number; k: number }>;
   /** How much it shows while another photo's in focus, with its photo. */
   fade: SharedValue<number>;
+  /** For a note: how far it's grown taller in focus (0 to 1), and its words, which this goes right below. */
+  grown?: SharedValue<number>;
+  noteText?: string;
 }) {
   // Its worklets only get where it is (see Geo).
   const photo = useMemo(() => geoOf(full), [full]);
@@ -673,10 +712,13 @@ function MapCaption({
     appear.set(withTiming(1, { duration: 150 }));
   }, [appear]);
   const style = useAnimatedStyle(() => {
-    const { x, y, scale } = drawn(photo, view, middle, reach);
+    // Right under where its photo (or note) is drawn, as wide as it is.
+    const { x, y, s, k } = box.value;
+    const width = photo.width * s;
+    const height = grown && noteText !== undefined ? noteHeightPx(noteText, width, k, photo.height * s, grown.value) : photo.height * s;
     return {
-      width: photo.width * scale,
-      transform: [{ translateX: x - (photo.width * scale) / 2 }, { translateY: y + (photo.height * scale) / 2 }],
+      width,
+      transform: [{ translateX: x - width / 2 }, { translateY: y + height / 2 }],
     };
   });
   // With the others, even under the one on its own: only the photo itself moves alone. Not in the column, where they're
@@ -754,16 +796,19 @@ const MapPhoto = memo(function MapPhoto({
       if (now !== before) fade.set(withTiming(now ? FADED : 1, { duration: FADE_MS }));
     },
   );
-  // Fading back, it shrinks too (about its middle), to show more around the one in focus.
-  const shrink = useDerivedValue(() => 1 - (1 - SHRUNK) * ((1 - fade.value) / (1 - FADED)));
-  const style = useAnimatedStyle(() => {
+  // Where its middle is drawn and how much it's scaled, fading back shrinking it too (about its middle), to show more around the
+  // one in focus. Worked out once, for its date or words to go by the same: under it, however small it's drawn.
+  const box = useDerivedValue(() => {
     const { x, y, scale } = drawn(photo, view, middle, reach);
     const press = view.pressed.value === photo.key ? view.press.value : 1;
-    return {
-      opacity: showing(photo, view) * fade.value,
-      transform: [{ translateX: x - photo.width / 2 }, { translateY: y - photo.height / 2 }, { scale: scale * press * shrink.value }],
-    };
+    // For a note's words: how much smaller than the caption's size (never bigger), as the map's so far out its space is narrow.
+    const k = Math.min(1, (photo.width * scale) / NOTE_WIDTH);
+    return { x, y, s: scale * press * shrinkOf(fade.value), k };
   });
+  const style = useAnimatedStyle(() => ({
+    opacity: showing(photo, view) * fade.value,
+    transform: [{ translateX: box.value.x - photo.width / 2 }, { translateY: box.value.y - photo.height / 2 }, { scale: box.value.s }],
+  }));
   // Its corners round off as it grows towards showing as its post, as if it's being shaped into the feed's, and are the feed's
   // by then. On screen, that is: it's scaled, so its own radius is divided by how much.
   const corners = useAnimatedStyle(() => ({
@@ -780,15 +825,24 @@ const MapPhoto = memo(function MapPhoto({
       if (now !== before) runOnJS(setShows)(now);
     },
   );
+  // A note in focus grows taller to show all of its words (up to NOTE_LINES_FOCUSED lines, at the caption's line height), and its
+  // date goes below that.
+  const noteGrown = useSharedValue(0);
+  useAnimatedReaction(
+    () => view.spotlight.value === photo.key,
+    (now, before) => {
+      if (now !== before) noteGrown.set(withTiming(now ? 1 : 0, { duration: FADE_MS }));
+    },
+  );
   if (full.look.kind === 'chip' || full.look.kind === 'note')
     return (
       <>
         {full.look.kind === 'chip' ? (
           <MapChip item={full as ChipItem} view={view} middle={middle} reach={reach} fade={fade} />
         ) : (
-          <MapNote item={full as NoteItem} view={view} middle={middle} reach={reach} fade={fade} />
+          <MapNote item={full as NoteItem} view={view} fade={fade} box={box} grown={noteGrown} />
         )}
-        {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} /> : null}
+        {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} box={box} grown={noteGrown} noteText={full.look.kind === 'note' ? full.look.text : undefined} /> : null}
       </>
     );
   return (
@@ -825,7 +879,7 @@ const MapPhoto = memo(function MapPhoto({
           <SongDisc uri={full.look.uri} size={photo.width} />
         ) : null}
       </Animated.View>
-      {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} /> : null}
+      {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} box={box} /> : null}
     </>
   );
 });
@@ -1058,37 +1112,34 @@ function MapChip({ item, view, middle, reach, fade }: { item: ChipItem; view: Ca
 
 type NoteItem = Placed & { look: { kind: 'note'; text: string } };
 /**
- * A note's words, in the space a photo takes with its date below (no card), drawn at exactly the size it is on screen (the space and its words
- * each resized by the map's zoom, never scaled as a picture, which blurs them). Its words wrap about as they would laid out
- * at `NOTE_WIDTH`, at any size.
+ * A note's words, in the space a photo takes with its date below (no card). The space is resized by the map's zoom like a photo's,
+ * but the words are the caption's size however far in it's zoomed (smaller only with the whole cluster in view), cut off by the
+ * space's edge, until it's in focus and grows to show them all (zoomed in on, the space is NOTE_WIDTH wide).
  */
-function MapNote({ item, view, middle, reach, fade }: { item: NoteItem; view: Camera; middle: { x: number; y: number }; reach: number; fade: SharedValue<number> }) {
+function MapNote({ item, view, fade, box, grown }: { item: NoteItem; view: Camera; fade: SharedValue<number>; box: SharedValue<{ x: number; y: number; s: number; k: number }>; grown: SharedValue<number> }) {
   const { colors, type } = useTheme();
   const photo = useMemo(() => geoOf(item), [item]);
-  // How much bigger than at NOTE_WIDTH it's drawn.
-  const k = (s: number) => {
-    'worklet';
-    return (photo.width * s) / NOTE_WIDTH;
-  };
+  // The box is its place on the map, resized by the map's zoom like a photo; cut off by its edge, until it's in focus, when it grows
+  // to show all the words.
   const card = useAnimatedStyle(() => {
-    const { x, y, scale } = drawn(photo, view, middle, reach);
-    const press = view.pressed.value === photo.key ? view.press.value : 1;
-    // Shrinks as it fades back, as the photos do (about its middle, so the card's left and top move in with it).
-    const s = scale * press * (1 - (1 - SHRUNK) * ((1 - fade.value) / (1 - FADED)));
+    const { x, y, s, k } = box.value;
+    const width = photo.width * s;
+    const height = noteHeightPx(item.look.text, width, k, photo.height * s, grown.value);
     return {
       opacity: showing(photo, view) * fade.value,
-      width: photo.width * s,
-      height: photo.height * s,
-      transform: [{ translateX: x - (photo.width * s) / 2 }, { translateY: y - (photo.height * s) / 2 }],
+      width,
+      height,
+      transform: [{ translateX: x - width / 2 }, { translateY: y - height / 2 }],
     };
   });
-  const words = useAnimatedStyle(() => {
-    const s = drawn(photo, view, middle, reach).scale * (1 - (1 - SHRUNK) * ((1 - fade.value) / (1 - FADED)));
-    return { fontSize: NOTE_FONT * k(s), lineHeight: NOTE_LINE_HEIGHT * k(s) };
-  });
+  // The words are the caption's size, except when the map's so far out that the note's space is narrower than NOTE_WIDTH (the whole
+  // cluster in view), when they shrink with it. Never bigger, however far in it's zoomed.
+  const words = useAnimatedStyle(() => ({ fontSize: NOTE_FONT * box.value.k, lineHeight: NOTE_LINE_HEIGHT * box.value.k }));
   return (
     <Animated.View pointerEvents="none" style={[card, { position: 'absolute', left: 0, top: 0, overflow: 'hidden' }]}>
-      <Animated.Text numberOfLines={NOTE_LINES} style={[type.postCaption, words, { color: colors.onBoard }]}>{item.look.text}</Animated.Text>
+      <Animated.Text numberOfLines={NOTE_LINES_FOCUSED} style={[type.postCaption, words, { color: colors.onBoard }]}>
+        {item.look.text}
+      </Animated.Text>
     </Animated.View>
   );
 }
@@ -1792,7 +1843,8 @@ export function PostMap({
   // How far in a photo is zoomed in on, by the tour, or (closer) by a tap.
   const focusZoom = (p: Geo, tapped = false) => {
     'worklet';
-    const wide = tapped ? TAP_WIDTH : TOUR_WIDTH;
+    // A note is zoomed in on only as far as its words are the caption's size (it's NOTE_WIDTH wide then), not blown up like a photo.
+    const wide = p.isNote ? NOTE_WIDTH : tapped ? TAP_WIDTH : TOUR_WIDTH;
     const short = tapped ? TAP_SHORT_OF_POST : TOUR_SHORT_OF_POST;
     return Math.min(MAX_ZOOM, wide / (p.width * grow), (p.postZoom ?? MAX_ZOOM) * short);
   };
@@ -1856,7 +1908,8 @@ export function PostMap({
     // A note is read in full on the map, so its words give the time, as a photo's caption does.
     const words = p.look.kind === 'note' ? p.look.text : (p.note ?? '');
     const stay = TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, words.trim().length * TOUR_READ_MS_PER_CHAR);
-    const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, { by: TOUR_LINGER, ms: stay });
+    // Eases on in a little while it stays, except a note, which doesn't grow while it's read.
+    const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, p.look.kind === 'note' ? undefined : { by: TOUR_LINGER, ms: stay });
     void Haptics.selectionAsync();
     tour.current.timer = setTimeout(() => visit(i + 1), glide + stay);
   };
@@ -2000,7 +2053,7 @@ export function PostMap({
       );
       // A collection's map comes back zoomed in on it, in focus, the others faded around it, as it was left (and zooming out
       // from there goes to the whole of it). Otherwise, to the map as it opens.
-      const end = stepwise ? focusZoom(p, true) : 1;
+      const end = stepwise ? focusZoom(geoOf(p), true) : 1;
       if (stepwise) {
         roaming.set(false);
         beforeTap.set({ x: whole.x, y: whole.y, zoom: fitAcross, moved: false, on: p.key });
@@ -2170,7 +2223,7 @@ export function PostMap({
     cancelAnimation(zoom);
     zoom.set(withTiming(to, glide));
     // From where it's drawn now, scattered or lined up.
-    const at = placeOf(p, view);
+    const at = placeOf(geoOf(p), view);
     x.set(withTiming((cx - middle.x) / to - at.x, glide));
     y.set(withTiming((cy - middle.y) / to - at.y, glide));
     // Once it's there, the feed takes over around it.

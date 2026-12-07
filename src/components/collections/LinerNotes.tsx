@@ -65,7 +65,9 @@ export function LinerNotes({ posts, playing, onHold, visible, onDismiss, initial
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const { height: screen } = useWindowDimensions();
-  const { songs, notes } = useMemo(() => linerPosts(posts), [posts]);
+  // The sheet is the soundtrack alone: a collection's notes are on its map, among the photos.
+  const songs = useMemo(() => linerPosts(posts).songs, [posts]);
+  const notes = useMemo(() => [], []);
 
   // The sheet is as tall as it is all the way up; lower down, it's pushed down off the bottom of the screen.
   const height = screen - headerHeight - UNDER_HEADER;

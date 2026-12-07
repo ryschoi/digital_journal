@@ -169,6 +169,8 @@ export default function CollectionScreen() {
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [feedPost, setFeedPost] = useState<string | null>(null);
   const inFeed = view === "feed";
+  // Mutes the previews (they carry on silently, so unmuting picks up where they've got to).
+  const [muted, setMuted] = useState(false);
   const watched = inFeed ? feedPost : focusedPost;
   const watchedPost = byId.get(watched ?? "");
   // On the map only photos have songs in focus; in the feed, any post with one (a song post, or a note or photos with a song).
@@ -185,6 +187,7 @@ export default function CollectionScreen() {
     inFeed ? feedPost : focusedKey,
     // In the feed it's the post's own song, over and over.
     inFeed,
+    muted,
   );
   const { choicesFor, sheets } = usePostActions({ posts, collections });
 
@@ -253,7 +256,8 @@ export default function CollectionScreen() {
                 <PostMap
                   posts={shown}
                   scrollBar={false}
-                  // Notes' words among the photos.
+                  // A round cluster, with the notes' words among the photos.
+                  round
                   notes
                   // It runs on under the floating header, but drags as if it started below it, so the top photos can be reached.
                   topInset={headerHeight}
@@ -313,17 +317,28 @@ export default function CollectionScreen() {
               right: space[4],
               bottom:
                 insets.bottom +
-                (songs.length > 0 || notes.length > 0 ? LINER_PEEK : 0) +
+                (songs.length > 0 ? LINER_PEEK : 0) +
                 space[3],
               gap: space[3],
               alignItems: "center",
             }}
           >
+            {/* While the tour's going or a song's playing: mute or unmute it. */}
+            {touring || playing ? (
+              <CircleButton
+                systemImage={muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
+                materialIcon={muted ? "volume_off" : "volume_up"}
+                label={muted ? "Unmute" : "Mute"}
+                uniform
+                onPress={() => setMuted((m) => !m)}
+              />
+            ) : null}
             {/* Always the way into the tour (or, touring, to stop it), zoomed in or out: from the photo zoomed in on, or the first. */}
             <CircleButton
               systemImage={touring ? "pause.fill" : "play.fill"}
               materialIcon={touring ? "pause" : "play_arrow"}
               label={touring ? "Pause" : "Play"}
+              uniform
               onPress={() =>
                 touring ? map.current?.pause() : map.current?.play()
               }
