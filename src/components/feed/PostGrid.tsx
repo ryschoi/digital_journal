@@ -1,22 +1,41 @@
-import { Image } from 'expo-image';
-import * as Haptics from 'expo-haptics';
-import { memo, useMemo } from 'react';
-import { StyleSheet, Text as RNText, useWindowDimensions, View } from 'react-native';
-import { GestureDetector, usePanGesture, useSimultaneousGestures, useTapGesture } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image } from "expo-image";
+import * as Haptics from "expo-haptics";
+import { memo, useMemo } from "react";
+import {
+  ScrollView,
+  StyleSheet,
+  Text as RNText,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import {
+  GestureDetector,
+  usePanGesture,
+  useSimultaneousGestures,
+  useTapGesture,
+} from "react-native-gesture-handler";
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { BOTTOM_SPACE, FEED_PAD, GAP } from '@/components/BoardHeader';
-import { PageSwipe, usePagerGesture } from '@/components/home/pager';
-import { textOf, type Collection, type Post } from '@/posts/types';
-import { useTheme } from '@/theme/useTheme';
+import { BOTTOM_SPACE, FEED_PAD, GAP } from "@/components/BoardHeader";
+import { PageSwipe, usePagerGesture } from "@/components/home/pager";
+import { textOf, type Collection, type Post } from "@/posts/types";
+import { useTheme } from "@/theme/useTheme";
 
-import { NewPost } from './NewPost';
-import { photoUri } from './PostView';
-import { usePostActions } from './usePostActions';
+import { NewPost } from "./NewPost";
+import { photoUri } from "./PostView";
+import { usePostActions } from "./usePostActions";
 
 /** The most a tile's side can be at rest, so a few posts don't make a few huge tiles. */
 const MAX_PITCH = 64;
+/** Whether touching and dragging brings in the lens. Off, the grid stays flat: a tap opens a tile, and drags turn the pages. */
+const LENS_ON = false;
 /** How much of its cell a tile fills at rest; the rest is air, which is what the lens spends as tiles grow. */
 const TILE_SHARE = 0.6;
 /** How many times bigger the tile right under the finger gets than it is at rest. */
@@ -36,9 +55,15 @@ const SQRT_HALF_PI = Math.sqrt(Math.PI / 2);
 
 /** The error function (Abramowitz and Stegun 7.1.26), for how far the lens pushes things out. */
 function erf(x: number) {
-  'worklet';
+  "worklet";
   const t = 1 / (1 + 0.3275911 * Math.abs(x));
-  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  const y =
+    1 -
+    ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) *
+      t +
+      0.254829592) *
+      t *
+      Math.exp(-x * x);
   return x < 0 ? -y : y;
 }
 
@@ -51,28 +76,56 @@ const LENS_OUT = { duration: 240 };
  * into what's beside it. `amount` is how far the lens is in (0 to GROW - 1).
  */
 function bulge(r: number, amount: number, sigma: number) {
-  'worklet';
+  "worklet";
   const grown = Math.exp(-(r * r) / (2 * sigma * sigma));
-  const push = r > 0.001 ? (amount * sigma * SQRT_HALF_PI * erf(r / (sigma * Math.SQRT2))) / r : 0;
+  const push =
+    r > 0.001
+      ? (amount * sigma * SQRT_HALF_PI * erf(r / (sigma * Math.SQRT2))) / r
+      : 0;
   return { grown, push };
 }
 
-/** How the posts lie: `cols` across, each `pitch` apart (a tile and its gap), starting `left` and `top` from the grid's top left. */
-type Lay = { cols: number; pitch: number; left: number; top: number };
+/** How much smaller tiles are than the biggest that would fit every post on one screen. */
+const TILE_SCALE = 0.8;
+
+/** How the posts lie: `cols` across, each `pitch` apart, a tile (`rest` wide at rest) in each cell, starting `left` and `top` from the grid's top left. */
+type Lay = {
+  cols: number;
+  pitch: number;
+  rest: number;
+  left: number;
+  top: number;
+};
 
 /**
- * The largest tiles that fit every post in the room, as a grid of square cells: tries each number of columns and keeps the one
- * whose cells come out biggest (capped, so a handful of posts aren't huge).
+ * Tiles `TILE_SCALE` of the size of the largest that would fit every post in the room (tries each number of columns and keeps the
+ * one whose cells come out biggest, capped so a handful of posts aren't huge), in one column fewer than that, so they're
+ * spaced further apart and the grid runs on down, to scroll, when they don't all fit.
  */
 function layOut(count: number, width: number, height: number): Lay {
-  if (count === 0 || width <= 0 || height <= 0) return { cols: 1, pitch: MAX_PITCH, left: 0, top: 0 };
+  if (count === 0 || width <= 0 || height <= 0)
+    return {
+      cols: 1,
+      pitch: MAX_PITCH,
+      rest: MAX_PITCH * TILE_SHARE,
+      left: 0,
+      top: 0,
+    };
   let best = { cols: 1, pitch: 0 };
   for (let cols = 1; cols <= count; cols++) {
     const pitch = Math.min(width / cols, height / Math.ceil(count / cols));
     if (pitch > best.pitch) best = { cols, pitch };
   }
-  const pitch = Math.min(MAX_PITCH, best.pitch);
-  return { cols: best.cols, pitch, left: (width - best.cols * pitch) / 2, top: 0 };
+  const fitted = Math.min(MAX_PITCH, best.pitch);
+  const cols = Math.max(1, best.cols - 1);
+  const pitch = Math.min(width / cols, MAX_PITCH * 2);
+  return {
+    cols,
+    pitch,
+    rest: fitted * TILE_SHARE * TILE_SCALE,
+    left: (width - cols * pitch) / 2,
+    top: 0,
+  };
 }
 
 /**
@@ -84,6 +137,7 @@ const Tile = memo(function Tile({
   cx,
   cy,
   pitch,
+  rest,
   fx,
   fy,
   lens,
@@ -93,13 +147,14 @@ const Tile = memo(function Tile({
   cx: number;
   cy: number;
   pitch: number;
+  /** How wide it is at rest. */
+  rest: number;
   /** Where the lens is, and how much it's in (0 to 1). */
   fx: SharedValue<number>;
   fy: SharedValue<number>;
   lens: SharedValue<number>;
 }) {
   const { colors } = useTheme();
-  const rest = pitch * TILE_SHARE;
   const big = rest * GROW;
   const sigma = pitch * REACH;
   const style = useAnimatedStyle(() => {
@@ -113,12 +168,21 @@ const Tile = memo(function Tile({
     return {
       opacity: 1 - DIM * lens.value * (1 - grown),
       zIndex: Math.round(grown * 1000),
-      transform: [{ translateX: dx * push }, { translateY: dy * push }, { scale: (1 + a * grown) / GROW }],
+      transform: [
+        { translateX: dx * push },
+        { translateY: dy * push },
+        { scale: (1 + a * grown) / GROW },
+      ],
     };
   });
 
-  const photo = post.kind === 'photo' ? post.photos[0] : undefined;
-  const cover = post.kind === 'song' ? post.song.artworkUrl : photo ? photoUri(photo) : undefined;
+  const photo = post.kind === "photo" ? post.photos[0] : undefined;
+  const cover =
+    post.kind === "song"
+      ? post.song.artworkUrl
+      : photo
+        ? photoUri(photo)
+        : undefined;
   const text = textOf(post);
   // A photo keeps its own shape, its longer side filling the cell; everything else is square.
   const ratio = photo ? photo.width / photo.height : 1;
@@ -128,14 +192,44 @@ const Tile = memo(function Tile({
     <Animated.View
       pointerEvents="none"
       style={[
-        { position: 'absolute', left: cx - big / 2, top: cy - big / 2, width: big, height: big, alignItems: 'center', justifyContent: 'center' },
+        {
+          position: "absolute",
+          left: cx - big / 2,
+          top: cy - big / 2,
+          width: big,
+          height: big,
+          alignItems: "center",
+          justifyContent: "center",
+        },
         style,
       ]}
     >
-      <View style={{ width: w, height: h, overflow: 'hidden', backgroundColor: colors.widgetFill }}>
-        {cover ? <Image source={{ uri: cover }} contentFit="cover" recyclingKey={post.id} style={StyleSheet.absoluteFill} /> : null}
+      <View
+        style={{
+          width: w,
+          height: h,
+          overflow: "hidden",
+          backgroundColor: colors.widgetFill,
+        }}
+      >
+        {cover ? (
+          <Image
+            source={{ uri: cover }}
+            contentFit="cover"
+            recyclingKey={post.id}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
         {!cover && text ? (
-          <RNText numberOfLines={7} style={{ padding: big * 0.1, fontSize: big * 0.1, lineHeight: big * 0.13, color: colors.onBoard }}>
+          <RNText
+            numberOfLines={7}
+            style={{
+              padding: big * 0.1,
+              fontSize: big * 0.1,
+              lineHeight: big * 0.13,
+              color: colors.onBoard,
+            }}
+          >
             {text}
           </RNText>
         ) : null}
@@ -168,12 +262,21 @@ export function PostGrid({
   const insets = useSafeAreaInsets();
   const pagerGesture = usePagerGesture();
   const { colors, type } = useTheme();
-  const { sheets, draft, setDraft, startBatch } = usePostActions({ posts, collections });
+  const { sheets, draft, setDraft, startBatch } = usePostActions({
+    posts,
+    collections,
+  });
 
   const areaTop = topInset + GAP;
   const areaWidth = width - FEED_PAD * 2;
   const areaHeight = height - areaTop - insets.bottom - BOTTOM_SPACE;
-  const lay = useMemo(() => layOut(posts.length, areaWidth, areaHeight), [posts.length, areaWidth, areaHeight]);
+  const lay = useMemo(
+    () => layOut(posts.length, areaWidth, areaHeight),
+    [posts.length, areaWidth, areaHeight],
+  );
+  const rows = Math.ceil(posts.length / lay.cols);
+  const contentHeight =
+    areaTop + rows * lay.pitch + insets.bottom + BOTTOM_SPACE;
   const originX = FEED_PAD + lay.left;
   const originY = areaTop + lay.top;
 
@@ -184,7 +287,7 @@ export function PostGrid({
   const over = useSharedValue(-1);
 
   const indexAt = (x: number, y: number) => {
-    'worklet';
+    "worklet";
     const col = Math.floor((x - originX) / lay.pitch);
     const row = Math.floor((y - originY) / lay.pitch);
     if (col < 0 || col >= lay.cols || row < 0) return -1;
@@ -197,7 +300,7 @@ export function PostGrid({
     if (post) onOpen(post.id);
   };
   const follow = (x: number, y: number) => {
-    'worklet';
+    "worklet";
     const i = indexAt(x, y);
     if (i !== over.value) {
       over.set(i);
@@ -206,8 +309,8 @@ export function PostGrid({
   };
   // The tile showing at a point, as the lens has it now (grown and pushed about), the biggest if they overlap; -1 for none.
   const tileAt = (x: number, y: number) => {
-    'worklet';
-    const rest = lay.pitch * TILE_SHARE;
+    "worklet";
+    const rest = lay.rest;
     const sigma = lay.pitch * REACH;
     const a = (GROW - 1) * lens.value;
     let hit = -1;
@@ -219,7 +322,11 @@ export function PostGrid({
       const dy = cy - fy.value;
       const { grown, push } = bulge(Math.hypot(dx, dy), a, sigma);
       const half = Math.max(MIN_HIT, (rest * (1 + a * grown)) / 2);
-      if (Math.abs(x - (cx + dx * push)) <= half && Math.abs(y - (cy + dy * push)) <= half && grown > most) {
+      if (
+        Math.abs(x - (cx + dx * push)) <= half &&
+        Math.abs(y - (cy + dy * push)) <= half &&
+        grown > most
+      ) {
         hit = i;
         most = grown;
       }
@@ -235,11 +342,12 @@ export function PostGrid({
   const glideFrom = useSharedValue(0);
 
   const slide = usePanGesture({
+    enabled: LENS_ON,
     // Sideways drags are the lens's, not the pages': they turn from the header and the sides.
     block: pagerGesture ?? undefined,
     minDistance: 0,
     onBegin: (e) => {
-      'worklet';
+      "worklet";
       startX.set(e.x);
       startY.set(e.y);
       dragging.set(false);
@@ -253,9 +361,10 @@ export function PostGrid({
       }
     },
     onUpdate: (e) => {
-      'worklet';
+      "worklet";
       if (!dragging.value) {
-        if (Math.hypot(e.x - startX.value, e.y - startY.value) <= TAP_SLOP) return;
+        if (Math.hypot(e.x - startX.value, e.y - startY.value) <= TAP_SLOP)
+          return;
         dragging.set(true);
         glideFrom.set(Date.now());
       }
@@ -271,7 +380,7 @@ export function PostGrid({
       follow(e.x, e.y);
     },
     onFinalize: () => {
-      'worklet';
+      "worklet";
       over.set(-1);
     },
   });
@@ -281,10 +390,17 @@ export function PostGrid({
     maxDistance: TAP_SLOP,
     maxDuration: TAP_MS,
     onDeactivate: (e) => {
-      'worklet';
+      "worklet";
       // Not if the lens was dragged at all, or the finger's slid off where it came down: that's moving the lens, not a tap.
-      if (e.canceled || dragging.value || Math.hypot(e.x - startX.value, e.y - startY.value) > TAP_SLOP) return;
-      if (pressed.value >= 0) runOnJS(open)(pressed.value);
+      if (e.canceled) return;
+      if (
+        LENS_ON &&
+        (dragging.value ||
+          Math.hypot(e.x - startX.value, e.y - startY.value) > TAP_SLOP)
+      )
+        return;
+      const hit = LENS_ON ? pressed.value : tileAt(e.x, e.y);
+      if (hit >= 0) runOnJS(open)(hit);
       else lens.set(withTiming(0, LENS_OUT));
     },
   });
@@ -292,33 +408,74 @@ export function PostGrid({
 
   return (
     <View style={{ flex: 1 }}>
-      <GestureDetector gesture={gesture}>
-        <View collapsable={false} style={{ flex: 1 }}>
-          {posts.map((post, i) => (
-            <Tile
-              key={post.id}
-              post={post}
-              cx={originX + (i % lay.cols) * lay.pitch + lay.pitch / 2}
-              cy={originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2}
-              pitch={lay.pitch}
-              fx={fx}
-              fy={fy}
-              lens={lens}
-            />
-          ))}
-        </View>
-      </GestureDetector>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ height: contentHeight }}
+        scrollEnabled={contentHeight > height}
+      >
+        <GestureDetector gesture={gesture}>
+          <View collapsable={false} style={{ height: contentHeight }}>
+            {posts.map((post, i) => (
+              <Tile
+                key={post.id}
+                post={post}
+                cx={originX + (i % lay.cols) * lay.pitch + lay.pitch / 2}
+                cy={
+                  originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2
+                }
+                pitch={lay.pitch}
+                rest={lay.rest}
+                fx={fx}
+                fy={fy}
+                lens={lens}
+              />
+            ))}
+          </View>
+        </GestureDetector>
+      </ScrollView>
       {/* The sides are left to turn the pages (the tiles don't reach them). */}
       {pagerGesture ? (
         <>
-          <PageSwipe style={{ position: 'absolute', left: 0, top: areaTop, bottom: 0, width: FEED_PAD }} />
-          <PageSwipe style={{ position: 'absolute', right: 0, top: areaTop, bottom: 0, width: FEED_PAD }} />
+          <PageSwipe
+            style={{
+              position: "absolute",
+              left: 0,
+              top: areaTop,
+              bottom: 0,
+              width: FEED_PAD,
+            }}
+          />
+          <PageSwipe
+            style={{
+              position: "absolute",
+              right: 0,
+              top: areaTop,
+              bottom: 0,
+              width: FEED_PAD,
+            }}
+          />
         </>
       ) : null}
       {posts.length === 0 && !loadingMore ? (
-        <RNText style={[type.small, { position: 'absolute', alignSelf: 'center', top: areaTop + 40, color: colors.onBoardMuted }]}>No posts yet</RNText>
+        <RNText
+          style={[
+            type.small,
+            {
+              position: "absolute",
+              alignSelf: "center",
+              top: areaTop + 40,
+              color: colors.onBoardMuted,
+            },
+          ]}
+        >
+          No posts yet
+        </RNText>
       ) : null}
-      <NewPost setDraft={setDraft} startBatch={startBatch} writing={draft !== null} />
+      <NewPost
+        setDraft={setDraft}
+        startBatch={startBatch}
+        writing={draft !== null}
+      />
       {sheets}
     </View>
   );
