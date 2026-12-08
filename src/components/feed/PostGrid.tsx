@@ -2,7 +2,6 @@ import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { memo, useMemo } from "react";
 import {
-  ScrollView,
   StyleSheet,
   Text as RNText,
   useWindowDimensions,
@@ -91,7 +90,10 @@ const TILE_SCALE = 0.8;
 /** How the posts lie: `cols` across, each `pitch` apart, a tile (`rest` wide at rest) in each cell, starting `left` and `top` from the grid's top left. */
 type Lay = {
   cols: number;
+  /** Down from one row to the next (and the size the lens works in). */
   pitch: number;
+  /** Across from one column to the next: the columns spread over the whole width. */
+  pitchX: number;
   rest: number;
   left: number;
   top: number;
@@ -99,14 +101,15 @@ type Lay = {
 
 /**
  * Tiles `TILE_SCALE` of the size of the largest that would fit every post in the room (tries each number of columns and keeps the
- * one whose cells come out biggest, capped so a handful of posts aren't huge), in one column fewer than that, so they're
- * spaced further apart and the grid runs on down, to scroll, when they don't all fit.
+ * one whose cells come out biggest, capped so a handful of posts aren't huge), in one column fewer than that where every post
+ * still fits on the screen (it never scrolls), the tiles shrinking to fit if they must.
  */
 function layOut(count: number, width: number, height: number): Lay {
   if (count === 0 || width <= 0 || height <= 0)
     return {
       cols: 1,
       pitch: MAX_PITCH,
+      pitchX: MAX_PITCH,
       rest: MAX_PITCH * TILE_SHARE,
       left: 0,
       top: 0,
@@ -118,12 +121,14 @@ function layOut(count: number, width: number, height: number): Lay {
   }
   const fitted = Math.min(MAX_PITCH, best.pitch);
   const cols = Math.max(1, best.cols - 1);
-  const pitch = Math.min(width / cols, MAX_PITCH * 2);
+  const pitchX = width / cols;
+  const pitch = Math.min(pitchX, height / Math.ceil(count / cols));
   return {
     cols,
     pitch,
-    rest: fitted * TILE_SHARE * TILE_SCALE,
-    left: (width - cols * pitch) / 2,
+    pitchX,
+    rest: Math.min(fitted * TILE_SCALE, pitch) * TILE_SHARE,
+    left: 0,
     top: 0,
   };
 }
@@ -274,9 +279,6 @@ export function PostGrid({
     () => layOut(posts.length, areaWidth, areaHeight),
     [posts.length, areaWidth, areaHeight],
   );
-  const rows = Math.ceil(posts.length / lay.cols);
-  const contentHeight =
-    areaTop + rows * lay.pitch + insets.bottom + BOTTOM_SPACE;
   const originX = FEED_PAD + lay.left;
   const originY = areaTop + lay.top;
 
@@ -288,7 +290,7 @@ export function PostGrid({
 
   const indexAt = (x: number, y: number) => {
     "worklet";
-    const col = Math.floor((x - originX) / lay.pitch);
+    const col = Math.floor((x - originX) / lay.pitchX);
     const row = Math.floor((y - originY) / lay.pitch);
     if (col < 0 || col >= lay.cols || row < 0) return -1;
     const i = row * lay.cols + col;
@@ -316,7 +318,7 @@ export function PostGrid({
     let hit = -1;
     let most = -1;
     for (let i = 0; i < posts.length; i++) {
-      const cx = originX + (i % lay.cols) * lay.pitch + lay.pitch / 2;
+      const cx = originX + (i % lay.cols) * lay.pitchX + lay.pitchX / 2;
       const cy = originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2;
       const dx = cx - fx.value;
       const dy = cy - fy.value;
@@ -408,18 +410,14 @@ export function PostGrid({
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ height: contentHeight }}
-        scrollEnabled={contentHeight > height}
-      >
+      <>
         <GestureDetector gesture={gesture}>
-          <View collapsable={false} style={{ height: contentHeight }}>
+          <View collapsable={false} style={{ flex: 1 }}>
             {posts.map((post, i) => (
               <Tile
                 key={post.id}
                 post={post}
-                cx={originX + (i % lay.cols) * lay.pitch + lay.pitch / 2}
+                cx={originX + (i % lay.cols) * lay.pitchX + lay.pitchX / 2}
                 cy={
                   originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2
                 }
@@ -432,7 +430,7 @@ export function PostGrid({
             ))}
           </View>
         </GestureDetector>
-      </ScrollView>
+      </>
       {/* The sides are left to turn the pages (the tiles don't reach them). */}
       {pagerGesture ? (
         <>
