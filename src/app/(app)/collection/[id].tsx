@@ -418,7 +418,11 @@ export default function CollectionScreen() {
                     numberOfLines={1}
                     style={[
                       type.boardDateStrong,
-                      { color: colors.onBoard, maxWidth: 200 },
+                      {
+                        color: colors.onBoard,
+                        // Narrower with the map toggle beside the plus, so a long name stops short of it.
+                        maxWidth: hasPhotos ? 120 : 200,
+                      },
                     ]}
                   >
                     {collection?.name ?? ""}

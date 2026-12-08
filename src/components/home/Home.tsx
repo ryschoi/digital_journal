@@ -41,7 +41,9 @@ export function useHomeLock(locked: boolean) {
 
 /** The pages: your posts, your collections, every song. (The dots page, a timeline of your posts, is hidden for now.) */
 const PHOTOS = 0;
-const PAGES = 3;
+/** The Timeline page, second: the Posts page again, with a view of its own. */
+const TIMELINE = 1;
+const PAGES = 4;
 
 /**
  * The app's pages side by side, swiped between: your posts, your collections, and
@@ -65,6 +67,9 @@ function HomePages() {
   // The Posts page: the grid, the map or the feed (see MapFeed), for the header's button.
   const [photosView, setPhotosView] = useState<PhotosView>('grid');
   const mapFeed = useRef<MapFeedHandle>(null);
+  // The Timeline page's, the same.
+  const [timelineView, setTimelineView] = useState<PhotosView>('grid');
+  const timelineFeed = useRef<MapFeedHandle>(null);
 
   const pager = useAnimatedRef<Animated.ScrollView>();
   const x = useSharedValue(0);
@@ -104,6 +109,23 @@ function HomePages() {
     [pager, width],
   );
 
+  // The Posts page, and the Timeline page after it: the grid, the map or the feed, each with its own `feed` handle and `onView`.
+  const postsPage = (feed: typeof mapFeed, onView: (view: PhotosView) => void) => (
+      <MapFeed
+        ref={feed}
+        posts={posts}
+        collections={collections}
+        topInset={headerHeight}
+        onView={onView}
+        loadingMore={loadingMore}
+        waiting={waiting}
+        grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} />}
+        map={(wiring) => (
+          <PhotoMap posts={posts} collections={collections} topInset={headerHeight} loadingMore={loadingMore} waiting={waiting} {...wiring} />
+        )}
+      />
+  );
+
   return (
     <HomeContext.Provider value={home}>
       <PagerContext.Provider value={pagerContext}>
@@ -128,20 +150,9 @@ function HomePages() {
                 {/* The pages start under the header. The posts run on up under it (behind its blur) as they scroll, rather
                     than being cut off below it; the songs stay below it. */}
                 <View style={{ width }}>
-                  <MapFeed
-                    ref={mapFeed}
-                    posts={posts}
-                    collections={collections}
-                    topInset={headerHeight}
-                    onView={setPhotosView}
-                    loadingMore={loadingMore}
-                    waiting={waiting}
-                    grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} />}
-                    map={(wiring) => (
-                      <PhotoMap posts={posts} collections={collections} topInset={headerHeight} loadingMore={loadingMore} waiting={waiting} {...wiring} />
-                    )}
-                  />
+                  {postsPage(mapFeed, setPhotosView)}
                 </View>
+                <View style={{ width }}>{postsPage(timelineFeed, setTimelineView)}</View>
                 <View style={{ width }}>
                   <CollectionsPage posts={posts} collections={collections} />
                 </View>
@@ -153,8 +164,8 @@ function HomePages() {
 
             <CalendarHeader
               page={page}
-              view={photosView}
-              onView={(view) => mapFeed.current?.show(view)}
+              view={page === TIMELINE ? timelineView : photosView}
+              onView={(view) => (page === TIMELINE ? timelineFeed : mapFeed).current?.show(view)}
             />
           </PhotoZoomProvider>
         </View>

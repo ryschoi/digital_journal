@@ -16,6 +16,7 @@ import {
 import Animated, {
   runOnJS,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withTiming,
   type SharedValue,
@@ -33,56 +34,21 @@ import { usePostActions } from "./usePostActions";
 
 /** The most a tile's side can be at rest, so a few posts don't make a few huge tiles. */
 const MAX_PITCH = 64;
-/** Whether touching and dragging brings in the lens. Off, the grid stays flat: a tap opens a tile, and drags turn the pages. */
-const LENS_ON = false;
-/** How much of its cell a tile fills at rest; the rest is air, which is what the lens spends as tiles grow. */
+/** How much of its cell a tile fills at rest. */
 const TILE_SHARE = 0.6;
-/** How many times bigger the tile right under the finger gets than it is at rest. */
+/** Tiles are drawn this many times bigger than they are at rest and shrunk to fit, so what's inside stays sharp as one's enlarged. */
 const GROW = 5.5;
-/** How far the lens reaches, in tile pitches: the falloff's standard deviation, so neighbours swell a little too. */
-const REACH = 1.25;
-/** How much the tiles away from the lens dim while it's there. */
+/** How many times bigger than at rest the tile under a finger is shown. */
+const PEEK = 14;
+/** How much the other tiles dim while one's under a finger. */
 const DIM = 0.4;
-/** A touch is a tap, and opens the post it's on, if it moves less than this and lets go within this long; otherwise it moves the lens. */
+/** A touch is a tap, and opens the post it's on, if it moves less than this and lets go within this long. */
 const TAP_SLOP = 10;
 const TAP_MS = 300;
-/** The least a tile's half-width is for a tap to land on it, so the small ones at rest aren't hard to hit. */
-const MIN_HIT = 12;
-/** How long the lens glides to a finger that's come down somewhere else and started to drag, rather than jumping. */
-const GLIDE_MS = 140;
-const SQRT_HALF_PI = Math.sqrt(Math.PI / 2);
-
-/** The error function (Abramowitz and Stegun 7.1.26), for how far the lens pushes things out. */
-function erf(x: number) {
-  "worklet";
-  const t = 1 / (1 + 0.3275911 * Math.abs(x));
-  const y =
-    1 -
-    ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) *
-      t +
-      0.254829592) *
-      t *
-      Math.exp(-x * x);
-  return x < 0 ? -y : y;
-}
-
-const LENS_IN = { duration: 140 };
-const LENS_OUT = { duration: 240 };
-
-/**
- * What the lens does to a tile `r` from its middle: `grown` is the bell of magnification (1 at the middle, less the further
- * off), and `push` is how much of the way to the middle's distance `r` the tile is moved out, so that what's grown never runs
- * into what's beside it. `amount` is how far the lens is in (0 to GROW - 1).
- */
-function bulge(r: number, amount: number, sigma: number) {
-  "worklet";
-  const grown = Math.exp(-(r * r) / (2 * sigma * sigma));
-  const push =
-    r > 0.001
-      ? (amount * sigma * SQRT_HALF_PI * erf(r / (sigma * Math.SQRT2))) / r
-      : 0;
-  return { grown, push };
-}
+const FOCUS_IN = { duration: 120 };
+/** How far clear of the finger the enlarged tile's bottom edge sits, and how near the screen's edges it can come. */
+const LIFT_GAP = 24;
+const EDGE_GAP = 8;
 
 /** How much smaller tiles are than the biggest that would fit every post on one screen. */
 const TILE_SCALE = 0.8;
@@ -139,44 +105,49 @@ function layOut(count: number, width: number, height: number): Lay {
  */
 const Tile = memo(function Tile({
   post,
+  index,
   cx,
   cy,
-  pitch,
   rest,
-  fx,
-  fy,
-  lens,
+  focus,
+  top,
+  width,
 }: {
   post: Post;
+  /** Its place among the posts, to tell when it's the one under a finger. */
+  index: number;
   /** Where its middle is at rest, from the grid's top left. */
   cx: number;
   cy: number;
-  pitch: number;
   /** How wide it is at rest. */
   rest: number;
-  /** Where the lens is, and how much it's in (0 to 1). */
-  fx: SharedValue<number>;
-  fy: SharedValue<number>;
-  lens: SharedValue<number>;
+  /** Which tile is under a finger (-1 for none). */
+  focus: SharedValue<number>;
+  /** The highest it can reach, and the width of the screen: an enlarged tile stays within them. */
+  top: number;
+  width: number;
 }) {
-  const { colors } = useTheme();
+  const { colors, type } = useTheme();
   const big = rest * GROW;
-  const sigma = pitch * REACH;
+  // A note's words are drawn at the caption size they're shown at when enlarged (the tile's drawn GROW / PEEK times bigger).
+  const shrink = GROW / PEEK;
+  const pad = big * 0.1;
+  const lines = Math.max(1, Math.floor((big - pad * 2) / (type.postCaption.lineHeight * shrink)));
+  // How far it's enlarged, and how far the others are dimmed, each easing in and out.
+  const on = useDerivedValue(() => withTiming(focus.value === index ? 1 : 0, FOCUS_IN));
+  const any = useDerivedValue(() => withTiming(focus.value >= 0 ? 1 : 0, FOCUS_IN));
+  // Enlarged, it's lifted to sit above the finger (as far as the header and the screen's edges allow), not under it.
+  const half = (rest * PEEK) / 2;
   const style = useAnimatedStyle(() => {
-    const dx = cx - fx.value;
-    const dy = cy - fy.value;
-    const r = Math.hypot(dx, dy);
-    // A bell of magnification: all of it under the finger, less the further off. Each tile is pushed out from the finger by
-    // the total of the magnification between it and there (its integral), so what's grown never runs into what's beside it.
-    const a = (GROW - 1) * lens.value;
-    const { grown, push } = bulge(r, a, sigma);
+    const lift = Math.max(-(half + LIFT_GAP), top + EDGE_GAP + half - cy);
+    const slide = Math.min(Math.max(0, EDGE_GAP + half - cx), width - EDGE_GAP - half - cx);
     return {
-      opacity: 1 - DIM * lens.value * (1 - grown),
-      zIndex: Math.round(grown * 1000),
+      opacity: 1 - DIM * any.value * (1 - on.value),
+      zIndex: Math.round(on.value * 1000),
       transform: [
-        { translateX: dx * push },
-        { translateY: dy * push },
-        { scale: (1 + a * grown) / GROW },
+        { translateX: slide * on.value },
+        { translateY: lift * on.value },
+        { scale: (1 + (PEEK - 1) * on.value) / GROW },
       ],
     };
   });
@@ -214,9 +185,11 @@ const Tile = memo(function Tile({
           width: w,
           height: h,
           overflow: "hidden",
-          backgroundColor: colors.widgetFill,
+          // The card's fill is see-through, so it's laid over the board's own colour: nothing shows through an enlarged tile.
+          backgroundColor: colors.board,
         }}
       >
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.widgetFill }]} />
         {cover ? (
           <Image
             source={{ uri: cover }}
@@ -227,13 +200,16 @@ const Tile = memo(function Tile({
         ) : null}
         {!cover && text ? (
           <RNText
-            numberOfLines={7}
-            style={{
-              padding: big * 0.1,
-              fontSize: big * 0.1,
-              lineHeight: big * 0.13,
-              color: colors.onBoard,
-            }}
+            numberOfLines={lines}
+            style={[
+              type.postCaption,
+              {
+                padding: pad,
+                fontSize: type.postCaption.fontSize * shrink,
+                lineHeight: type.postCaption.lineHeight * shrink,
+                color: colors.onBoard,
+              },
+            ]}
           >
             {text}
           </RNText>
@@ -243,11 +219,10 @@ const Tile = memo(function Tile({
   );
 });
 
+
 /**
- * Every post at once, each a small tile in a grid (newest first, left to right, top to bottom). A lens sits over it: the tile
- * at its middle swells, pushing its neighbours aside (they swell a little too, less the further off). Touch to bring it in
- * under a finger, and drag to move it; it stays where it's left. Tap a tile to open it in the feed (`onOpen`), or tap
- * where there's none to put the lens away.
+ * Every post at once, each a small tile in a grid (newest first, left to right, top to bottom). Touch a tile to enlarge it
+ * (the others dim), and drag to move on to the next; lift to let it go. Tap a tile to open it in the feed (`onOpen`).
  */
 export function PostGrid({
   posts,
@@ -282,11 +257,8 @@ export function PostGrid({
   const originX = FEED_PAD + lay.left;
   const originY = areaTop + lay.top;
 
-  const fx = useSharedValue(0);
-  const fy = useSharedValue(0);
-  const lens = useSharedValue(0);
-  // Which tile it's over (-1 for none), for a tick as it passes from one to the next.
-  const over = useSharedValue(-1);
+  // Which tile is under a finger (-1 for none), for a tick as it passes from one to the next.
+  const focus = useSharedValue(-1);
 
   const indexAt = (x: number, y: number) => {
     "worklet";
@@ -304,133 +276,62 @@ export function PostGrid({
   const follow = (x: number, y: number) => {
     "worklet";
     const i = indexAt(x, y);
-    if (i !== over.value) {
-      over.set(i);
+    if (i !== focus.value) {
+      focus.set(i);
       if (i >= 0) runOnJS(tick)();
     }
   };
-  // The tile showing at a point, as the lens has it now (grown and pushed about), the biggest if they overlap; -1 for none.
-  const tileAt = (x: number, y: number) => {
-    "worklet";
-    const rest = lay.rest;
-    const sigma = lay.pitch * REACH;
-    const a = (GROW - 1) * lens.value;
-    let hit = -1;
-    let most = -1;
-    for (let i = 0; i < posts.length; i++) {
-      const cx = originX + (i % lay.cols) * lay.pitchX + lay.pitchX / 2;
-      const cy = originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2;
-      const dx = cx - fx.value;
-      const dy = cy - fy.value;
-      const { grown, push } = bulge(Math.hypot(dx, dy), a, sigma);
-      const half = Math.max(MIN_HIT, (rest * (1 + a * grown)) / 2);
-      if (
-        Math.abs(x - (cx + dx * push)) <= half &&
-        Math.abs(y - (cy + dy * push)) <= half &&
-        grown > most
-      ) {
-        hit = i;
-        most = grown;
-      }
-    }
-    return hit;
-  };
-
-  // Where the touch began, and which tile it was on, to tell a tap on it (opens it) from a drag (moves the lens).
-  const startX = useSharedValue(0);
-  const startY = useSharedValue(0);
-  const pressed = useSharedValue(-1);
-  const dragging = useSharedValue(false);
-  const glideFrom = useSharedValue(0);
 
   const slide = usePanGesture({
-    enabled: LENS_ON,
-    // Sideways drags are the lens's, not the pages': they turn from the header and the sides.
+    // Sideways drags are the grid's, not the pages': they turn from the header and the sides.
     block: pagerGesture ?? undefined,
     minDistance: 0,
     onBegin: (e) => {
       "worklet";
-      startX.set(e.x);
-      startY.set(e.y);
-      dragging.set(false);
-      pressed.set(tileAt(e.x, e.y));
-      over.set(-1);
-      // With no lens out yet, it comes in under the finger.
-      if (lens.value < 0.5) {
-        fx.set(e.x);
-        fy.set(e.y);
-        lens.set(withTiming(1, LENS_IN));
-      }
+      follow(e.x, e.y);
     },
     onUpdate: (e) => {
       "worklet";
-      if (!dragging.value) {
-        if (Math.hypot(e.x - startX.value, e.y - startY.value) <= TAP_SLOP)
-          return;
-        dragging.set(true);
-        glideFrom.set(Date.now());
-      }
-      // Once it's a drag, the lens goes to the finger (gliding the first moments, if it was elsewhere), and follows it.
-      const left = GLIDE_MS - (Date.now() - glideFrom.value);
-      if (left > 0) {
-        fx.set(withTiming(e.x, { duration: left }));
-        fy.set(withTiming(e.y, { duration: left }));
-      } else {
-        fx.set(e.x);
-        fy.set(e.y);
-      }
       follow(e.x, e.y);
     },
     onFinalize: () => {
       "worklet";
-      over.set(-1);
+      focus.set(-1);
     },
   });
 
-  // A tap, alongside the lens (which comes in on touch): on a tile (as it was when touched) it opens it; on nothing it puts the lens away.
+  // A tap, alongside: on a tile it opens it.
   const tap = useTapGesture({
     maxDistance: TAP_SLOP,
     maxDuration: TAP_MS,
     onDeactivate: (e) => {
       "worklet";
-      // Not if the lens was dragged at all, or the finger's slid off where it came down: that's moving the lens, not a tap.
       if (e.canceled) return;
-      if (
-        LENS_ON &&
-        (dragging.value ||
-          Math.hypot(e.x - startX.value, e.y - startY.value) > TAP_SLOP)
-      )
-        return;
-      const hit = LENS_ON ? pressed.value : tileAt(e.x, e.y);
+      const hit = indexAt(e.x, e.y);
       if (hit >= 0) runOnJS(open)(hit);
-      else lens.set(withTiming(0, LENS_OUT));
     },
   });
   const gesture = useSimultaneousGestures(slide, tap);
 
   return (
     <View style={{ flex: 1 }}>
-      <>
-        <GestureDetector gesture={gesture}>
-          <View collapsable={false} style={{ flex: 1 }}>
-            {posts.map((post, i) => (
-              <Tile
-                key={post.id}
-                post={post}
-                cx={originX + (i % lay.cols) * lay.pitchX + lay.pitchX / 2}
-                cy={
-                  originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2
-                }
-                pitch={lay.pitch}
-                rest={lay.rest}
-                fx={fx}
-                fy={fy}
-                lens={lens}
-              />
-            ))}
-          </View>
-        </GestureDetector>
-      </>
+      <GestureDetector gesture={gesture}>
+        <View collapsable={false} style={{ flex: 1 }}>
+          {posts.map((post, i) => (
+            <Tile
+              key={post.id}
+              post={post}
+              index={i}
+              cx={originX + (i % lay.cols) * lay.pitchX + lay.pitchX / 2}
+              cy={originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2}
+              rest={lay.rest}
+              focus={focus}
+              top={areaTop}
+              width={width}
+            />
+          ))}
+        </View>
+      </GestureDetector>
       {/* The sides are left to turn the pages (the tiles don't reach them). */}
       {pagerGesture ? (
         <>
