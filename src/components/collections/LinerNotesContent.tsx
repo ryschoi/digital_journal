@@ -70,7 +70,7 @@ export function Tracklist({ songs, notes, onHold }: { songs: Song[]; notes: Note
   return (
     <View style={{ paddingHorizontal: PAD, gap: space[6] }}>
       {songs.length ? (
-        <Section title="Soundtrack">
+        <Section>
           {songs.map((s, i) => (
             <Pressable
               key={s.id}
@@ -82,7 +82,7 @@ export function Tracklist({ songs, notes, onHold }: { songs: Song[]; notes: Note
               accessibilityHint="Opens in its music app. Hold to remove from the collection."
               style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[3], opacity: pressed ? 0.6 : 1 })}
             >
-              <RNText style={[type.postTime, { color: colors.onBoardMuted, width: 16, textAlign: 'right' }]}>{i + 1}</RNText>
+              <RNText style={[type.postTime, { color: colors.onBoardMuted, width: 16, textAlign: 'left' }]}>{i + 1}</RNText>
               <View style={{ width: ROW_COVER, height: ROW_COVER, borderRadius: 6, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.widgetFill }}>
                 {s.song.artworkUrl ? <Image source={{ uri: s.song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} /> : null}
               </View>
@@ -122,13 +122,15 @@ export function Tracklist({ songs, notes, onHold }: { songs: Song[]; notes: Note
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children }: { title?: string; children: ReactNode }) {
   const { colors, space, type } = useTheme();
   return (
     <View style={{ gap: space[4] }}>
-      <RNText accessibilityRole="header" style={[type.fanLabel, { color: colors.onBoardMuted }]}>
-        {title}
-      </RNText>
+      {title ? (
+        <RNText accessibilityRole="header" style={[type.fanLabel, { color: colors.onBoardMuted }]}>
+          {title}
+        </RNText>
+      ) : null}
       {children}
     </View>
   );

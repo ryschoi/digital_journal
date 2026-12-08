@@ -99,7 +99,7 @@ const TOUR_GLIDE_MS = 1400;
 const TOUR_LOOK_MS = 3500;
 const TOUR_READ_MS_PER_CHAR = 45;
 const TOUR_READ_MAX_MS = 6000;
-const TOUR_LINGER = 0.04;
+const TOUR_LINGER = 0.07;
 /**
  * A photo tapped on a collection's map is zoomed in closer than the tour goes: about this wide, and this much of the way to
  * showing as its post (never all the way, which would show it as its post, with its menu).
@@ -176,6 +176,13 @@ const SHARP_BELOW = 160;
  */
 const DATE_FROM = 90;
 const CAPTION_FROM = 220;
+/** What `built` is once the map's all built up. */
+const BUILT = 1e9;
+/** A collection's map builds up photo by photo as it opens: this long for each, though no longer than BUILD_MAX_MS altogether. */
+const BUILD_MS_EACH = 110;
+const BUILD_MAX_MS = 3000;
+/** On a collection's map, within this much of the zoom that fits the whole cluster counts as zoomed right out. */
+const FIT_NEAR = 1.2;
 const CAPTION_LINES = 3;
 /** Room kept below each photo for its date: the caption's built-in space above it, and the date's height. */
 const DATE_ROOM = 16 + 14;
@@ -218,14 +225,7 @@ const DISC_BLEED = 2;
 const NOTE_WIDTH = 220;
 // A note's words are set in the caption's size (as under a photo), on the map at any zoom; its box is NOTE_WIDTH wide when it's
 // zoomed in on, for the words to wrap as they do at that size.
-const NOTE_FONT = typeScale.postCaption.fontSize as number;
 const NOTE_LINE_HEIGHT = typeScale.postCaption.lineHeight as number;
-const NOTE_PER_LINE = 35;
-/** How many lines a note's words take at NOTE_WIDTH, about, with `perLine` characters to a line. */
-const noteLines = (text: string, perLine = NOTE_PER_LINE) => {
-  'worklet';
-  return text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
-};
 /** A note's space on the map is always portrait, narrower than wide, whatever its words: the same shape unfocused and focused (when it only grows taller). */
 const NOTE_ASPECT = 0.75;
 const noteAspect = (_text: string) => NOTE_ASPECT;
@@ -233,6 +233,8 @@ const noteAspect = (_text: string) => NOTE_ASPECT;
  * In focus, a note shows up to this many lines, its box growing taller to fit them.
  */
 const NOTE_LINES_FOCUSED = 30;
+/** Not in focus, a note is cut off at this many times the height of its space on the map. */
+const NOTE_CUTOFF = 2;
 
 /**
  * What goes on the map from `posts` (newest first): every photo (and, with `notes`, every note's words); with `everything`, a song's cover (a song without one
@@ -279,6 +281,8 @@ type Placed = MapItem & {
   height: number;
   postZoom?: number;
   feedY?: number;
+  /** On a collection's map: which it is to be placed (0 the first, in the middle), the order it builds up in on opening. */
+  order?: number;
   /**
    * Where it is in the single column (see `stack`), before it's lined up with where the map was (Camera's `stackShift`), and
    * how much it's scaled there, so all are as wide.
@@ -369,7 +373,7 @@ function stack(placed: Placed[], sx: number, width: number): Placed[] {
  * the UI thread, again each time it's made anew (each time what has it draws again), and a photo's picture is hundreds of
  * KB of base64: handed over with every photo, over and over, they ran the UI thread out of memory and closed the app.
  */
-type Geo = Pick<Placed, 'key' | 'postId' | 'createdAt' | 'x' | 'y' | 'width' | 'height' | 'postZoom' | 'feedY' | 'sx' | 'sy' | 'sscale'> & {
+type Geo = Pick<Placed, 'key' | 'postId' | 'createdAt' | 'x' | 'y' | 'width' | 'height' | 'postZoom' | 'feedY' | 'order' | 'sx' | 'sy' | 'sscale'> & {
   /** A note's words rather than a picture. */
   isNote: boolean;
 };
@@ -383,6 +387,7 @@ const geoOf = (p: Placed): Geo => ({
   height: p.height,
   postZoom: p.postZoom,
   feedY: p.feedY,
+  order: p.order,
   sx: p.sx,
   sy: p.sy,
   sscale: p.sscale,
@@ -565,7 +570,7 @@ function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] 
         if (away(s) < away(best) && free(s.x, s.y)) best = s;
       }
     }
-    placed.push({ ...item, x: best.x, y: best.y, width, height, room });
+    placed.push({ ...item, x: best.x, y: best.y, width, height, room, order: placed.length });
     // The ring carries on from the first free spot, as before, so the cluster fills out at the same pace.
     lastK = k;
   });
@@ -649,6 +654,10 @@ type Camera = {
   stackShift: SharedValue<number>;
   /** The photo in focus, if one is (the tour's, or one tapped to show as its post); the others fade back around it. */
   spotlight: SharedValue<string | null>;
+  /** On a collection's map, as it opens: how many photos have been built up so far, in order (a photo's `order` below it is in, fading and growing in as it passes). Huge once it's done. */
+  built: SharedValue<number>;
+  /** On a collection's map: the zoom with the whole cluster in view. At about that, no dates show. 0 elsewhere (never that far out). */
+  fit: SharedValue<number>;
 };
 
 
@@ -659,23 +668,32 @@ const shrinkOf = (fade: number) => {
 };
 
 /**
- * How tall a note's box is on screen, so its date can sit right under its words: as tall as they are (about: lines of `NOTE_FONT * k` text
- * in a box `widthPx` wide, `k` being how much smaller than the caption's size they're drawn), but no taller than its own space on the map
- * (`ownPx`) until it's brought into focus (`grown`, 0 to 1), when it takes all the lines it needs, up to NOTE_LINES_FOCUSED.
+ * How tall a note's box is on screen, so its date can sit right under its words: its words (`lines` of them, as they wrap at NOTE_WIDTH, measured)
+ * drawn `k` times the caption's size, but no taller than its own space on the map (`ownPx`) until it's brought into focus
+ * (`grown`, 0 to 1), when it takes all the lines it needs, up to NOTE_LINES_FOCUSED.
  */
-const noteHeightPx = (text: string, widthPx: number, k: number, ownPx: number, grown: number) => {
+const noteHeightPx = (lines: number, k: number, ownPx: number, grown: number) => {
   'worklet';
-  const font = NOTE_FONT * k;
-  const perLine = Math.max(1, Math.floor(widthPx / (0.5 * font)));
-  const fullPx = Math.min(NOTE_LINES_FOCUSED, noteLines(text, perLine)) * NOTE_LINE_HEIGHT * k;
-  const fitPx = Math.min(ownPx, fullPx);
+  const fullPx = Math.min(NOTE_LINES_FOCUSED, lines) * NOTE_LINE_HEIGHT * k;
+  const fitPx = Math.min(ownPx * NOTE_CUTOFF, fullPx);
   return fitPx + (fullPx - fitPx) * grown;
+};
+/** How much smaller than the caption's size a note's words are drawn (never bigger), for the width its space is drawn at. */
+const noteScale = (widthPx: number) => {
+  'worklet';
+  return Math.min(1, widthPx / NOTE_WIDTH);
+};
+
+/** How far a photo's built up, as a collection's map opens (0 not yet, 1 in place). */
+const revealOf = (photo: Geo, view: Camera) => {
+  'worklet';
+  return Math.min(1, Math.max(0, view.built.value - (photo.order ?? 0)));
 };
 
 /** How much a photo (and its date) shows, for the others fading while one's opened or gone back to. */
 const showing = (photo: Geo, view: Camera) => {
   'worklet';
-  return view.lone.value === photo.key ? 1 : view.others.value;
+  return (view.lone.value === photo.key ? 1 : view.others.value) * revealOf(photo, view);
 };
 
 /** A photo's date, and its caption if `withCaption`, laid out as in the feed (without ⋮), as wide as it's drawn and right under it, the same size however big it's drawn. */
@@ -688,7 +706,7 @@ function MapCaption({
   fade,
   box,
   grown,
-  noteText,
+  noteLines,
 }: {
   photo: Placed;
   view: Camera;
@@ -701,7 +719,7 @@ function MapCaption({
   fade: SharedValue<number>;
   /** For a note: how far it's grown taller in focus (0 to 1), and its words, which this goes right below. */
   grown?: SharedValue<number>;
-  noteText?: string;
+  noteLines?: SharedValue<number>;
 }) {
   // Its worklets only get where it is (see Geo).
   const photo = useMemo(() => geoOf(full), [full]);
@@ -713,9 +731,9 @@ function MapCaption({
   }, [appear]);
   const style = useAnimatedStyle(() => {
     // Right under where its photo (or note) is drawn, as wide as it is.
-    const { x, y, s, k } = box.value;
+    const { x, y, s } = box.value;
     const width = photo.width * s;
-    const height = grown && noteText !== undefined ? noteHeightPx(noteText, width, k, photo.height * s, grown.value) : photo.height * s;
+    const height = grown && noteLines ? noteHeightPx(noteLines.value, noteScale(width), photo.height * s, grown.value) : photo.height * s;
     return {
       width,
       transform: [{ translateX: x - width / 2 }, { translateY: y + height / 2 }],
@@ -723,7 +741,7 @@ function MapCaption({
   });
   // With the others, even under the one on its own: only the photo itself moves alone. Not in the column, where they're
   // all as wide and the words beside them say when. Set on a view inside, as the fade out as it goes sets the outer one's.
-  const shows = useAnimatedStyle(() => ({ opacity: appear.value * fade.value * view.others.value * (1 - view.stacked.value) }));
+  const shows = useAnimatedStyle(() => ({ opacity: appear.value * fade.value * view.others.value * revealOf(photo, view) * (1 - view.stacked.value) }));
   return (
     <Animated.View pointerEvents="none" exiting={FadeOut.duration(150)} style={[style, { position: 'absolute', left: 0, top: 0 }]}>
       <Animated.View style={shows}>
@@ -807,7 +825,7 @@ const MapPhoto = memo(function MapPhoto({
   });
   const style = useAnimatedStyle(() => ({
     opacity: showing(photo, view) * fade.value,
-    transform: [{ translateX: box.value.x - photo.width / 2 }, { translateY: box.value.y - photo.height / 2 }, { scale: box.value.s }],
+    transform: [{ translateX: box.value.x - photo.width / 2 }, { translateY: box.value.y - photo.height / 2 }, { scale: box.value.s * (0.8 + 0.2 * revealOf(photo, view)) }],
   }));
   // Its corners round off as it grows towards showing as its post, as if it's being shaped into the feed's, and are the feed's
   // by then. On screen, that is: it's scaled, so its own radius is divided by how much.
@@ -818,6 +836,8 @@ const MapPhoto = memo(function MapPhoto({
   const [shows, setShows] = useState<'nothing' | 'date' | 'caption'>('nothing');
   useAnimatedReaction(
     () => {
+      // Zoomed right out, with the whole cluster in view, no dates (nor captions).
+      if (view.zoom.value <= view.fit.value * FIT_NEAR) return 'nothing';
       const width = photo.width * drawn(photo, view, middle, reach).scale;
       return width >= CAPTION_FROM ? 'caption' : width >= DATE_FROM ? 'date' : 'nothing';
     },
@@ -828,6 +848,8 @@ const MapPhoto = memo(function MapPhoto({
   // A note in focus grows taller to show all of its words (up to NOTE_LINES_FOCUSED lines, at the caption's line height), and its
   // date goes below that.
   const noteGrown = useSharedValue(0);
+  // For a note: how many lines its words take at NOTE_WIDTH, measured by the note itself.
+  const noteLineCount = useSharedValue(1);
   useAnimatedReaction(
     () => view.spotlight.value === photo.key,
     (now, before) => {
@@ -840,9 +862,9 @@ const MapPhoto = memo(function MapPhoto({
         {full.look.kind === 'chip' ? (
           <MapChip item={full as ChipItem} view={view} middle={middle} reach={reach} fade={fade} />
         ) : (
-          <MapNote item={full as NoteItem} view={view} fade={fade} box={box} grown={noteGrown} />
+          <MapNote item={full as NoteItem} view={view} fade={fade} box={box} grown={noteGrown} lines={noteLineCount} />
         )}
-        {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} box={box} grown={noteGrown} noteText={full.look.kind === 'note' ? full.look.text : undefined} /> : null}
+        {shows !== 'nothing' && !asPost ? <MapCaption photo={full} view={view} middle={middle} reach={reach} withCaption={shows === 'caption'} fade={fade} box={box} grown={noteGrown} noteLines={full.look.kind === 'note' ? noteLineCount : undefined} /> : null}
       </>
     );
   return (
@@ -1116,15 +1138,15 @@ type NoteItem = Placed & { look: { kind: 'note'; text: string } };
  * but the words are the caption's size however far in it's zoomed (smaller only with the whole cluster in view), cut off by the
  * space's edge, until it's in focus and grows to show them all (zoomed in on, the space is NOTE_WIDTH wide).
  */
-function MapNote({ item, view, fade, box, grown }: { item: NoteItem; view: Camera; fade: SharedValue<number>; box: SharedValue<{ x: number; y: number; s: number; k: number }>; grown: SharedValue<number> }) {
+function MapNote({ item, view, fade, box, grown, lines }: { item: NoteItem; view: Camera; fade: SharedValue<number>; box: SharedValue<{ x: number; y: number; s: number; k: number }>; grown: SharedValue<number>; lines: SharedValue<number> }) {
   const { colors, type } = useTheme();
   const photo = useMemo(() => geoOf(item), [item]);
   // The box is its place on the map, resized by the map's zoom like a photo; cut off by its edge, until it's in focus, when it grows
   // to show all the words.
   const card = useAnimatedStyle(() => {
-    const { x, y, s, k } = box.value;
+    const { x, y, s } = box.value;
     const width = photo.width * s;
-    const height = noteHeightPx(item.look.text, width, k, photo.height * s, grown.value);
+    const height = noteHeightPx(lines.value, noteScale(width), photo.height * s, grown.value);
     return {
       opacity: showing(photo, view) * fade.value,
       width,
@@ -1132,14 +1154,24 @@ function MapNote({ item, view, fade, box, grown }: { item: NoteItem; view: Camer
       transform: [{ translateX: x - width / 2 }, { translateY: y - height / 2 }],
     };
   });
-  // The words are the caption's size, except when the map's so far out that the note's space is narrower than NOTE_WIDTH (the whole
-  // cluster in view), when they shrink with it. Never bigger, however far in it's zoomed.
-  const words = useAnimatedStyle(() => ({ fontSize: NOTE_FONT * box.value.k, lineHeight: NOTE_LINE_HEIGHT * box.value.k }));
+  // The words are laid out at NOTE_WIDTH in the caption's size, so they wrap the same at any zoom, and the whole is drawn smaller
+  // when the map's so far out that the note's space is narrower than that. Never bigger.
+  const words = useAnimatedStyle(() => ({ transform: [{ scale: noteScale(photo.width * box.value.s) }] }));
   return (
     <Animated.View pointerEvents="none" style={[card, { position: 'absolute', left: 0, top: 0, overflow: 'hidden' }]}>
-      <Animated.Text numberOfLines={NOTE_LINES_FOCUSED} style={[type.postCaption, words, { color: colors.onBoard }]}>
-        {item.look.text}
-      </Animated.Text>
+      {/* Its height, laid out at NOTE_WIDTH, tells how many lines the words take (whatever the box is cut off at). Absolute, so the box's height never squeezes it (that cut it to one line). */}
+      <Animated.View
+        onLayout={(e) => lines.set(Math.max(1, Math.round(e.nativeEvent.layout.height / NOTE_LINE_HEIGHT)))}
+        style={[{ position: 'absolute', left: 0, top: 0, width: NOTE_WIDTH, transformOrigin: 'top left' }, words]}
+      >
+        <RNText
+          numberOfLines={NOTE_LINES_FOCUSED}
+          onTextLayout={(e) => lines.set(Math.max(1, e.nativeEvent.lines.length))}
+          style={[type.postCaption, { color: colors.onBoard }]}
+        >
+          {item.look.text}
+        </RNText>
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -1597,9 +1629,11 @@ export function PostMap({
   const spotlight = useDerivedValue(() =>
     !stepwise ? null : touring.value ? tourKey.value : roaming.value ? null : (beforeTap.value?.on ?? null),
   );
+  const fit = useSharedValue(0);
+  const built = useSharedValue(round ? 0 : BUILT);
   const view = useMemo(
-    () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight }),
-    [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight],
+    () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight, fit, built }),
+    [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight, fit, built],
   );
 
   // The photos on screen zoomed in at least as far as a tap takes them, which show as their posts do in the feed. They only
@@ -1812,6 +1846,29 @@ export function PostMap({
   // the same photos, and pulling the camera back out each time threw away the photo being looked at.
   const photoKeys = useMemo(() => placed.map((p) => p.key).join('|'), [placed]);
   useEffect(() => {
+    fit.set(round ? fitAcross : 0);
+  }, [fit, round, fitAcross]);
+  // A collection's map builds up photo by photo, in the order they're placed (from the middle out), the first time it's laid out.
+  const builtUp = useRef(false);
+  useEffect(() => {
+    if (!round || !size || placed.length === 0 || builtUp.current) return;
+    builtUp.current = true;
+    built.set(0);
+    built.set(withTiming(placed.length + 1, { duration: Math.min(BUILD_MAX_MS, placed.length * BUILD_MS_EACH + 400), easing: Easing.linear }, (done) => {
+      if (done) built.set(BUILT);
+    }));
+  }, [round, size, placed, built]);
+  // Touring or tapping a photo doesn't wait for it: the rest is in at once.
+  useAnimatedReaction(
+    () => touring.value || beforeTap.value !== null,
+    (now) => {
+      if (now && built.value < BUILT) {
+        cancelAnimation(built);
+        built.set(BUILT);
+      }
+    },
+  );
+  useEffect(() => {
     if (!round || !size) return;
     zoom.set(fitAcross);
     x.set(whole.x);
@@ -1900,7 +1957,8 @@ export function PostMap({
   const visit = (i: number) => {
     const p = tourOrder[i];
     if (!p) {
-      // Done: it stays on the last photo.
+      // Past the last: round to the first again, until it's paused.
+      if (i > 0) return visit(0);
       settleTour();
       return endTour();
     }
@@ -2268,16 +2326,32 @@ export function PostMap({
     flyTo(p, to, FOCUS_GLIDE_MS);
   };
 
+  // The photo under a finger, as it's drawn: the ones faded back around the one in focus are smaller than their space, so only
+  // what's really there counts, and where they overlap the one in focus wins, then the nearest to the finger.
+  const hitAt = (px: number, py: number) => {
+    'worklet';
+    const focus = view.spotlight.value;
+    let best: Geo | undefined;
+    let bestScore = Infinity;
+    for (const p of onMapGeo) {
+      const d = drawn(p, view, middle, reach);
+      const shrink = focus !== null && p.key !== focus ? shrinkOf(FADED) : 1;
+      if (Math.abs(px - d.x) > (p.width * d.scale * shrink) / 2 || Math.abs(py - d.y) > (p.height * d.scale * shrink) / 2) continue;
+      const score = p.key === focus ? -1 : Math.hypot(px - d.x, py - d.y);
+      if (score < bestScore) {
+        best = p;
+        bestScore = score;
+      }
+    }
+    return best;
+  };
   const tap = useTapGesture({
     // A finger resting on a photo still taps it.
     maxDuration: 1500,
     onBegin: (e) => {
       'worklet';
       tapped.set(false);
-      const hit = onMapGeo.find((p) => {
-        const d = drawn(p, view, middle, reach);
-        return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
-      });
+      const hit = hitAt(e.x, e.y);
       if (!hit || opening.value) return;
       pressed.set(hit.key);
       press.set(withDelay(PRESS_AFTER_MS, withTiming(PRESSED, PRESS_IN)));
@@ -2295,22 +2369,19 @@ export function PostMap({
       press.set(withSequence(withTiming(PRESSED, { duration: 60 }), withTiming(1, PRESS_OUT)));
       const glide = { duration: 350 };
       // The photo under the finger, as drawn.
-      const hit = onMapGeo.find((p) => {
-        const d = drawn(p, view, middle, reach);
-        return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
-      });
+      const hit = hitAt(e.x, e.y);
       // A collection's map steps through its photos: a photo glides into focus, and so does one faded around it, tapped; the
       // one in focus, tapped, opens in full. Off the photos, once one's in focus, the right of the screen goes on to the next
       // (oldest to newest) and the left third back to the last, round from the newest to the oldest and back, so a tap always
       // goes somewhere.
       if (stepwise) {
         // Touring, a tap just moves the tour on: a photo tapped is where it goes on from, and off the photos it goes a photo
-        // forward (right of the screen) or back (left third), as if it had got there sooner.
+        // forward, as if it had got there sooner.
         if (touring.value) {
           const n = tourGeo.length;
           const at = tourGeo.findIndex((g) => g.key === tourKey.value);
-          const step = e.x < middle.x * 2 * BACK_ZONE ? -1 : 1;
-          const to = hit ? tourGeo.findIndex((g) => g.key === hit.key) : at < 0 ? 0 : (at + step + n) % n;
+          // Off the photos, always on to the next.
+          const to = hit ? tourGeo.findIndex((g) => g.key === hit.key) : at < 0 ? 0 : (at + 1) % n;
           if (to >= 0) runOnJS(tourTo)(to);
           return;
         }
@@ -2375,10 +2446,7 @@ export function PostMap({
     minDuration: 400,
     onActivate: (e) => {
       'worklet';
-      const hit = onMapGeo.find((p) => {
-        const d = drawn(p, view, middle, reach);
-        return Math.abs(e.x - d.x) <= (p.width * d.scale) / 2 && Math.abs(e.y - d.y) <= (p.height * d.scale) / 2;
-      });
+      const hit = hitAt(e.x, e.y);
       if (hit && onHold) runOnJS(onHold)(hit.postId);
     },
   });

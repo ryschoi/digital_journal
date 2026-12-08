@@ -16,12 +16,18 @@ import { countsOf, linerPosts, PeekRow, Tracklist } from './LinerNotesContent';
 
 /** How much of the sheet shows while it's down: the row of covers and counts. */
 const PEEK = 72;
+/** How far the closed sheet's line sits below the top of the sheet. */
+const PEEK_DOWN = 16;
 /** How much of the screen the sheet takes when it's first opened. Dragged further, it goes up to just under the header. */
 const OPEN_SHARE = 0.5;
 /** All the way up, how far below the header its top edge stops. */
 const UNDER_HEADER = 8;
 /** How much of the top of the sheet the handle takes for dragging, its pill a little way down it. */
 const HANDLE_ZONE = 48;
+/** How tall the line with the song playing (or the counts) is, up top, under the handle. */
+const NOW_ROW = 28;
+/** Extra room between the handle and that line. */
+const NOW_TOP = 16;
 /** How far above the sheet its blur reaches, fading out. */
 const BLUR_FADE = 72;
 /** How far inside the sheet's top edge the blur and its darkening start to fade, so the edge is soft rather than a line. */
@@ -224,8 +230,12 @@ export function LinerNotes({ posts, playing, onHold, visible, onDismiss, initial
           <GestureDetector gesture={pull}>
             <Animated.View style={[StyleSheet.absoluteFill, content]} pointerEvents={open ? 'auto' : 'none'}>
 
-              {/* What scrolls up fades out under the top edge, where the blur fades too, rather than being cut off in a line. */}
-              <FadeTop fade={FADE_INTO} height={height} style={{ flex: 1 }}>
+              {/* Up, the same line as when it's down (the song playing, or the counts), at the top, under the handle. */}
+              <View style={{ paddingTop: HANDLE_ZONE + NOW_TOP, height: HANDLE_ZONE + NOW_TOP + NOW_ROW }} pointerEvents="none">
+                <PeekRow songs={songs} notes={notes} playing={playing} />
+              </View>
+              {/* What scrolls up fades out under the list's top edge rather than being cut off in a line. */}
+              <FadeTop fade={FADE_INTO} height={height - HANDLE_ZONE - NOW_TOP - NOW_ROW} style={{ flex: 1 }}>
               <ScrollView
                 ref={list}
                 simultaneousWith={pull}
@@ -235,7 +245,7 @@ export function LinerNotes({ posts, playing, onHold, visible, onDismiss, initial
                 // Starts below where the blur begins to fade, so the first words are on the full blur. Halfway, the bottom of
                 // the list is off the bottom of the screen, so there's that much more room at its end to scroll it into view.
                 contentContainerStyle={{
-                  paddingTop: FADE_INTO + space[3],
+                  paddingTop: space[3],
                   paddingBottom: insets.bottom + space[6] + (detent === 'half' ? half : 0),
                 }}
                 showsVerticalScrollIndicator={false}
@@ -270,7 +280,7 @@ export function LinerNotes({ posts, playing, onHold, visible, onDismiss, initial
                 accessible={!open}
                 accessibilityRole="button"
                 accessibilityLabel={`Open liner notes: ${countsOf(songs, notes)}`}
-                style={[{ position: 'absolute', left: 0, right: 0, top: 0, height: PEEK, justifyContent: 'center' }, peekRow]}
+                style={[{ position: 'absolute', left: 0, right: 0, top: PEEK_DOWN, height: PEEK, justifyContent: 'center' }, peekRow]}
               >
                 <PeekRow songs={songs} notes={notes} playing={playing} trailing={<Icon ios="chevron.up" material="expand_less" size={16} color={colors.onBoardMuted} />} />
               </Animated.View>

@@ -109,8 +109,8 @@ function HomePages() {
     [pager, width],
   );
 
-  // The Posts page, and the Timeline page after it: the grid, the map or the feed, each with its own `feed` handle and `onView`.
-  const postsPage = (feed: typeof mapFeed, onView: (view: PhotosView) => void) => (
+  // The Posts page, and the Timeline page after it: the grid, the map or the feed, each with its own `feed` handle and `onView`; the Timeline's grid is one vertical line (`column`).
+  const postsPage = (feed: typeof mapFeed, onView: (view: PhotosView) => void, column = false) => (
       <MapFeed
         ref={feed}
         posts={posts}
@@ -119,7 +119,7 @@ function HomePages() {
         onView={onView}
         loadingMore={loadingMore}
         waiting={waiting}
-        grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} />}
+        grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} column={column} />}
         map={(wiring) => (
           <PhotoMap posts={posts} collections={collections} topInset={headerHeight} loadingMore={loadingMore} waiting={waiting} {...wiring} />
         )}
@@ -152,7 +152,7 @@ function HomePages() {
                 <View style={{ width }}>
                   {postsPage(mapFeed, setPhotosView)}
                 </View>
-                <View style={{ width }}>{postsPage(timelineFeed, setTimelineView)}</View>
+                <View style={{ width }}>{postsPage(timelineFeed, setTimelineView, true)}</View>
                 <View style={{ width }}>
                   <CollectionsPage posts={posts} collections={collections} />
                 </View>
