@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 
 import { syncEngine } from '../sync/syncEngine';
 import { forgetDecrypted, listJournal } from './posts';
+import { smartCollections } from './smartCollections';
 import type { Collection, Post } from './types';
 
 /**
@@ -78,9 +79,14 @@ export function forgetCollection(id: string) {
 /** Decrypted posts and collections from the local store, newest first. Reloads on local writes and on sync pulls. */
 export function useJournal() {
   const journal = useSyncExternalStore(subscribe, snapshot);
+  const posts = journal?.posts;
+  // The premade collections, worked out from the posts (and so with them as they come in).
+  const premade = useMemo(() => smartCollections(posts ?? []), [posts]);
   return {
-    posts: journal?.posts ?? [],
+    posts: posts ?? [],
     collections: journal?.collections ?? [],
+    /** The premade collections, such as "This past week", for the Collections page and their screens. Not ones to add posts to. */
+    smartCollections: premade,
     loading: journal === null,
     /** Whether older posts are still being read (on opening), after the newest are shown. */
     loadingMore: journal?.partial === true,

@@ -29,9 +29,10 @@ export function confirmDeleteCollection(name: string, onConfirm: () => void) {
 
 /**
  * Your collections, two to a row under the calendar: each one's cover, name and how many posts are in it. Tap one to open
- * it; hold it to rename or delete it. The first square starts a new one; posts are added to them from a post's menu.
+ * it; hold it to rename or delete it. The first square starts a new one; posts are added to them from a post's menu. After
+ * yours come the premade ones ("This past week"), which open the same but can't be changed.
  */
-export function CollectionGrid({ collections, posts }: { collections: Collection[]; posts: Post[] }) {
+export function CollectionGrid({ collections, premade, posts }: { collections: Collection[]; premade: Collection[]; posts: Post[] }) {
   const { colors, space, type } = useTheme();
   const { width } = useWindowDimensions();
   const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
@@ -98,13 +99,13 @@ export function CollectionGrid({ collections, posts }: { collections: Collection
           </View>
           <RNText style={[type.widgetText, { color: colors.onBoardMuted }]}>New Collection</RNText>
         </Pressable>
-        {collections.map((c) => {
+        {[...collections, ...premade].map((c) => {
           const inIt = postsIn(c, byId);
           return (
             <Pressable
               key={c.id}
               onPress={() => open(c.id)}
-              onLongPress={() => manage(c)}
+              onLongPress={c.smart ? undefined : () => manage(c)}
               delayLongPress={350}
               accessibilityRole="button"
               accessibilityLabel={`${c.name}, ${inIt.length} ${inIt.length === 1 ? 'item' : 'items'}`}

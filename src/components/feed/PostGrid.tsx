@@ -10,10 +10,12 @@ import {
 import {
   GestureDetector,
   usePanGesture,
+  usePinchGesture,
   useSimultaneousGestures,
   useTapGesture,
 } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useDerivedValue,
@@ -46,6 +48,12 @@ const TAP_MS = 300;
 const FOCUS_IN = { duration: 120 };
 /** How long the strip takes to catch up with the finger, so it glides rather than jumps. */
 const SCRUB = { duration: 80 };
+/** How far the fingers spread (or close) for the grid to have become the timeline (or back), as a share of where they began, and how long it takes to settle once let go. */
+const PINCH_SPAN = 0.6;
+const SETTLE = { duration: 240 };
+/** On the way between the grid and the timeline, the most a tile waits before setting off (as a share of the move), and the furthest it swings out to the side. */
+const SCATTER_DELAY = 0.45;
+const SCATTER_SWING = 90;
 /** How far clear of the finger the enlarged tile's bottom edge sits, and how near the screen's edges it can come. */
 const LIFT_GAP = 24;
 const EDGE_GAP = 8;
@@ -147,19 +155,28 @@ function Card({ post, size }: { post: Post; size: number }) {
   );
 }
 
+/** A steady stand-in for a random number from 0 to 1, for post `i` and purpose `k`: the same each time, but not in any pattern. */
+function scatter(i: number, k: number) {
+  const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** Where a tile lies in a layout: its middle, and how wide it is at rest. */
+type Spot = { x: number; y: number; rest: number };
+
 /**
- * One post as a tile. It's drawn at the size it's enlarged to (`peekSize`) and shrunk to fit, so what's inside stays sharp as it
- * grows. Under a finger it's enlarged, lifted to sit above it (as far as the header and the screen's edges allow) unless
- * `stay`, and the others dim.
+ * One post as a tile, in the grid or (`mix` from 0 to 1) in the line of the timeline, moving between them. It's drawn at the
+ * size it's enlarged to (`big`) and shrunk to fit, so what's inside stays sharp as it grows. Under a finger it's enlarged:
+ * in the grid, lifted to sit above the finger (as far as the header and the screen's edges allow); in the line, in place.
+ * The others dim.
  */
 const Tile = memo(function Tile({
   post,
   index,
-  cx,
-  cy,
-  rest,
-  peekSize,
-  stay,
+  grid,
+  line,
+  big,
+  mix,
   focus,
   top,
   width,
@@ -167,36 +184,46 @@ const Tile = memo(function Tile({
   post: Post;
   /** Its place among the posts, to tell when it's the one under a finger. */
   index: number;
-  /** Where its middle is at rest, from the grid's top left. */
-  cx: number;
-  cy: number;
-  /** How wide it is at rest. */
-  rest: number;
-  /** How big it's shown when enlarged. */
-  peekSize: number;
-  /** Enlarged in place, rather than lifted above the finger. */
-  stay: boolean;
+  /** Where it lies in the grid, and in the line. */
+  grid: Spot;
+  line: Spot;
+  /** How big it's drawn: the biggest it's enlarged to, in either. */
+  big: number;
+  /** How far the grid has become the line (0 to 1). */
+  mix: SharedValue<number>;
   /** Which tile is under a finger (-1 for none). */
   focus: SharedValue<number>;
   /** The highest it can reach, and the width of the screen: an enlarged tile stays within them. */
   top: number;
   width: number;
 }) {
-  const big = peekSize;
   // How far it's enlarged, and how far the others are dimmed, each easing in and out.
   const on = useDerivedValue(() => withTiming(focus.value === index ? 1 : 0, FOCUS_IN));
   const any = useDerivedValue(() => withTiming(focus.value >= 0 ? 1 : 0, FOCUS_IN));
-  const half = peekSize / 2;
+  const gridPeek = grid.rest * PEEK;
+  const linePeek = line.rest * MARK;
+  // Each tile's own way of getting there: how long it waits before setting off, and how far it swings out to the side on the
+  // way, so they don't all move in step along straight lines.
+  const delay = scatter(index, 1) * SCATTER_DELAY;
+  const swingX = (scatter(index, 2) - 0.5) * 2 * SCATTER_SWING;
+  const swingY = (scatter(index, 3) - 0.5) * 2 * SCATTER_SWING;
   const style = useAnimatedStyle(() => {
-    const lift = stay ? 0 : Math.max(-(half + LIFT_GAP), top + EDGE_GAP + half - cy);
-    const slide = stay ? 0 : Math.min(Math.max(0, EDGE_GAP + half - cx), width - EDGE_GAP - half - cx);
+    // Its own share of the move, easing in and out.
+    const raw = Math.min(1, Math.max(0, (mix.value - delay) / (1 - SCATTER_DELAY)));
+    const m = raw * raw * (3 - 2 * raw);
+    const arc = Math.sin(Math.PI * m);
+    const half = gridPeek / 2;
+    const lift = (1 - m) * Math.max(-(half + LIFT_GAP), top + EDGE_GAP + half - grid.y);
+    const slide = (1 - m) * Math.min(Math.max(0, EDGE_GAP + half - grid.x), width - EDGE_GAP - half - grid.x);
+    const rest = grid.rest + (line.rest - grid.rest) * m;
+    const peek = gridPeek + (linePeek - gridPeek) * m;
     return {
       opacity: 1 - DIM * any.value * (1 - on.value),
       zIndex: Math.round(on.value * 1000),
       transform: [
-        { translateX: slide * on.value },
-        { translateY: lift * on.value },
-        { scale: (rest + (peekSize - rest) * on.value) / big },
+        { translateX: (line.x - grid.x) * m + swingX * arc + slide * on.value },
+        { translateY: (line.y - grid.y) * m + swingY * arc + lift * on.value },
+        { scale: (rest + (peek - rest) * on.value) / big },
       ],
     };
   });
@@ -206,8 +233,8 @@ const Tile = memo(function Tile({
       style={[
         {
           position: "absolute",
-          left: cx - big / 2,
-          top: cy - big / 2,
+          left: grid.x - big / 2,
+          top: grid.y - big / 2,
           width: big,
           height: big,
           alignItems: "center",
@@ -262,6 +289,8 @@ const StripCard = memo(function StripCard({
 /**
  * Every post at once, each a small tile in a grid (newest first, left to right, top to bottom). Touch a tile to enlarge it
  * (the others dim), and drag to move on to the next; lift to let it go. Tap a tile to open it in the feed (`onOpen`).
+ * Pinch in and the posts scatter into a line down the left, the timeline, with the posts open beside it a few at once: the line is
+ * like a scroll bar for them (they scroll as the finger moves along it, or drags them), and they stay up once it's let go. Pinch out to go back to the grid.
  */
 export function PostGrid({
   posts,
@@ -269,7 +298,6 @@ export function PostGrid({
   topInset,
   onOpen,
   loadingMore,
-  column = false,
 }: {
   posts: Post[];
   collections: Collection[];
@@ -277,8 +305,6 @@ export function PostGrid({
   topInset: number;
   onOpen: (postId: string) => void;
   loadingMore?: boolean;
-  /** Every post in one vertical line, rather than a grid. */
-  column?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -289,59 +315,81 @@ export function PostGrid({
     collections,
   });
 
+  // How many posts, for the touch handlers to use: they run on the UI thread, and reading `posts` there would copy every post over
+  // to it each time the handlers are rebuilt (as they are whenever the strip moves on to another post).
+  const count = posts.length;
   const areaTop = topInset + GAP;
   const areaWidth = width - FEED_PAD * 2;
   const areaHeight = height - areaTop - insets.bottom - BOTTOM_SPACE;
-  const lay = useMemo(
-    () => layOut(posts.length, areaWidth, areaHeight, column),
-    [posts.length, areaWidth, areaHeight, column],
-  );
-  const originX = FEED_PAD + lay.left;
-  const originY = areaTop + lay.top;
+  const grid = useMemo(() => layOut(count, areaWidth, areaHeight), [count, areaWidth, areaHeight]);
+  const line = useMemo(() => layOut(count, areaWidth, areaHeight, true), [count, areaWidth, areaHeight]);
+  const originX = FEED_PAD;
+  const originY = areaTop;
+  const spotOf = (lay: Lay, i: number): Spot => ({
+    x: originX + (i % lay.cols) * lay.pitchX + lay.pitchX / 2,
+    y: originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2,
+    rest: lay.rest,
+  });
+  // How far the grid has become the timeline (0 to 1), and whether it's settled as the timeline.
+  const mix = useSharedValue(0);
+  const [timeline, setTimeline] = useState(false);
+  const pinchFrom = useSharedValue(0);
+  const past = useSharedValue(false);
+  // Whether the touch that's down began on the strip beside the line (so it scrolls the strip, rather than moving along the line).
+  const onStrip = useSharedValue(false);
 
   // Which tile is under a finger (-1 for none), for a tick as it passes from one to the next.
   const focus = useSharedValue(-1);
-  // The last tile touched, for a tap in a column (where it may land on the enlarged tile, not the line).
+  // The last tile touched, for a tap in the timeline (where it may land on the strip, not the line).
   const last = useSharedValue(-1);
-  // In a column, the line is a scroll bar: touching it brings up the posts beside it, a few at once, scrolling as the finger moves.
+  // In the timeline, the posts beside the line, a few at once, scroll as the finger moves along it (or drags them), and stay up.
   // `pos` is how far down the posts it's scrolled (a post's index, between them mid-scrub); `shown` is the post it's on.
   const pos = useSharedValue(0);
   const show = useSharedValue(0);
   const [shown, setShown] = useState(-1);
-  const stripLeft = originX + lay.pitchX + SIDE_GAP;
-  const stripSize = Math.max(lay.rest, Math.min(width - FEED_PAD - stripLeft, areaHeight * STRIP_SHARE));
+  const stripLeft = originX + line.pitchX + SIDE_GAP;
+  const stripSize = Math.max(line.rest, Math.min(width - FEED_PAD - stripLeft, areaHeight * STRIP_SHARE));
   const stripStep = stripSize + STRIP_GAP;
+  const stripMid = areaTop + areaHeight / 2;
   const stripReach = Math.ceil(areaHeight / 2 / stripStep) + 1;
-  const peekSize = column ? lay.rest * MARK : lay.rest * PEEK;
+  // Drawn big enough for the biggest it's enlarged to, in either.
+  const big = Math.max(grid.rest * PEEK, line.rest * MARK);
 
   const indexAt = (x: number, y: number) => {
     "worklet";
-    // In a column, any sideways position counts: dragging along the line needn't stay on it.
-    const col = column ? 0 : Math.floor((x - originX) / lay.pitchX);
-    const row = Math.floor((y - originY) / lay.pitch);
-    if (col < 0 || col >= lay.cols || row < 0) return -1;
-    const i = row * lay.cols + col;
-    return i < posts.length ? i : -1;
+    if (mix.value > 0.5) {
+      // In the line, any sideways position counts: dragging along it needn't stay on it.
+      const row = Math.floor((y - originY) / line.pitch);
+      return row >= 0 && row < count ? row : -1;
+    }
+    const col = Math.floor((x - originX) / grid.pitchX);
+    const row = Math.floor((y - originY) / grid.pitch);
+    if (col < 0 || col >= grid.cols || row < 0) return -1;
+    const i = row * grid.cols + col;
+    return i < count ? i : -1;
   };
   const tick = () => void Haptics.selectionAsync();
+  const thud = () => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   const open = (i: number) => {
     const post = posts[i];
     if (post) onOpen(post.id);
   };
   const follow = (x: number, y: number, first = false) => {
     "worklet";
+    // Not while it's moving between the two.
+    if (mix.value > 0.02 && mix.value < 0.98) return;
     const i = indexAt(x, y);
     last.set(i);
-    if (column) {
+    if (mix.value > 0.5) {
       // Where along the line the finger is, between posts as well as on them.
-      const at = Math.min(Math.max((y - originY) / lay.pitch - 0.5, 0), posts.length - 1);
+      const at = Math.min(Math.max((y - originY) / line.pitch - 0.5, 0), count - 1);
       pos.set(first ? at : withTiming(at, SCRUB));
     }
     if (i !== focus.value) {
       focus.set(i);
       if (i >= 0) {
         runOnJS(tick)();
-        if (column) runOnJS(setShown)(i);
+        if (mix.value > 0.5) runOnJS(setShown)(i);
       }
     }
   };
@@ -349,20 +397,81 @@ export function PostGrid({
   const slide = usePanGesture({
     // Sideways drags are the grid's, not the pages': they turn from the header and the sides.
     block: pagerGesture ?? undefined,
+    // A second finger is a pinch's.
+    maxPointers: 1,
     minDistance: 0,
     onBegin: (e) => {
       "worklet";
+      onStrip.set(mix.value > 0.98 && e.x >= stripLeft - SIDE_GAP);
+      if (onStrip.value) {
+        cancelAnimation(pos);
+        return;
+      }
       follow(e.x, e.y, true);
-      if (column) show.set(withTiming(1, FOCUS_IN));
     },
     onUpdate: (e) => {
       "worklet";
-      follow(e.x, e.y);
+      if (!onStrip.value) return follow(e.x, e.y);
+      // Dragging the strip scrolls it, a card's height for a card's step; the line's mark goes along with it.
+      const at = Math.min(Math.max(pos.value - e.changeY / stripStep, 0), count - 1);
+      pos.set(at);
+      const i = Math.round(at);
+      last.set(i);
+      if (i !== focus.value) {
+        focus.set(i);
+        runOnJS(tick)();
+        runOnJS(setShown)(i);
+      }
     },
     onFinalize: () => {
       "worklet";
+      // In the timeline, the post it's on stays marked, and the strip stays up; in the grid, letting go lets the tile go.
+      if (mix.value < 0.5) focus.set(-1);
+    },
+  });
+
+  // Pinching in turns the grid into the timeline as the fingers close, and pinching out turns it back; let go part way and it
+  // settles on whichever it's nearer.
+  const pinch = usePinchGesture({
+    block: pagerGesture ?? undefined,
+    onBegin: () => {
+      "worklet";
+      cancelAnimation(mix);
+      pinchFrom.set(mix.value > 0.5 ? 1 : 0);
+      // Which side of the halfway point the pinch is on, for a tick as it crosses (past it, letting go settles on the other layout).
+      past.set(false);
       focus.set(-1);
-      show.set(withTiming(0, FOCUS_IN));
+      show.set(0);
+    },
+    onUpdate: (e) => {
+      "worklet";
+      mix.set(
+        pinchFrom.value === 0
+          ? Math.min(1, Math.max(0, (1 - e.scale) / PINCH_SPAN))
+          : Math.min(1, Math.max(0, 1 - (e.scale - 1) / PINCH_SPAN)),
+      );
+      const over = pinchFrom.value === 0 ? mix.value > 0.5 : mix.value < 0.5;
+      if (over !== past.value) {
+        past.set(over);
+        runOnJS(tick)();
+      }
+    },
+    onFinalize: () => {
+      "worklet";
+      const to = mix.value > 0.5 ? 1 : 0;
+      mix.set(withTiming(to, SETTLE));
+      runOnJS(setTimeline)(to === 1);
+      if (to === 1) {
+        // The timeline comes up with its strip showing, on the post it was last on (the newest, the first time).
+        const at = Math.min(Math.round(pos.value), Math.max(count - 1, 0));
+        pos.set(at);
+        focus.set(at);
+        last.set(at);
+        show.set(withTiming(1, FOCUS_IN));
+        runOnJS(setShown)(at);
+      }
+      // A thud as it lands in the other layout.
+      if (to !== pinchFrom.value) runOnJS(thud)();
     },
   });
 
@@ -373,11 +482,17 @@ export function PostGrid({
     onDeactivate: (e) => {
       "worklet";
       if (e.canceled) return;
-      const hit = column ? last.value : indexAt(e.x, e.y);
+      let hit = -1;
+      if (mix.value <= 0.5) hit = indexAt(e.x, e.y);
+      else if (e.x >= stripLeft - SIDE_GAP) {
+        // On the strip: the card there, if the tap's on one rather than between them.
+        const card = Math.min(Math.max(Math.round(pos.value + (e.y - stripMid) / stripStep), 0), count - 1);
+        if (Math.abs(e.y - (stripMid + (card - pos.value) * stripStep)) <= stripSize / 2) hit = card;
+      } else hit = last.value;
       if (hit >= 0) runOnJS(open)(hit);
     },
   });
-  const gesture = useSimultaneousGestures(slide, tap);
+  const gesture = useSimultaneousGestures(slide, tap, pinch);
 
   return (
     <View style={{ flex: 1 }}>
@@ -388,17 +503,16 @@ export function PostGrid({
               key={post.id}
               post={post}
               index={i}
-              cx={originX + (i % lay.cols) * lay.pitchX + lay.pitchX / 2}
-              cy={originY + Math.floor(i / lay.cols) * lay.pitch + lay.pitch / 2}
-              rest={lay.rest}
-              peekSize={peekSize}
-              stay={column}
+              grid={spotOf(grid, i)}
+              line={spotOf(line, i)}
+              big={big}
+              mix={mix}
               focus={focus}
               top={areaTop}
               width={width}
             />
           ))}
-          {column && shown >= 0
+          {timeline && shown >= 0
             ? posts.slice(Math.max(0, shown - stripReach), shown + stripReach + 1).map((post, k) => {
                 const index = Math.max(0, shown - stripReach) + k;
                 return (
@@ -408,7 +522,7 @@ export function PostGrid({
                     index={index}
                     size={stripSize}
                     step={stripStep}
-                    midY={areaTop + areaHeight / 2}
+                    midY={stripMid}
                     left={stripLeft}
                     pos={pos}
                     show={show}

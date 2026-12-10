@@ -109,22 +109,49 @@ export function matchPreview(song: Pick<SongInfo, 'title' | 'artist'>, results: 
   const title = plain(song.title);
   const artist = song.artist ? plain(song.artist.split(/,|&| and /)[0]) : '';
   if (!title) return null;
-  const hit = results.find((r) => {
-    if (!r.previewUrl || !r.trackName || plain(r.trackName) !== title) return false;
-    return !artist || plain(r.artistName ?? '').includes(artist) || artist.includes(plain(r.artistName ?? ''));
-  });
+  const sameArtist = (r: AppleResult) => {
+    const theirs = plain(r.artistName ?? '');
+    return !artist || theirs.includes(artist) || artist.includes(theirs);
+  };
+  const playable = results.filter((r) => r.previewUrl && r.trackName);
+  // The same title first; failing that, one title that's the other with more after it ("Song" and "Song (Live)" aren't alike,
+  // but "Song" and "Song - Single Version" are), only when the artist is named in both.
+  const hit =
+    playable.find((r) => plain(r.trackName!) === title && sameArtist(r)) ??
+    (artist ? playable.find((r) => plain(r.trackName!).startsWith(`${title} `) && !/\b(live|remix|acoustic|instrumental|karaoke|cover)\b/.test(plain(r.trackName!)) && sameArtist(r)) : undefined);
   return hit?.previewUrl ?? null;
+}
+
+/** The stores tried, after the default one, for a song the default store doesn't have (or lists under another script). */
+const OTHER_STORES = ['kr', 'jp', 'gb', 'br', 'mx', 'fr', 'de'];
+
+async function search(term: string, country?: string): Promise<AppleResult[]> {
+  const res = await fetch(
+    `https://itunes.apple.com/search?entity=song&limit=25&term=${encodeURIComponent(term)}${country ? `&country=${country}` : ''}`,
+  );
+  if (!res.ok) return [];
+  return ((await res.json()) as { results?: AppleResult[] }).results ?? [];
 }
 
 async function lookUpPreview(song: Pick<SongInfo, 'url' | 'title' | 'artist'>): Promise<string | null> {
   const parsed = isAppleMusic(song.url) ? parseAppleMusicLink(song.url) : null;
-  const api = parsed
-    ? `https://itunes.apple.com/lookup?id=${parsed.id}&country=${parsed.country}`
-    : `https://itunes.apple.com/search?entity=song&limit=10&term=${encodeURIComponent([song.title, song.artist].filter(Boolean).join(' '))}`;
-  const res = await fetch(api);
-  if (!res.ok) return null;
-  const results = ((await res.json()) as { results?: AppleResult[] }).results ?? [];
-  return parsed ? (results[0]?.previewUrl ?? null) : matchPreview(song, results);
+  if (parsed) {
+    const res = await fetch(`https://itunes.apple.com/lookup?id=${parsed.id}&country=${parsed.country}`);
+    if (!res.ok) return null;
+    return ((await res.json()) as { results?: AppleResult[] }).results?.[0]?.previewUrl ?? null;
+  }
+  // Searched in turn, the first confident match winning: the title with the first artist (a long credit list throws the
+  // search off), the title alone (the artist can be spelled differently, which the match below still checks), then the same
+  // in other countries' stores, which have songs the default one doesn't.
+  const lead = song.artist?.split(/,|&| and /)[0]?.trim();
+  const terms = [...new Set([[song.title, lead].filter(Boolean).join(' '), [song.title, song.artist].filter(Boolean).join(' '), song.title])];
+  for (const country of [undefined, ...OTHER_STORES]) {
+    for (const term of terms) {
+      const found = matchPreview(song, await search(term, country));
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 /**

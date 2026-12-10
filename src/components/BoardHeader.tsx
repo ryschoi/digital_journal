@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,6 +14,9 @@ export const HEADER_ROW = 36;
 export const GAP = 12;
 /** Corners of posts and covers. */
 export const RADIUS = 16;
+
+/** Room kept between the title and the buttons either side of it. */
+const TITLE_GAP = 12;
 
 /** Room the bottom button (new post) takes, above the safe area. */
 export const BOTTOM_SPACE = 36 + 16 * 2;
@@ -49,6 +52,17 @@ export function BoardHeader({
 }) {
   const insets = useSafeAreaInsets();
   const height = useFloatingHeaderHeight();
+  // How wide the buttons either side are, and the title, so a long title can use all the room between them (off the middle if
+  // it must) rather than stopping short of the wider side's buttons, and still be tapped wherever it's drawn.
+  const [row, setRow] = useState(0);
+  const [leftWidth, setLeftWidth] = useState(0);
+  const [rightWidth, setRightWidth] = useState(0);
+  const [titleWidth, setTitleWidth] = useState(0);
+  const from = leftWidth + TITLE_GAP;
+  const to = row - rightWidth - TITLE_GAP;
+  // Centred if it fits there; otherwise as close as it can get, inside the room between the buttons.
+  const middle = row / 2 - titleWidth / 2;
+  const shift = row === 0 || titleWidth === 0 ? 0 : Math.min(Math.max(middle, from), Math.max(from, to - titleWidth)) - middle;
   return (
     <>
       {/* Reaches a little past the header, so the fade ends below the title rather than at it. */}
@@ -61,9 +75,13 @@ export function BoardHeader({
           floating ? { position: 'absolute', left: 0, right: 0, top: 0, height } : null,
         ]}
       >
-        <View pointerEvents="box-none" style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: HEADER_ROW }}>
-          {left ?? <View />}
-          {right ?? <View />}
+        <View
+          pointerEvents="box-none"
+          onLayout={(e) => setRow(e.nativeEvent.layout.width)}
+          style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: HEADER_ROW }}
+        >
+          <View onLayout={(e) => setLeftWidth(e.nativeEvent.layout.width)}>{left ?? <View />}</View>
+          <View onLayout={(e) => setRightWidth(e.nativeEvent.layout.width)}>{right ?? <View />}</View>
           <View
             pointerEvents={onTitlePress ? 'box-none' : 'none'}
             style={[StyleSheet.absoluteFill, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
@@ -71,9 +89,17 @@ export function BoardHeader({
             {onTitlePress ? (
               <Pressable
                 onPress={onTitlePress}
+                onLayout={(e) => setTitleWidth(e.nativeEvent.layout.width)}
                 accessibilityRole="button"
                 hitSlop={8}
-                style={({ pressed }) => ({ flexDirection: 'row', gap: 4, alignItems: 'center', opacity: pressed ? 0.6 : 1 })}
+                style={({ pressed }) => ({
+                  flexDirection: 'row',
+                  gap: 4,
+                  alignItems: 'center',
+                  opacity: pressed ? 0.6 : 1,
+                  maxWidth: row > 0 ? to - from : undefined,
+                  transform: [{ translateX: shift }],
+                })}
               >
                 {title}
               </Pressable>

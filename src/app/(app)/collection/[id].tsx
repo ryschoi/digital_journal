@@ -85,8 +85,10 @@ export default function CollectionScreen() {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
-  const { posts, collections, loading } = useJournal();
-  const collection = collections.find((c) => c.id === id);
+  const { posts, collections, smartCollections, loading } = useJournal();
+  const collection = collections.find((c) => c.id === id) ?? smartCollections.find((c) => c.id === id);
+  // A premade collection ("This past week") picks its own posts: nothing's added, removed, renamed or deleted by hand.
+  const editable = collection !== undefined && !collection.smart;
   // Choosing posts to add, from all of them.
   const [picking, setPicking] = useState(false);
   // Its popover, from its name.
@@ -202,13 +204,17 @@ export default function CollectionScreen() {
     showActionSheet({
       actions: [
         ...edit,
-        {
-          label: "Remove from Collection",
-          systemImage: "rectangle.stack.badge.minus",
-          materialIcon: "remove_circle_outline",
-          destructive: true,
-          onPress: () => void setInCollection(id, postId, false),
-        },
+        ...(editable
+          ? [
+              {
+                label: "Remove from Collection",
+                systemImage: "rectangle.stack.badge.minus" as const,
+                materialIcon: "remove_circle_outline" as const,
+                destructive: true,
+                onPress: () => void setInCollection(id, postId, false),
+              },
+            ]
+          : []),
         ...del,
       ],
     });
@@ -290,7 +296,7 @@ export default function CollectionScreen() {
                 songs={songs}
                 notes={notes}
                 onHold={(postId) =>
-                  askToRemove(() => void setInCollection(id, postId, false))
+                  editable && askToRemove(() => void setInCollection(id, postId, false))
                 }
               />
             </ScrollView>
@@ -353,7 +359,7 @@ export default function CollectionScreen() {
             posts={shown}
             playing={playing}
             onHold={(postId) =>
-              askToRemove(() => void setInCollection(id, postId, false))
+              editable && askToRemove(() => void setInCollection(id, postId, false))
             }
             visible={
               linerShown && focused && !picking && away === null
@@ -384,12 +390,14 @@ export default function CollectionScreen() {
                       onView={(to) => mapFeed.current?.show(to)}
                     />
                   ) : null}
-                  <CircleButton
-                    systemImage="plus"
-                    materialIcon="add"
-                    label="Add posts"
-                    onPress={() => go("pick")}
-                  />
+                  {editable ? (
+                    <CircleButton
+                      systemImage="plus"
+                      materialIcon="add"
+                      label="Add posts"
+                      onPress={() => go("pick")}
+                    />
+                  ) : null}
                 </View>
               ) : undefined
             }
@@ -402,7 +410,7 @@ export default function CollectionScreen() {
               />
             }
             // Tap the name for its popover: rename it, see what's in it, choose its cover.
-            onTitlePress={collection ? () => setInfo(true) : undefined}
+            onTitlePress={editable ? () => setInfo(true) : undefined}
             title={
               <CollectionInfo
                 collection={collection}
@@ -412,7 +420,7 @@ export default function CollectionScreen() {
                 onDelete={leaveAndDelete}
               >
                 <View
-                  style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+                  style={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}
                 >
                   <RNText
                     numberOfLines={1}
@@ -420,14 +428,14 @@ export default function CollectionScreen() {
                       type.boardDateStrong,
                       {
                         color: colors.onBoard,
-                        // Narrower with the map toggle beside the plus, so a long name stops short of it.
-                        maxWidth: hasPhotos ? 120 : 200,
+                        // A long name takes the room between the buttons (the header works out how much), cut off with …
+                        flexShrink: 1,
                       },
                     ]}
                   >
                     {collection?.name ?? ""}
                   </RNText>
-                  {collection ? (
+                  {editable ? (
                     // As tall as a line of the title, so it sits in the middle of the words rather than of its own box.
                     <View
                       style={{
@@ -452,7 +460,7 @@ export default function CollectionScreen() {
       </PhotoZoomProvider>
       {sheets}
 
-      {collection ? (
+      {editable && collection ? (
         <PostPicker
           collection={collection}
           posts={posts}

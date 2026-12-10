@@ -9,8 +9,6 @@ const VOLUME = 0.8;
 const FADE_IN_MS = 2400;
 const FADE_OUT_MS = 1800;
 const TICK_MS = 30;
-/** Muting and unmuting is quick, but not a click. */
-const MUTE_MS = 250;
 /** How long before a preview ends the next one starts coming in, so they overlap rather than leaving a gap. */
 /** Between posts in the feed, a swipe to the next song is nearly a cut: just enough to take the edge off it. */
 const QUICK_MS = 200;
@@ -44,6 +42,13 @@ function ramp(player: AudioPlayer, to: number, ms: number, done?: () => void) {
     done?.();
   }, TICK_MS);
   ramps.set(player, id);
+}
+
+/** Sets a player's volume at once (muting and unmuting are immediate, not faded), dropping any ramp it's in the middle of. */
+function setVolume(player: AudioPlayer, to: number) {
+  clearInterval(ramps.get(player));
+  ramps.delete(player);
+  player.volume = to;
 }
 
 type OnAir = { player: AudioPlayer; preview: string; song: SongInfo };
@@ -118,11 +123,12 @@ export function usePreview(
   // Which song's preview was looked up, and whether it had one.
   const [found, setFound] = useState<{ url: string; has: boolean } | null>(null);
   const advancing = useRef(false);
-  const latest = useRef({ active, soundtrack, single, muted });
+  const latest = useRef({ active, soundtrack, single, muted, url });
   useEffect(() => {
-    latest.current = { active, soundtrack, single, muted };
-    // Going between the map and the feed, what's on air starts over when it ends, or doesn't, to match.
-    setLoop(onAir.current, single);
+    latest.current = { active, soundtrack, single, muted, url };
+    // Going between the map and the feed, what's on air starts over when it ends, or doesn't, to match. So does a song that's the
+    // focused photo's own, on the map: it plays for as long as the photo's in focus, not on to the soundtrack.
+    setLoop(onAir.current, single || (!!url && onAir.current?.song.url === url));
   });
 
   /** Crossfades into the first of `order` that has a preview, unless what's on air is no longer `from` (or it's stopped). */
@@ -195,15 +201,15 @@ export function usePreview(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, focus, active, touring, single, first, second, setAir, playFirst]);
 
-  // Muting fades what's on air to nothing, and unmuting back up; it keeps playing meanwhile.
+  // Muting silences what's on air at once, and unmuting brings it straight back; it keeps playing meanwhile.
   useEffect(() => {
     const now = onAir.current;
-    if (now) ramp(now.player, muted ? 0 : VOLUME, MUTE_MS);
+    if (now) setVolume(now.player, muted ? 0 : VOLUME);
   }, [muted]);
 
   // When the preview on air is nearly over, on to the next song of the soundtrack that has one.
   const status = air?.player === first ? firstStatus : air?.player === second ? secondStatus : null;
-  const ending = !single && !!status && status.duration > 0 && (status.didJustFinish || status.currentTime >= status.duration - END_LEAD_S);
+  const ending = !single && !(url && air?.song.url === url) && !!status && status.duration > 0 && (status.didJustFinish || status.currentTime >= status.duration - END_LEAD_S);
   useEffect(() => {
     const now = onAir.current;
     if (!ending || !now || advancing.current || !latest.current.active) return;

@@ -59,7 +59,11 @@ export function NewPost({
     if (option === 'song') return Platform.OS === 'ios' ? void askForSong() : setSongSheet(true);
     try {
       const photos = option === 'camera' ? await takePhoto() : await pickPhotos(BULK_PHOTOS);
-      if (photos.length === 1) setDraft({ content: { kind: 'photo', photos } });
+      if (photos.length === 1) {
+        // Dated by when the photo was taken, if it says (as each of several is); the sheet can switch it to today.
+        const [content] = photoPosts(photos, 'each', MAX_PHOTOS);
+        setDraft({ content, createdAt: content.date });
+      }
       else if (photos.length > 1) startEach(photos);
     } catch (e) {
       Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));

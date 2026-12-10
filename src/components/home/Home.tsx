@@ -41,9 +41,7 @@ export function useHomeLock(locked: boolean) {
 
 /** The pages: your posts, your collections, every song. (The dots page, a timeline of your posts, is hidden for now.) */
 const PHOTOS = 0;
-/** The Timeline page, second: the Posts page again, with a view of its own. */
-const TIMELINE = 1;
-const PAGES = 4;
+const PAGES = 3;
 
 /**
  * The app's pages side by side, swiped between: your posts, your collections, and
@@ -62,14 +60,11 @@ function HomePages() {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const headerHeight = useHeaderHeight();
-  const { posts, collections, loadingMore, waiting } = useJournal();
+  const { posts, collections, smartCollections, loadingMore, waiting } = useJournal();
   const [locked, setLocked] = useState(false);
   // The Posts page: the grid, the map or the feed (see MapFeed), for the header's button.
   const [photosView, setPhotosView] = useState<PhotosView>('grid');
   const mapFeed = useRef<MapFeedHandle>(null);
-  // The Timeline page's, the same.
-  const [timelineView, setTimelineView] = useState<PhotosView>('grid');
-  const timelineFeed = useRef<MapFeedHandle>(null);
 
   const pager = useAnimatedRef<Animated.ScrollView>();
   const x = useSharedValue(0);
@@ -109,8 +104,8 @@ function HomePages() {
     [pager, width],
   );
 
-  // The Posts page, and the Timeline page after it: the grid, the map or the feed, each with its own `feed` handle and `onView`; the Timeline's grid is one vertical line (`column`).
-  const postsPage = (feed: typeof mapFeed, onView: (view: PhotosView) => void, column = false) => (
+  // The Posts page: the grid (which pinches out into the timeline), the map or the feed.
+  const postsPage = (feed: typeof mapFeed, onView: (view: PhotosView) => void) => (
       <MapFeed
         ref={feed}
         posts={posts}
@@ -119,7 +114,7 @@ function HomePages() {
         onView={onView}
         loadingMore={loadingMore}
         waiting={waiting}
-        grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} column={column} />}
+        grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} />}
         map={(wiring) => (
           <PhotoMap posts={posts} collections={collections} topInset={headerHeight} loadingMore={loadingMore} waiting={waiting} {...wiring} />
         )}
@@ -152,9 +147,8 @@ function HomePages() {
                 <View style={{ width }}>
                   {postsPage(mapFeed, setPhotosView)}
                 </View>
-                <View style={{ width }}>{postsPage(timelineFeed, setTimelineView, true)}</View>
                 <View style={{ width }}>
-                  <CollectionsPage posts={posts} collections={collections} />
+                  <CollectionsPage posts={posts} collections={collections} premade={smartCollections} />
                 </View>
                 <View style={{ width, paddingTop: headerHeight }}>
                   <SongStack posts={posts} />
@@ -164,8 +158,8 @@ function HomePages() {
 
             <CalendarHeader
               page={page}
-              view={page === TIMELINE ? timelineView : photosView}
-              onView={(view) => (page === TIMELINE ? timelineFeed : mapFeed).current?.show(view)}
+              view={photosView}
+              onView={(view) => mapFeed.current?.show(view)}
             />
           </PhotoZoomProvider>
         </View>

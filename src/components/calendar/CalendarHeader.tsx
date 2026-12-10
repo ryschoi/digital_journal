@@ -12,8 +12,6 @@ import { useTheme } from '@/theme/useTheme';
 
 /** The Posts page, the first. */
 const PHOTOS = 0;
-/** The Timeline page, the second, shows in the same views. */
-const TIMELINE = 1;
 /** The view button's new icon turns in as the Posts page switches, in step with it. */
 const ICON_IN = new Keyframe({
   0: { opacity: 0, transform: [{ rotate: '-90deg' }, { scale: 0.6 }] },
@@ -23,7 +21,7 @@ const ICON_IN = new Keyframe({
 const BLUR_BELOW = 20;
 
 /**
- * The names of the pages along the top: Posts, Timeline, Collections, Songs, the one you're
+ * The names of the pages along the top: Posts, Collections, Songs, the one you're
  * on (`page`) brightest. Tap one to go to it, or swipe along it to turn the pages, even from the photo map, which keeps sideways drags for itself. It
  * stays put while the pages move under it. On the Posts page, a button on the right switches it between the grid and the
  * feed (`view`, `onView`).
@@ -44,7 +42,6 @@ export function CalendarHeader({
 
   const titles = [
     { label: 'Posts', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Posts</RNText> },
-    { label: 'Timeline', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Timeline</RNText> },
     { label: 'Collections', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Collections</RNText> },
     { label: 'Songs', title: (color: string) => <RNText style={[type.boardDateStrong, { color }]}>Songs</RNText> },
   ];
@@ -75,7 +72,7 @@ export function CalendarHeader({
             </View>
           }
           right={
-            page === PHOTOS || page === TIMELINE ? (
+            page === PHOTOS ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
                 <SettingsButton />
                 <ViewToggle view={view} onView={onView} views={['grid', 'feed']} />

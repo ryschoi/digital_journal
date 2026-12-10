@@ -97,4 +97,5 @@ export type CollectionContent = {
 };
 /** A collection's cover: a photo post and which of its photos, or a song post (no `photo`), for its album cover. */
 export type CoverPick = { postId: string; photo?: number };
-export type Collection = CollectionContent & { id: string; createdAt: number; updatedAt: number };
+/** `smart`: a premade one, its posts picked by a rule rather than by you (see smartCollections.ts): not saved, so not editable. */
+export type Collection = CollectionContent & { id: string; createdAt: number; updatedAt: number; smart?: true };
