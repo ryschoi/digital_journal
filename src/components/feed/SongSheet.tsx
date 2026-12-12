@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Linking, Modal, Pressable, View } from 'react-native';
+import { Modal, Pressable, View } from 'react-native';
 
 import { Button, Notice, Text } from '@/components/ui';
 import { SPOTIFY_ENABLED, spotifyNowPlaying } from '@/lib/spotify';
@@ -7,6 +7,7 @@ import { useTheme } from '@/theme/useTheme';
 import { SONG_APPS, type SongInfo } from '@/posts/song';
 
 import { SongLinkForm } from './SongLinkForm';
+import { openLink } from '@/lib/openLink';
 
 /**
  * Asks for a Spotify or Apple Music link when a song is added from the fan.
@@ -61,7 +62,7 @@ export function SongSheet({
           <View style={{ flexDirection: 'row', gap: space[3] }}>
             {SONG_APPS.map(({ label, url }) => (
               <View key={url} style={{ flex: 1 }}>
-                <Button label={label} variant="quiet" onPress={() => void Linking.openURL(url)} />
+                <Button label={label} variant="quiet" onPress={() => void openLink(url)} />
               </View>
             ))}
           </View>

@@ -1,6 +1,7 @@
-import { Alert, Linking } from 'react-native';
+import { Alert } from 'react-native';
 
 import { SPOTIFY_ENABLED, spotifyNowPlaying } from '@/lib/spotify';
+import { openLink } from '@/lib/openLink';
 import { fetchSongInfo, findSongLink, SONG_APPS, type SongInfo } from '@/posts/song';
 
 /**
@@ -29,7 +30,7 @@ export function promptForSong(currentLink?: string): Promise<SongInfo | null> {
           text: label,
           onPress: () => {
             resolve(null);
-            void Linking.openURL(url);
+            void openLink(url);
           },
         })),
         { text: 'Cancel', style: 'cancel' as const, onPress: () => resolve(null) },

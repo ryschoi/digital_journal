@@ -158,7 +158,11 @@ export function usePreview(
 
   useEffect(() => {
     if (!active) {
-      fadeOut(onAir.current);
+      // One post's song at a time (the Songs page, the feed): leaving cuts it off at once. On the map it fades.
+      if (single && onAir.current) {
+        setVolume(onAir.current.player, 0);
+        onAir.current.player.pause();
+      } else fadeOut(onAir.current);
       onAir.current = null;
       return;
     }
@@ -174,7 +178,16 @@ export function usePreview(
       return;
     }
     let stale = false;
+    // Finding the new song's preview can take a moment; in the feed, what was on air for the last post goes quiet if it does,
+    // rather than playing on under a song it isn't.
+    const hush = setTimeout(() => {
+      if (single && onAir.current && onAir.current.song.url !== url) {
+        fadeOut(onAir.current, STOP_MS);
+        setAir(null);
+      }
+    }, 250);
     void fetchPreviewUrl(song).then((preview) => {
+      clearTimeout(hush);
       if (stale) return;
       setFound({ url, has: preview !== null });
       if (!preview) {
@@ -196,6 +209,7 @@ export function usePreview(
     return () => {
       // Not stopping what's playing: it goes on until the next is ready, or until it's told to fade out.
       stale = true;
+      clearTimeout(hush);
     };
     // The song's link is what decides which preview it is, not the object it comes in.
     // eslint-disable-next-line react-hooks/exhaustive-deps

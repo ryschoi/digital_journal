@@ -1,8 +1,8 @@
 import * as Haptics from "expo-haptics";
-import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActionSheetIOS,
   Alert,
   type GestureResponderEvent,
@@ -40,6 +40,7 @@ import {
   linerPosts,
   Tracklist,
 } from "@/components/collections/LinerNotesContent";
+import { PlaybackButtons } from "@/components/collections/PlaybackButtons";
 import { usePreview } from "@/posts/usePreview";
 import { useTheme } from "@/theme/useTheme";
 
@@ -165,6 +166,12 @@ export default function CollectionScreen() {
   // The map's tour (see PostMapHandle): whether it's touring.
   const map = useRef<PostMapHandle>(null);
   const [touring, setTouring] = useState(false);
+  const touringRef = useRef(false);
+  const onTouring = useCallback((on: boolean) => {
+    touringRef.current = on;
+    setTouring(on);
+  }, []);
+  const togglePlay = useCallback(() => (touringRef.current ? map.current?.pause() : map.current?.play()), []);
   // The photo in focus on the map, or the post the feed rests on, plays its song's preview, if it has one (see usePreview).
   const [focusedPost, setFocusedPost] = useState<string | null>(null);
   // Which photo of it, so another photo of the same post is a new focus (its song checked again) too.
@@ -173,6 +180,15 @@ export default function CollectionScreen() {
   const inFeed = view === "feed";
   // Mutes the previews (they carry on silently, so unmuting picks up where they've got to).
   const [muted, setMuted] = useState(false);
+  // How fast the tour goes, and whether it reduces movement (starting from the device's own setting, see below), and whether
+  // their card is showing. Whether the liner notes are up, which the buttons make way for.
+  const [tourSpeed, setTourSpeed] = useState(1);
+  const [reduceMovement, setReduceMovement] = useState(false);
+  const [linerUp, setLinerUp] = useState(false);
+  const toggleMute = useCallback(() => setMuted((m) => !m), []);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then((on) => on && setReduceMovement(true));
+  }, []);
   const watched = inFeed ? feedPost : focusedPost;
   const watchedPost = byId.get(watched ?? "");
   // On the map only photos have songs in focus; in the feed, any post with one (a song post, or a note or photos with a song).
@@ -273,7 +289,9 @@ export default function CollectionScreen() {
                   // there comes back.
                   stepThrough
                   ref={map}
-                  onTouring={setTouring}
+                  onTouring={onTouring}
+                  tourSpeed={tourSpeed}
+                  reduceMovement={reduceMovement}
                   onFocusPost={(postId, key) => {
                     setFocusedPost(postId);
                     setFocusedKey(key);
@@ -311,47 +329,6 @@ export default function CollectionScreen() {
           )}
         </View>
 
-        {/* Bottom right, above the liner notes' handle (or, with no songs or notes, down where it would be): play the tour from
-            the photo zoomed in on (or the first), or stop it. */}
-        {!loading && hasPhotos && view === "map" ? (
-          <Animated.View
-            entering={FadeIn.duration(200)}
-            exiting={FadeOut.duration(200)}
-            pointerEvents="box-none"
-            style={{
-              position: "absolute",
-              right: space[4],
-              bottom:
-                insets.bottom +
-                (songs.length > 0 ? LINER_PEEK : 0) +
-                space[3],
-              gap: space[3],
-              alignItems: "center",
-            }}
-          >
-            {/* While the tour's going or a song's playing: mute or unmute it. */}
-            {touring || playing ? (
-              <CircleButton
-                systemImage={muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
-                materialIcon={muted ? "volume_off" : "volume_up"}
-                label={muted ? "Unmute" : "Mute"}
-                uniform
-                onPress={() => setMuted((m) => !m)}
-              />
-            ) : null}
-            {/* Always the way into the tour (or, touring, to stop it), zoomed in or out: from the photo zoomed in on, or the first. */}
-            <CircleButton
-              systemImage={touring ? "pause.fill" : "play.fill"}
-              materialIcon={touring ? "pause" : "play_arrow"}
-              label={touring ? "Pause" : "Play"}
-              uniform
-              onPress={() =>
-                touring ? map.current?.pause() : map.current?.play()
-              }
-            />
-          </Animated.View>
-        ) : null}
-
         {/* Only over the photos: it starts down, on them, and stays where it's left, whatever's added or taken out. */}
         {!loading && hasPhotos ? (
           <LinerNotes
@@ -365,6 +342,25 @@ export default function CollectionScreen() {
               linerShown && focused && !picking && away === null
             }
             onDismiss={gone}
+            onOpen={setLinerUp}
+          />
+        ) : null}
+
+        {/* Bottom right, above the liner notes' handle (or, with no songs or notes, down where it would be): play the tour from
+            the photo zoomed in on (or the first), or stop it; mute; the playback options. Drawn after the liner notes, so their
+            fade doesn't cover it, and put away while they're up. */}
+        {!loading && hasPhotos && view === "map" && !linerUp ? (
+          <PlaybackButtons
+            bottom={insets.bottom + (songs.length > 0 ? LINER_PEEK : 0) + space[3]}
+            touring={touring}
+            showMute={touring || !!playing}
+            muted={muted}
+            onToggleMute={toggleMute}
+            onTogglePlay={togglePlay}
+            speed={tourSpeed}
+            onSpeed={setTourSpeed}
+            reduceMovement={reduceMovement}
+            onReduceMovement={setReduceMovement}
           />
         ) : null}
 

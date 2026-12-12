@@ -1,7 +1,6 @@
 import { Image } from "expo-image";
 import { useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
-  Linking,
   Pressable,
   StyleSheet,
   Text as RNText,
@@ -31,6 +30,7 @@ import { Icon } from "./Icon";
 import { SoundBars } from "./SongChip";
 import { PINCH_BACK, PinchBackContext, usePhotoZoom, ZOOM_MOST, ZOOM_SETTLE } from "./PhotoZoom";
 import { showActionSheet, type PostChoices } from "./postActions";
+import { openLink } from "@/lib/openLink";
 import { usePostMenu } from "./PostMenu";
 
 /** Corners of song covers (Figma 92:190). Song cards use RADIUS. */
@@ -434,7 +434,7 @@ export function PostMedia({
       <SongCard
         song={post.song}
         size={post.size}
-        onPress={() => void Linking.openURL(post.song.url)}
+        onPress={() => void openLink(post.song.url)}
         onLongPress={onLongPress}
       />
     );
@@ -502,7 +502,7 @@ export function PhotoSong({ song, onLongPress, preview }: { song: SongInfo; onLo
   const words = [song.title, song.artist].filter(Boolean).join(" · ");
   return (
     <Pressable
-      onPress={() => void Linking.openURL(song.url)}
+      onPress={() => void openLink(song.url)}
       onLongPress={onLongPress}
       delayLongPress={350}
       accessibilityRole="link"

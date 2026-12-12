@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import type { ReactNode } from 'react';
-import { Linking, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
+import { Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 
 import { PAD } from '@/components/BoardHeader';
 import type { SongInfo } from '@/posts/song';
@@ -9,6 +9,7 @@ import { songsOf, type NotePost, type Post, type SongOf } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
+import { openLink } from '@/lib/openLink';
 import { SoundBars } from '../feed/SongChip';
 
 type Song = SongOf;
@@ -74,7 +75,7 @@ export function Tracklist({ songs, notes, onHold }: { songs: Song[]; notes: Note
           {songs.map((s, i) => (
             <Pressable
               key={s.id}
-              onPress={() => void Linking.openURL(s.song.url)}
+              onPress={() => void openLink(s.song.url)}
               onLongPress={() => hold(s.id)}
               delayLongPress={400}
               accessibilityRole="button"

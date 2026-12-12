@@ -151,7 +151,7 @@ function HomePages() {
                   <CollectionsPage posts={posts} collections={collections} premade={smartCollections} />
                 </View>
                 <View style={{ width, paddingTop: headerHeight }}>
-                  <SongStack posts={posts} />
+                  <SongStack posts={posts} active={page === PAGES - 1} />
                 </View>
               </Animated.ScrollView>
             </GestureDetector>

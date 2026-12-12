@@ -1524,6 +1524,8 @@ export function PostMap({
   loadingMore = false,
   waiting = 0,
   onTouring,
+  tourSpeed = 1,
+  reduceMovement = false,
   onFocus,
   onFocusPost,
   preview = null,
@@ -1562,6 +1564,10 @@ export function PostMap({
   loadingMore?: boolean;
   /** Hears the tour (see PostMapHandle) start or stop: stopped by `pause`, by touching the map, or by reaching the end. */
   onTouring?: (touring: boolean) => void;
+  /** How fast the tour goes from photo to photo: 1 is as designed, 2 stays on each photo half as long, 0.5 twice as long. The glide between them takes the same time. */
+  tourSpeed?: number;
+  /** Tours (and steps) through the photos in the order they sit along the cluster's spiral, so each next one is the one beside it, and glides straight there without pulling back on the way. */
+  reduceMovement?: boolean;
   /** Hears a photo's been tapped to show as its post, and that it's been left again. */
   onFocus?: (focused: boolean) => void;
   /** Hears which post's photo is in focus (tapped, or the tour's), and which photo of the map it is, or null once none is. Unlike the fade, it holds through a drag. */
@@ -1889,13 +1895,15 @@ export function PostMap({
   // Oldest first, and a post's photos first to last. A collection's has its photos with songs spread out among the rest, so
   // the music changes less often as it's stepped or toured through (see spreadSongs); where they sit on the map is unchanged.
   const tourOrder = useMemo(() => {
+    // Reducing movement, it's the spiral's own order (from the middle out), so the next photo is always the one beside it.
+    if (stepThrough && reduceMovement) return [...onMap].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     const oldestFirst = [...onMap].sort((a, b) => a.createdAt - b.createdAt || photoIndexOf(a.key, a.postId) - photoIndexOf(b.key, b.postId));
     if (!stepThrough) return oldestFirst;
     return spreadSongs(oldestFirst, (postId) => {
       const post = byId.get(postId);
       return post?.kind === 'photo' ? post.song?.url : undefined;
     });
-  }, [onMap, stepThrough, byId]);
+  }, [onMap, stepThrough, reduceMovement, byId]);
   const tourGeo = useMemo(() => tourOrder.map(geoOf), [tourOrder]);
   // How far in a photo is zoomed in on, by the tour, or (closer) by a tap.
   const focusZoom = (p: Geo, tapped = false) => {
@@ -1928,7 +1936,7 @@ export function PostMap({
   // pulls back on the way (never past the whole cluster) and the longer it takes, so a long jump rises up, crosses over and
   // comes back down, rather than sweeping everything past close up. Then, if `linger`, eases on in that much further over
   // that long. Hands back how long the glide takes.
-  const flyTo = (p: Geo, to: number, ms: number, linger?: { by: number; ms: number }) => {
+  const flyTo = (p: Geo, to: number, ms: number, linger?: { by: number; ms: number }, pullBack = true) => {
     'worklet';
     const tx = clampX(-p.x, to);
     const ty = clampY(-p.y, to);
@@ -1936,8 +1944,8 @@ export function PostMap({
     const near = Math.min(from, to);
     // How many screen widths away it is, at the closer of the two zooms, past where a jump starts to pull back.
     const far = Math.max(0, (Math.hypot(tx - x.value, ty - y.value) * near) / (middle.x * 2) - FLY_FROM);
-    const duration = ms * (1 + Math.min(FLY_SLOWER_MAX, FLY_SLOWER * far));
-    const low = Math.max(fitAcross, near / (1 + FLY_DIP * far));
+    const duration = ms * (pullBack ? 1 + Math.min(FLY_SLOWER_MAX, FLY_SLOWER * far) : 1);
+    const low = pullBack ? Math.max(fitAcross, near / (1 + FLY_DIP * far)) : near;
     const glide = { duration, easing: Easing.inOut(Easing.cubic) };
     x.set(withTiming(tx, glide));
     y.set(withTiming(ty, glide));
@@ -1954,8 +1962,14 @@ export function PostMap({
     }
     return duration;
   };
+  // What the tour reads as it goes, which can change while it's going: its speed and order (each photo is a fresh look at these).
+  const tourNow = useRef({ speed: tourSpeed, reduce: reduceMovement, order: tourOrder });
+  useLayoutEffect(() => {
+    tourNow.current = { speed: tourSpeed, reduce: reduceMovement, order: tourOrder };
+  });
   const visit = (i: number) => {
-    const p = tourOrder[i];
+    const { speed, reduce, order } = tourNow.current;
+    const p = order[i];
     if (!p) {
       // Past the last: round to the first again, until it's paused.
       if (i > 0) return visit(0);
@@ -1965,9 +1979,9 @@ export function PostMap({
     tourKey.set(p.key);
     // A note is read in full on the map, so its words give the time, as a photo's caption does.
     const words = p.look.kind === 'note' ? p.look.text : (p.note ?? '');
-    const stay = TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, words.trim().length * TOUR_READ_MS_PER_CHAR);
+    const stay = (TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, words.trim().length * TOUR_READ_MS_PER_CHAR)) / speed;
     // Eases on in a little while it stays, except a note, which doesn't grow while it's read.
-    const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, p.look.kind === 'note' ? undefined : { by: TOUR_LINGER, ms: stay });
+    const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, p.look.kind === 'note' || reduce ? undefined : { by: TOUR_LINGER, ms: stay }, !reduce);
     void Haptics.selectionAsync();
     tour.current.timer = setTimeout(() => visit(i + 1), glide + stay);
   };
@@ -1976,6 +1990,16 @@ export function PostMap({
     clearTimeout(tour.current.timer);
     visit(i);
   };
+  // Switching to or from reduced movement mid-tour changes what comes next: it goes on from the photo it's at, in the new order.
+  const wasReduced = useRef(reduceMovement);
+  useEffect(() => {
+    if (wasReduced.current === reduceMovement) return;
+    wasReduced.current = reduceMovement;
+    if (!touring.value) return;
+    const at = tourOrder.findIndex((p) => p.key === tourKey.value);
+    if (at >= 0) tourTo(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reduceMovement]);
   // Back out from a photo zoomed in on: to where the map was, or, if it's been dragged since, just to the zoom it was at.
   const zoomOut = () => {
     const back = beforeTap.value;

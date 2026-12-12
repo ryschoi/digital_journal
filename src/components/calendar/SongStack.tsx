@@ -3,7 +3,6 @@ import * as Haptics from "expo-haptics";
 import { BlurTargetView } from "expo-blur";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
-  Linking,
   Pressable,
   StyleSheet,
   Text as RNText,
@@ -29,45 +28,48 @@ import { scheduleOnUI } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BOTTOM_SPACE, PAD, RADIUS } from "@/components/BoardHeader";
+import { CircleButton } from "@/components/feed/CircleButton";
 import { Text } from "@/components/ui";
 import { songsOf, type Post, type SongOf } from "@/posts/types";
+import { usePreview } from "@/posts/usePreview";
 import { useTheme } from "@/theme/useTheme";
 
 import { NoteBlur } from "./NoteBlur";
+import { openLink } from "@/lib/openLink";
 import { dateOf, SCRUB_ROOM, Scrubber, ScrubberShade } from "./Scrubber";
 
 /** Each cover is the album art. */
-const COVER = 160;
+export const COVER = 160;
 /** The faint edge drawn just inside each cover. */
-const OUTLINE = 5;
+export const OUTLINE = 5;
 /** How much further down the front cover (and the stacks with it) sits, past just below the middle. */
-const COVERS_LOWER = 36;
+export const COVERS_LOWER = 36;
 /** How far to scroll to bring the next song to the front. */
-const STEP = 80;
+export const STEP = 80;
 /** How far into the usual bottom room the scroll bar sits, as on the photo map. */
-const SCRUB_LOWER = 8;
+export const SCRUB_LOWER = 8;
 /**
  * Drawn like an isometric picture, without perspective: each cover stands
  * upright, turned to face the bottom-left corner (its top and bottom edges slope
  * down to the right, and it's narrowed as if seen at an angle). The covers line
  * up along an axis that rises to the top right at the same angle.
  */
-const ANGLE = 30;
-const TURN = Math.cos((ANGLE * Math.PI) / 180);
-const AXIS = {
+export const ANGLE = 30;
+export const TURN = Math.cos((ANGLE * Math.PI) / 180);
+export const AXIS = {
   x: Math.cos((ANGLE * Math.PI) / 180),
   y: -Math.sin((ANGLE * Math.PI) / 180),
 };
 /** The front song stands apart, this far along the axis from its neighbours; the rest are packed tight. */
-const GAP = COVER * 0.75;
-const PACKED = 14;
+export const GAP = COVER * 0.75;
+export const PACKED = 14;
 /** How many songs show on each side of the front one before the stacks fade out. */
-const BEHIND = 14;
+export const BEHIND = 14;
 /** Past songs run off the bottom left of the screen before they fade, so none visibly goes see-through. */
-const BEFORE = 14;
+export const BEFORE = 14;
 
 /** How far along the axis a cover sits, `p` places from the front (negative: scrolled past, toward the bottom left). */
-function along(p: number) {
+export function along(p: number) {
   "worklet";
   const near = Math.min(Math.abs(p), 1);
   const far = Math.max(Math.abs(p) - 1, 0);
@@ -181,7 +183,7 @@ const StackedCover = memo(function StackedCover({
  * already scrolled past pile up toward the bottom left. Scroll to bring older
  * songs forward; tap the front one to open it in its app, or any other to bring it forward.
  */
-export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
+export const SongStack = memo(function SongStack({ posts, active = true }: { posts: Post[]; /** Whether this page is the one showing: the front song's preview only plays then. */ active?: boolean }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const [size, setSize] = useState<{ width: number; height: number } | null>(
@@ -203,6 +205,9 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
 
   // The song at the front, for its caption and so the covers already scrolled past don't take taps.
   const [frontIndex, setFrontIndex] = useState(0);
+  // The front song's 30-second preview plays while this page shows, and loops until another comes to the front.
+  const [muted, setMuted] = useState(false);
+  usePreview(songs[Math.min(frontIndex, songs.length - 1)]?.song ?? null, active && songs.length > 0, [], false, songs[Math.min(frontIndex, songs.length - 1)]?.id ?? null, true, muted);
   // The front song's note shows two lines; if it's longer, tapping it shows all of it, with the covers blurred below it.
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteLong, setNoteLong] = useState(false);
@@ -232,7 +237,7 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
   const onCoverPress = useCallback(
     (index: number, url: string) => {
       if (index === frontRef.current) {
-        void Linking.openURL(url);
+        void openLink(url);
         return;
       }
       const to = endRef.current - index * STEP;
@@ -378,6 +383,17 @@ export const SongStack = memo(function SongStack({ posts }: { posts: Post[] }) {
             />
           </Animated.View>
         ) : null}
+
+        {/* Mute or unmute the preview of the front song. */}
+        <View style={{ position: "absolute", right: PAD, bottom: space[3] }}>
+          <CircleButton
+            systemImage={muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
+            materialIcon={muted ? "volume_off" : "volume_up"}
+            label={muted ? "Unmute" : "Mute"}
+            uniform
+            onPress={() => setMuted((m) => !m)}
+          />
+        </View>
 
         {/* The front song's details and note, in the empty corner above the stack. */}
         <View

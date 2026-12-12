@@ -45,6 +45,8 @@ export type LinerNotesProps = {
   /** Whether it's on screen. Hidden, it hears `onDismiss` once it's gone, so whatever's next can show. */
   visible: boolean;
   onDismiss: () => void;
+  /** Hears it come up off the bottom (or go back down), so what sits over the bottom of the screen can get out of its way. */
+  onOpen?: (open: boolean) => void;
   /** Where it starts out, when it's first put on screen. Down, unless said. */
   initial?: Detent;
   ref?: Ref<LinerNotesHandle>;
@@ -66,7 +68,7 @@ export type LinerNotesHandle = {
  * to the top. The map above it still moves while it's up. Swipe down on the list (at its top) or drag the handle to bring it
  * back down, or tap the map, which calls `close` on `ref`, to put it away. Nothing shows if there are neither songs nor notes.
  */
-export function LinerNotes({ posts, playing, onHold, visible, onDismiss, initial = 'closed', ref }: LinerNotesProps) {
+export function LinerNotes({ posts, playing, onHold, visible, onDismiss, onOpen, initial = 'closed', ref }: LinerNotesProps) {
   const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
@@ -86,6 +88,10 @@ export function LinerNotes({ posts, playing, onHold, visible, onDismiss, initial
   const offset = useSharedValue(initial === 'full' ? 0 : initial === 'half' ? half : closed);
   const [detent, setDetent] = useState<Detent>(initial);
   const open = detent !== 'closed';
+  useEffect(() => {
+    onOpen?.(open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   // Where it's resting (its offset): a drag on the list never takes it higher than this, only the handle does.
   const restAt = useSharedValue(initial === 'full' ? 0 : initial === 'half' ? half : closed);
   // How far the list is scrolled: a swipe down only moves the sheet once it's at the top.

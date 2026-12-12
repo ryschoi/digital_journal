@@ -20,11 +20,14 @@ export function GlassButton({
   icon,
   onPress,
   accessibilityLabel,
+  size = 36,
 }: {
   label?: string;
   icon?: ReactNode;
   onPress: () => void;
   accessibilityLabel?: string;
+  /** How tall it is (and, with just an icon, how wide). */
+  size?: number;
 }) {
   const { colors, space } = useTheme();
   return (
@@ -34,7 +37,7 @@ export function GlassButton({
       accessibilityLabel={accessibilityLabel ?? label}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
-      <Glass style={{ height: 36, minWidth: 36, borderRadius: 18 }}>
+      <Glass style={{ height: size, minWidth: size, borderRadius: size / 2 }}>
         <View
           style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space[1], paddingHorizontal: label ? space[4] : 0 }}
         >
