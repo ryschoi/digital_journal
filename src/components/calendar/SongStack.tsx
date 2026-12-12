@@ -28,7 +28,7 @@ import { scheduleOnUI } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BOTTOM_SPACE, PAD, RADIUS } from "@/components/BoardHeader";
-import { CircleButton } from "@/components/feed/CircleButton";
+import { GlassButton } from "@/components/feed/Glass";
 import { Text } from "@/components/ui";
 import { songsOf, type Post, type SongOf } from "@/posts/types";
 import { usePreview } from "@/posts/usePreview";
@@ -386,11 +386,10 @@ export const SongStack = memo(function SongStack({ posts, active = true }: { pos
 
         {/* Mute or unmute the preview of the front song. */}
         <View style={{ position: "absolute", right: PAD, bottom: space[3] }}>
-          <CircleButton
-            systemImage={muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
-            materialIcon={muted ? "volume_off" : "volume_up"}
-            label={muted ? "Unmute" : "Mute"}
-            uniform
+          <GlassButton
+            ios={muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
+            material={muted ? "volume_off" : "volume_up"}
+            accessibilityLabel={muted ? "Unmute" : "Mute"}
             onPress={() => setMuted((m) => !m)}
           />
         </View>

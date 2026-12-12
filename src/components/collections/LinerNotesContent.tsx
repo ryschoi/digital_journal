@@ -4,8 +4,9 @@ import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 
 import { PAD } from '@/components/BoardHeader';
-import type { SongInfo } from '@/posts/song';
+import { isAppleMusic, type SongInfo } from '@/posts/song';
 import { songsOf, type NotePost, type Post, type SongOf } from '@/posts/types';
+import { PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
@@ -61,8 +62,23 @@ export function PeekRow({ songs, notes, playing, trailing }: { songs: Song[]; no
   );
 }
 
-/** The soundtrack (each song opens in its app) and the notes. Hold a row to hear `onHold` with its post. */
-export function Tracklist({ songs, notes, onHold }: { songs: Song[]; notes: Note[]; onHold: (postId: string) => void }) {
+/**
+ * The soundtrack and the notes. Tapping a song plays it (`onPlay`); its little arrow opens it in its music app. The song
+ * `playing` has sound bars in place of its number. Hold a row to hear `onHold` with its post.
+ */
+export function Tracklist({
+  songs,
+  notes,
+  playing,
+  onPlay,
+  onHold,
+}: {
+  songs: Song[];
+  notes: Note[];
+  playing?: SongInfo | null;
+  onPlay: (song: SongInfo) => void;
+  onHold: (postId: string) => void;
+}) {
   const { colors, space, type } = useTheme();
   const hold = (postId: string) => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -72,34 +88,52 @@ export function Tracklist({ songs, notes, onHold }: { songs: Song[]; notes: Note
     <View style={{ paddingHorizontal: PAD, gap: space[6] }}>
       {songs.length ? (
         <Section>
-          {songs.map((s, i) => (
-            <Pressable
-              key={s.id}
-              onPress={() => void openLink(s.song.url)}
-              onLongPress={() => hold(s.id)}
-              delayLongPress={400}
-              accessibilityRole="button"
-              accessibilityLabel={`Play ${s.song.title}${s.song.artist ? `, ${s.song.artist}` : ''}`}
-              accessibilityHint="Opens in its music app. Hold to remove from the collection."
-              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[3], opacity: pressed ? 0.6 : 1 })}
-            >
-              <RNText style={[type.postTime, { color: colors.onBoardMuted, width: 16, textAlign: 'left' }]}>{i + 1}</RNText>
-              <View style={{ width: ROW_COVER, height: ROW_COVER, borderRadius: 6, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.widgetFill }}>
-                {s.song.artworkUrl ? <Image source={{ uri: s.song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} /> : null}
-              </View>
-              <View style={{ flex: 1, gap: 2 }}>
-                <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
-                  {s.song.title}
-                </RNText>
-                {s.song.artist ? (
-                  <RNText numberOfLines={1} style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
-                    {s.song.artist}
+          {songs.map((s, i) => {
+            const live = playing?.url === s.song.url;
+            const app = isAppleMusic(s.song.url) ? 'Apple Music' : 'Spotify';
+            return (
+              <Pressable
+                key={s.id}
+                onPress={() => onPlay(s.song)}
+                onLongPress={() => hold(s.id)}
+                delayLongPress={400}
+                accessibilityRole="button"
+                accessibilityLabel={`Play ${s.song.title}${s.song.artist ? `, ${s.song.artist}` : ''}${live ? ', now playing' : ''}`}
+                accessibilityHint="Hold to remove from the collection."
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[3], opacity: pressed ? PRESSED_OPACITY : 1 })}
+              >
+                {live ? (
+                  <View style={{ width: 16 }}>
+                    <SoundBars />
+                  </View>
+                ) : (
+                  <RNText style={[type.postTime, { color: colors.onBoardMuted, width: 16, textAlign: 'left' }]}>{i + 1}</RNText>
+                )}
+                <View style={{ width: ROW_COVER, height: ROW_COVER, borderRadius: 6, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.widgetFill }}>
+                  {s.song.artworkUrl ? <Image source={{ uri: s.song.artworkUrl }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} /> : null}
+                </View>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
+                    {s.song.title}
                   </RNText>
-                ) : null}
-              </View>
-              <Icon ios="play.fill" material="play_arrow" size={16} color={colors.onBoard} />
-            </Pressable>
-          ))}
+                  {s.song.artist ? (
+                    <RNText numberOfLines={1} style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
+                      {s.song.artist}
+                    </RNText>
+                  ) : null}
+                </View>
+                <Pressable
+                  onPress={() => void openLink(s.song.url)}
+                  hitSlop={TEXT_HIT_SLOP}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Open in ${app}`}
+                  style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
+                >
+                  <Icon ios="arrow.up.right" material="north_east" size={14} color={colors.onBoardMuted} />
+                </Pressable>
+              </Pressable>
+            );
+          })}
         </Section>
       ) : null}
 
@@ -111,7 +145,7 @@ export function Tracklist({ songs, notes, onHold }: { songs: Song[]; notes: Note
               onLongPress={() => hold(n.id)}
               delayLongPress={400}
               accessibilityHint="Hold to remove from the collection."
-              style={({ pressed }) => ({ gap: space[1], opacity: pressed ? 0.6 : 1 })}
+              style={({ pressed }) => ({ gap: space[1], opacity: pressed ? PRESSED_OPACITY : 1 })}
             >
               <RNText style={[type.postCaption, { color: colors.onBoard }]}>{n.text.trim()}</RNText>
               <RNText style={[type.postTime, { color: colors.onBoardMuted }]}>{dayOf(n.createdAt)}</RNText>

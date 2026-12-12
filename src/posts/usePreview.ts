@@ -68,6 +68,10 @@ function crossfade(old: OnAir | null, first: AudioPlayer, second: AudioPlayer, s
 /** Whether what's on air is really sounding: not paused by the system, or ended without anything following it. */
 const sounding = (now: OnAir | null) => !!now && now.player.playing;
 
+/** A photo on a tour whose song is held back (see usePreview), and which photo (`focus`) it is, so reaching another lets go of it. */
+type Held = { focus: string | null; url: string };
+const holding = (h: Held | null, f: string | null, u: string | undefined) => !!h && h.focus === f && h.url === u;
+
 /** A soundtrack with each song once, in order. */
 const dedupe = (songs: SongInfo[]) => songs.filter((s, i, all) => all.findIndex((o) => o.url === s.url) === i);
 
@@ -89,7 +93,10 @@ function fadeOut(now: OnAir | null, ms = FADE_OUT_MS) {
  * the last, checks again that its song is the one on air, as the soundtrack may have gone on from it meanwhile. Everything fades out once `active` is false (nothing in focus, or the map
  * left). A tour that starts (`touring`) with nothing playing starts the soundtrack from its first song that has a preview,
  * whether or not the photo it's on has a song. When a preview comes to its end it fades into the next song of `soundtrack` (oldest first, round to the first again
- * after the last, skipping songs with no preview).
+ * after the last, skipping songs with no preview, and first those that haven't played yet this round), unless the photo in focus has its own song coming in. So that a photo's song
+ * only ever starts once that photo's in focus, `soundtrack` on the map leaves out the songs its photos play themselves; with
+ * nothing else in it, a song that ends with no song of its own in focus starts over. On a tour each song gets one turn a round:
+ * a photo whose song has already played this round doesn't cut in until every other song has had its turn.
  *
  * With `single` (the feed, one post at a time) a song is only ever the post's own, and a post with none stops the music: it starts over when it ends instead of going
  * on to the soundtrack, and swapping to another post's is a quick cut rather than a long crossfade.
@@ -116,45 +123,91 @@ export function usePreview(
   // What's on air, in state for what's shown and in a ref for what's checked once an answer comes back.
   const [air, setAirState] = useState<OnAir | null>(null);
   const onAir = useRef<OnAir | null>(null);
+  // The songs that have had their turn this round of a tour, so none comes round again before the rest have played.
+  const heard = useRef(new Set<string>());
   const setAir = useCallback((now: OnAir | null) => {
     onAir.current = now;
     setAirState(now);
+    if (now) heard.current.add(now.song.url);
+  }, []);
+  // A photo in focus on a tour whose song has already had its turn this round: it doesn't cut in, and what's on air plays on.
+  const [held, setHeldState] = useState<Held | null>(null);
+  const heldRef = useRef<Held | null>(null);
+  const setHeld = useCallback((now: Held) => {
+    heldRef.current = now;
+    setHeldState(now);
   }, []);
   // Which song's preview was looked up, and whether it had one.
-  const [found, setFound] = useState<{ url: string; has: boolean } | null>(null);
+  const [found, setFoundState] = useState<{ url: string; has: boolean } | null>(null);
+  const foundRef = useRef<{ url: string; has: boolean } | null>(null);
+  const setFound = useCallback((now: { url: string; has: boolean }) => {
+    foundRef.current = now;
+    setFoundState(now);
+  }, []);
   const advancing = useRef(false);
-  const latest = useRef({ active, soundtrack, single, muted, url });
+  const latest = useRef({ active, soundtrack, single, muted, url, focus });
   useEffect(() => {
-    latest.current = { active, soundtrack, single, muted, url };
+    latest.current = { active, soundtrack, single, muted, url, focus };
     // Going between the map and the feed, what's on air starts over when it ends, or doesn't, to match. So does a song that's the
     // focused photo's own, on the map: it plays for as long as the photo's in focus, not on to the soundtrack.
     setLoop(onAir.current, single || (!!url && onAir.current?.song.url === url));
   });
 
-  /** Crossfades into the first of `order` that has a preview, unless what's on air is no longer `from` (or it's stopped). */
+  /**
+   * Whether the photo in focus has a song of its own that's playing or about to (its preview found, or still being looked
+   * for). The soundtrack doesn't go on to anything else meanwhile: the photo's own song is the one that comes in.
+   */
+  const ownSong = useCallback(() => {
+    const { url: own, focus: at } = latest.current;
+    if (!own || holding(heldRef.current, at, own)) return false;
+    const known = foundRef.current;
+    return known?.url !== own || known.has;
+  }, []);
+
+  /**
+   * Crossfades into the first of `order` that has a preview, unless what's on air is no longer `from` (or it's stopped), or a
+   * photo with a song of its own has come into focus while looking (its song comes in instead, rather than another first).
+   */
   const playFirst = useCallback(
     async (order: SongInfo[], from: OnAir | null) => {
       for (const next of order) {
         const preview = await fetchPreviewUrl(next);
-        if (onAir.current !== from || !latest.current.active) return;
-        if (!preview) continue;
+        if (onAir.current !== from || !latest.current.active || ownSong()) return;
+        // A song with nothing to play has had its turn too, so it doesn't hold up the round.
+        if (!preview) {
+          heard.current.add(next.url);
+          continue;
+        }
         setAir(crossfade(from, first, second, next, preview, latest.current.single, FADE_IN_MS, latest.current.muted ? 0 : VOLUME));
         return;
       }
     },
-    [first, second, setAir],
+    [first, second, setAir, ownSong],
   );
 
+  // Whether a preview has played out loud, so the user's own music has been paused by it.
+  const pausedOthers = useRef(false);
+  const loud = !!air && !muted;
   useEffect(() => {
-    // Muted, leave the user's own music at full volume instead of ducking it.
-    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: muted ? 'mixWithOthers' : 'duckOthers' });
-  }, [muted]);
+    if (loud) pausedOthers.current = true;
+    // Unmuted, the user's own music (Spotify etc.) pauses rather than ducking, so its volume is never touched. Once paused it
+    // stays paused (persistent: it isn't told it can carry on when the previews stop) until the user plays it again themself.
+    // Muted, music that's still playing keeps playing as it was; music the previews have already paused isn't let back in by
+    // muting, as mixing would tell it to carry on once the previews stop.
+    const mix = muted && !pausedOthers.current;
+    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: mix ? 'mixWithOthers' : 'doNotMixPersistent' });
+  }, [muted, loud]);
 
   useEffect(() => {
     return () => {
       for (const player of [first, second]) clearInterval(ramps.get(player));
     };
   }, [first, second]);
+
+  // A tour starts a new round: every song gets its turn again.
+  useEffect(() => {
+    if (touring) heard.current = new Set(onAir.current ? [onAir.current.song.url] : []);
+  }, [touring]);
 
   useEffect(() => {
     if (!active) {
@@ -199,6 +252,12 @@ export function usePreview(
         }
         return;
       }
+      // On a tour, a photo whose song has already had its turn this round leaves what's on air playing, so the songs that
+      // haven't get theirs.
+      if (touring && !single && heard.current.has(url) && sounding(onAir.current) && onAir.current?.song.url !== url) {
+        setHeld({ focus, url });
+        return;
+      }
       // The same preview again (back on a photo with the song that never stopped).
       if (onAir.current?.preview === preview && sounding(onAir.current)) {
         setAir({ ...onAir.current, song });
@@ -213,7 +272,7 @@ export function usePreview(
     };
     // The song's link is what decides which preview it is, not the object it comes in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, focus, active, touring, single, first, second, setAir, playFirst]);
+  }, [url, focus, active, touring, single, first, second, setAir, setFound, setHeld, playFirst]);
 
   // Muting silences what's on air at once, and unmuting brings it straight back; it keeps playing meanwhile.
   useEffect(() => {
@@ -221,9 +280,12 @@ export function usePreview(
     if (now) setVolume(now.player, muted ? 0 : VOLUME);
   }, [muted]);
 
-  // When the preview on air is nearly over, on to the next song of the soundtrack that has one.
+  // When the preview on air is nearly over, on to the next song of the soundtrack that has one. Not while the photo in focus
+  // has a song of its own: that one's either on air already (and goes round) or about to come in.
   const status = air?.player === first ? firstStatus : air?.player === second ? secondStatus : null;
-  const ending = !single && !(url && air?.song.url === url) && !!status && status.duration > 0 && (status.didJustFinish || status.currentTime >= status.duration - END_LEAD_S);
+  const isHeld = holding(held, focus, url);
+  const ownComing = !!url && !isHeld && (found?.url !== url || found.has);
+  const ending = !single && !ownComing && !!status && status.duration > 0 && (status.didJustFinish || status.currentTime >= status.duration - END_LEAD_S);
   useEffect(() => {
     const now = onAir.current;
     if (!ending || !now || advancing.current || !latest.current.active) return;
@@ -231,14 +293,19 @@ export function usePreview(
     void (async () => {
       const songs = dedupe(latest.current.soundtrack);
       const at = songs.findIndex((s) => s.url === now.song.url);
-      // Each of the others in turn, round to the first, and last the song itself again (a soundtrack of one goes round).
-      await playFirst([...songs.slice(at + 1), ...songs.slice(0, at + 1)], now);
+      // Each of the others in turn, round to the first, and last the song itself again (a soundtrack of one goes round). A
+      // song that isn't in the soundtrack (a photo's own, on the map) goes round itself once there's nothing else.
+      const round = at < 0 ? [...songs, now.song] : [...songs.slice(at + 1), ...songs.slice(0, at + 1)];
+      // Those that haven't had their turn this round first; once every one has, a new round starts.
+      const waiting = round.filter((s) => !heard.current.has(s.url));
+      if (!waiting.length) heard.current = new Set([now.song.url]);
+      await playFirst([...waiting, ...round], now);
       advancing.current = false;
     })();
   }, [ending, playFirst]);
 
   const playingNow = air?.song ?? null;
-  const state: PreviewState | null = !url || !active ? null : found?.url !== url ? 'loading' : !found.has ? 'none' : playingNow?.url === url ? 'playing' : 'loading';
+  const state: PreviewState | null = !url || !active || isHeld ? null : found?.url !== url ? 'loading' : !found.has ? 'none' : playingNow?.url === url ? 'playing' : 'loading';
   // In the feed with no song on the post, nothing's playing, whatever's left in `air` from before.
   return { state, playing: active && !(single && !song) ? playingNow : null };
 }

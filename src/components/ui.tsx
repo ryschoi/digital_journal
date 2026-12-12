@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { DISABLED_OPACITY, PRESSED_OPACITY } from '../theme/controls';
 import { useTheme } from '../theme/useTheme';
 
 export function Screen({ children, scroll = true }: { children: ReactNode; scroll?: boolean }) {
@@ -107,14 +108,14 @@ export function Button({
           borderRadius: radius.m,
           paddingVertical: size === 'small' ? 7 : 11,
           paddingHorizontal: size === 'small' ? 14 : 20,
-          opacity: disabled ? 0.5 : pressed && variant !== 'quiet' ? 0.85 : 1,
+          opacity: disabled ? DISABLED_OPACITY : pressed && variant !== 'quiet' ? PRESSED_OPACITY : 1,
         },
       ]}
     >
       {loading ? (
         <ActivityIndicator color={look.fg} />
       ) : (
-        <RNText style={[type.button, size === 'small' && { fontSize: 14 }, { color: look.fg }]}>{label}</RNText>
+        <RNText style={[size === 'small' ? type.label : type.button, { color: look.fg }]}>{label}</RNText>
       )}
     </Pressable>
   );
@@ -172,7 +173,7 @@ export function Card({ children, onPress, style }: { children: ReactNode; onPres
   };
   if (!onPress) return <View style={[base, style]}>{children}</View>;
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [base, pressed && { opacity: 0.85 }, style]}>
+    <Pressable onPress={onPress} style={({ pressed }) => [base, pressed && { opacity: PRESSED_OPACITY }, style]}>
       {children}
     </Pressable>
   );

@@ -9,12 +9,12 @@ import { photoPosts } from '@/posts/bulk';
 import { BULK_PHOTOS, MAX_PHOTOS, pickPhotos, takePhoto } from '@/posts/photo';
 import type { Photo } from '@/posts/types';
 import type { SongInfo } from '@/posts/song';
+import { BUTTON_SIZE } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { AddFan, NEW_POST_GAP, type AddOption } from './AddFan';
 import type { Draft } from './Composer';
 import { Glass, GlassButton } from './Glass';
-import { Icon } from './Icon';
 import { Chip, PlusMark, songLabel, useNowPlaying } from './SongChip';
 import { SongSheet } from './SongSheet';
 import { promptForSong } from './songActions';
@@ -22,7 +22,7 @@ import { promptForSong } from './songActions';
 /** Whether the song playing on Spotify shows above the + to post in one tap. Hidden for now (and Spotify's not asked while it is). */
 const NOW_PLAYING_CHIP = false;
 /** The + button's size (GlassButton). */
-const PLUS_SIZE = 36;
+const PLUS_SIZE = BUTTON_SIZE.regular;
 
 /**
  * The + at the bottom of the Posts page, on the feed and the map alike: it fans out what you can post, and starts a post
@@ -41,7 +41,7 @@ export function NewPost({
   writing: boolean;
   style?: ComponentProps<typeof Animated.View>['style'];
 }) {
-  const { colors, space } = useTheme();
+  const { space } = useTheme();
   const insets = useSafeAreaInsets();
   const [fanOpen, setFanOpen] = useState(false);
   // Android and web ask for a song link in a sheet; iOS uses the system prompt.
@@ -116,13 +116,8 @@ export function NewPost({
       {/* Above the fan, so it can close it again. */}
       <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }, style]}>
         <GlassButton
-          icon={
-            fanOpen ? (
-              <Icon ios="xmark" material="close" size={16} color={colors.onBoard} />
-            ) : (
-              <Icon ios="plus" material="add" size={16} color={colors.onBoard} />
-            )
-          }
+          ios={fanOpen ? 'xmark' : 'plus'}
+          material={fanOpen ? 'close' : 'add'}
           onPress={() => setFanOpen(!fanOpen)}
           accessibilityLabel={fanOpen ? 'Close' : 'New post'}
         />

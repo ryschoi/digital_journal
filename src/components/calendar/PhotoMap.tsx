@@ -46,6 +46,7 @@ import { dateOf } from './Scrubber';
 
 import { CIRCLE, Fan, NEW_POST_GAP, type FanOption } from '@/components/feed/AddFan';
 import { GlassButton } from '@/components/feed/Glass';
+import { PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { Icon } from '@/components/feed/Icon';
 import { CHIP_HEIGHT, THUMB } from '@/components/feed/SongChip';
 import type { SongInfo } from '@/posts/song';
@@ -127,6 +128,9 @@ const SHRUNK = 0.5;
 /** The song above a collection's focused photo has 4pt of padding at its left (as in the feed); pulled back by that, its cover lines up with the photo's left edge. */
 const TOPLINE_SHIFT = -4;
 const FADE_MS = 700;
+/** Reducing movement, going from one photo to the next dissolves: the photos fade out this fast, then back in this fast around the next one. */
+const SWITCH_OUT_MS = 220;
+const SWITCH_IN_MS = 500;
 
 /** Moving a map (see PostMap) from outside it. */
 export type PostMapHandle = {
@@ -654,6 +658,8 @@ type Camera = {
   stackShift: SharedValue<number>;
   /** The photo in focus, if one is (the tour's, or one tapped to show as its post); the others fade back around it. */
   spotlight: SharedValue<string | null>;
+  /** Whether movement is reduced: the photos only fade in and out, never grow or shrink as the one in focus changes. */
+  still: SharedValue<boolean>;
   /** On a collection's map, as it opens: how many photos have been built up so far, in order (a photo's `order` below it is in, fading and growing in as it passes). Huge once it's done. */
   built: SharedValue<number>;
   /** On a collection's map: the zoom with the whole cluster in view. At about that, no dates show. 0 elsewhere (never that far out). */
@@ -821,7 +827,7 @@ const MapPhoto = memo(function MapPhoto({
     const press = view.pressed.value === photo.key ? view.press.value : 1;
     // For a note's words: how much smaller than the caption's size (never bigger), as the map's so far out its space is narrow.
     const k = Math.min(1, (photo.width * scale) / NOTE_WIDTH);
-    return { x, y, s: scale * press * shrinkOf(fade.value), k };
+    return { x, y, s: scale * press * (view.still.value ? 1 : shrinkOf(fade.value)), k };
   });
   const style = useAnimatedStyle(() => ({
     opacity: showing(photo, view) * fade.value,
@@ -1437,7 +1443,6 @@ type ColorKey = Hue | 'all';
  * as the feed's + does (the wheel, for every photo, then each colour); tap one to show only photos with a lot of it.
  */
 function ColorFilters({ hue, onHue }: { hue: Hue | null; onHue: (hue: Hue | null) => void }) {
-  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [open, setOpen] = useState(false);
   // The fan spins with a sideways swipe, so the pages stay put while it's open.
@@ -1462,14 +1467,14 @@ function ColorFilters({ hue, onHue }: { hue: Hue | null; onHue: (hue: Hue | null
       {/* Above the fan, so it can close it again. */}
       <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }}>
         {open ? (
-          <GlassButton icon={<Icon ios="xmark" material="close" size={16} color={colors.onBoard} />} onPress={() => setOpen(false)} accessibilityLabel="Close" />
+          <GlassButton ios="xmark" material="close" onPress={() => setOpen(false)} accessibilityLabel="Close" />
         ) : (
           <Pressable
             onPress={() => setOpen(true)}
             accessibilityRole="button"
             accessibilityLabel={chosen ? `Colour: ${chosen.label}. Choose another` : 'Show photos by colour'}
-            hitSlop={8}
-            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+            hitSlop={TEXT_HIT_SLOP}
+            style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
           >
             {chosen ? <Swatch look={chosen} size={COLOR_BUTTON} /> : <ColorWheel size={COLOR_BUTTON} />}
           </Pressable>
@@ -1566,7 +1571,7 @@ export function PostMap({
   onTouring?: (touring: boolean) => void;
   /** How fast the tour goes from photo to photo: 1 is as designed, 2 stays on each photo half as long, 0.5 twice as long. The glide between them takes the same time. */
   tourSpeed?: number;
-  /** Tours (and steps) through the photos in the order they sit along the cluster's spiral, so each next one is the one beside it, and glides straight there without pulling back on the way. */
+  /** Tours (and steps) through the photos in the order they sit along the cluster's spiral, so each next one is the one beside it, and the camera doesn't travel: the view switches to it in place. */
   reduceMovement?: boolean;
   /** Hears a photo's been tapped to show as its post, and that it's been left again. */
   onFocus?: (focused: boolean) => void;
@@ -1617,6 +1622,11 @@ export function PostMap({
   const beforeTap = useSharedValue<{ x: number; y: number; zoom: number; moved: boolean; on: string } | null>(null);
   // The same objects each render, so the photos handed them aren't drawn again for nothing.
   const others = useSharedValue(1);
+  // Whether movement's reduced, where the camera and the photos (on the UI thread) need it.
+  const still = useSharedValue(reduceMovement);
+  useEffect(() => {
+    still.set(reduceMovement);
+  }, [reduceMovement, still]);
   const lone = useSharedValue<string | null>(null);
   const pressed = useSharedValue<string | null>(null);
   const press = useSharedValue(1);
@@ -1627,6 +1637,8 @@ export function PostMap({
   // The tour (see PostMapHandle): whether it's going, and the photo it's at.
   const touring = useSharedValue(false);
   const tourKey = useSharedValue<string | null>(null);
+  // When the camera's last glide (to the photo in focus) gets there, by the clock: its song waits for that (see tellFocusPost).
+  const glideEnds = useSharedValue(0);
   // Only a collection's map fades back the photos around the one in focus.
   const stepwise = stepThrough;
   // Whether the map's been dragged since a photo was last brought into focus: the others show fully again then, until another
@@ -1638,8 +1650,8 @@ export function PostMap({
   const fit = useSharedValue(0);
   const built = useSharedValue(round ? 0 : BUILT);
   const view = useMemo(
-    () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight, fit, built }),
-    [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight, fit, built],
+    () => ({ x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight, still, fit, built }),
+    [x, y, zoom, grow, others, lone, pressed, press, stacked, stackShift, spotlight, still, fit, built],
   );
 
   // The photos on screen zoomed in at least as far as a tap takes them, which show as their posts do in the feed. They only
@@ -1936,8 +1948,25 @@ export function PostMap({
   // pulls back on the way (never past the whole cluster) and the longer it takes, so a long jump rises up, crosses over and
   // comes back down, rather than sweeping everything past close up. Then, if `linger`, eases on in that much further over
   // that long. Hands back how long the glide takes.
-  const flyTo = (p: Geo, to: number, ms: number, linger?: { by: number; ms: number }, pullBack = true) => {
+  const flyTo = (p: Geo, to: number, ms: number, linger?: { by: number; ms: number }, pullBack = true, cut = false) => {
     'worklet';
+    // Reducing movement, the camera doesn't travel and doesn't change its zoom from photo to photo: once it's in close (it goes
+    // there, once, from the whole map) it stays at that zoom, and the photo in focus switches in place, the view just shifting to centre it.
+    if (cut) {
+      const z = zoom.value > fitAcross * 1.05 ? zoom.value : to;
+      cancelAnimation(x);
+      cancelAnimation(y);
+      cancelAnimation(zoom);
+      // The photos fade out, the view moves while none shows, and they fade back in around the next one: a dissolve, not a move.
+      const away = { duration: SWITCH_OUT_MS, easing: Easing.out(Easing.quad) };
+      lone.set(null);
+      cancelAnimation(others);
+      others.set(withSequence(withTiming(0, away), withTiming(1, { duration: SWITCH_IN_MS, easing: Easing.inOut(Easing.quad) })));
+      x.set(withDelay(SWITCH_OUT_MS, withTiming(clampX(-p.x, z), { duration: 0 })));
+      y.set(withDelay(SWITCH_OUT_MS, withTiming(clampY(-p.y, z), { duration: 0 })));
+      zoom.set(withDelay(SWITCH_OUT_MS, withTiming(z, { duration: 0 })));
+      return SWITCH_IN_MS;
+    }
     const tx = clampX(-p.x, to);
     const ty = clampY(-p.y, to);
     const from = zoom.value;
@@ -1945,6 +1974,7 @@ export function PostMap({
     // How many screen widths away it is, at the closer of the two zooms, past where a jump starts to pull back.
     const far = Math.max(0, (Math.hypot(tx - x.value, ty - y.value) * near) / (middle.x * 2) - FLY_FROM);
     const duration = ms * (pullBack ? 1 + Math.min(FLY_SLOWER_MAX, FLY_SLOWER * far) : 1);
+    glideEnds.set(Date.now() + duration);
     const low = pullBack ? Math.max(fitAcross, near / (1 + FLY_DIP * far)) : near;
     const glide = { duration, easing: Easing.inOut(Easing.cubic) };
     x.set(withTiming(tx, glide));
@@ -1976,12 +2006,13 @@ export function PostMap({
       settleTour();
       return endTour();
     }
-    tourKey.set(p.key);
     // A note is read in full on the map, so its words give the time, as a photo's caption does.
     const words = p.look.kind === 'note' ? p.look.text : (p.note ?? '');
     const stay = (TOUR_LOOK_MS + Math.min(TOUR_READ_MAX_MS, words.trim().length * TOUR_READ_MS_PER_CHAR)) / speed;
-    // Eases on in a little while it stays, except a note, which doesn't grow while it's read.
-    const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, p.look.kind === 'note' || reduce ? undefined : { by: TOUR_LINGER, ms: stay }, !reduce);
+    // Eases on in a little while it stays, except a note, which doesn't grow while it's read. The glide's set going before
+    // the photo's marked as the one the tour's at, so its song knows how long to wait for it (see tellFocusPost).
+    const glide = flyTo(geoOf(p), focusZoom(geoOf(p)), TOUR_GLIDE_MS, p.look.kind === 'note' || reduce ? undefined : { by: TOUR_LINGER, ms: stay }, !reduce, reduce);
+    tourKey.set(p.key);
     void Haptics.selectionAsync();
     tour.current.timer = setTimeout(() => visit(i + 1), glide + stay);
   };
@@ -2023,9 +2054,12 @@ export function PostMap({
       cancelAnimation(x);
       cancelAnimation(y);
       cancelAnimation(zoom);
+      const from = at >= 0 && at < tourOrder.length - 1 ? at : 0;
+      // Where it starts, before it's touring, so the photo in focus never reads as the one the last tour stopped at meanwhile.
+      tourKey.set(tourOrder[from].key);
       touring.set(true);
       heardTouring.current?.(true);
-      visit(at >= 0 && at < tourOrder.length - 1 ? at : 0);
+      visit(from);
     },
     pause: () => {
       if (!touring.value) return;
@@ -2050,14 +2084,26 @@ export function PostMap({
   });
   // The photo in focus, for its song to show above it (a collection's map, where a tap opens the feed instead).
   const [focusKey, setFocusKey] = useState<string | null>(null);
-  const tellFocusPost = (key: string | null) => {
+  // The photo in focus as far as its song goes: the same, once the camera's got to it. A tap or the tour marks a photo as in
+  // focus as the camera sets off for it, but its song (see usePreview) waits until it's there, so the song that comes in is
+  // always the one of the photo on screen, not the next one's while the last is still showing. Nothing in focus is told at once.
+  const [heardKey, setHeardKey] = useState<string | null>(null);
+  const songWait = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(songWait.current), []);
+  const tellFocusPost = (key: string | null, wait: number) => {
     setFocusKey(key);
-    heardFocusPost.current?.(key === null ? null : (placedRef.current.find((p) => p.key === key)?.postId ?? null), key);
+    clearTimeout(songWait.current);
+    const hear = () => {
+      setHeardKey(key);
+      heardFocusPost.current?.(key === null ? null : (placedRef.current.find((p) => p.key === key)?.postId ?? null), key);
+    };
+    if (key === null || wait <= 0) hear();
+    else songWait.current = setTimeout(hear, wait);
   };
   useAnimatedReaction(
     () => (touring.value ? tourKey.value : (beforeTap.value?.on ?? null)),
     (now, before) => {
-      if (now !== before) runOnJS(tellFocusPost)(now);
+      if (now !== before) runOnJS(tellFocusPost)(now, glideEnds.value - Date.now());
     },
   );
 
@@ -2347,7 +2393,7 @@ export function PostMap({
     cancelAnimation(x);
     cancelAnimation(y);
     cancelAnimation(zoom);
-    flyTo(p, to, FOCUS_GLIDE_MS);
+    flyTo(p, to, FOCUS_GLIDE_MS, undefined, true, still.value);
   };
 
   // The photo under a finger, as it's drawn: the ones faded back around the one in focus are smaller than their space, so only
@@ -2359,7 +2405,7 @@ export function PostMap({
     let bestScore = Infinity;
     for (const p of onMapGeo) {
       const d = drawn(p, view, middle, reach);
-      const shrink = focus !== null && p.key !== focus ? shrinkOf(FADED) : 1;
+      const shrink = focus !== null && p.key !== focus && !still.value ? shrinkOf(FADED) : 1;
       if (Math.abs(px - d.x) > (p.width * d.scale * shrink) / 2 || Math.abs(py - d.y) > (p.height * d.scale * shrink) / 2) continue;
       const score = p.key === focus ? -1 : Math.hypot(px - d.x, py - d.y);
       if (score < bestScore) {
@@ -2399,8 +2445,16 @@ export function PostMap({
       // (oldest to newest) and the left third back to the last, round from the newest to the oldest and back, so a tap always
       // goes somewhere.
       if (stepwise) {
-        // Touring, a tap just moves the tour on: a photo tapped is where it goes on from, and off the photos it goes a photo
-        // forward, as if it had got there sooner.
+        // Touring, the photo the tour is on, tapped, stops the tour there and opens in the feed, as it would once in focus.
+        if (touring.value && hit && hit.key === tourKey.value && (opens.has(hit.key) || plainOpens.has(hit.key))) {
+          settleTour();
+          runOnJS(endTour)();
+          if (opens.has(hit.key)) openInFeed(hit);
+          else runOnJS(openPlain)(hit.postId);
+          return;
+        }
+        // Otherwise touring, a tap just moves the tour on: a photo tapped is where it goes on from, and off the photos it goes a
+        // photo forward, as if it had got there sooner.
         if (touring.value) {
           const n = tourGeo.length;
           const at = tourGeo.findIndex((g) => g.key === tourKey.value);
@@ -2651,7 +2705,7 @@ export function PostMap({
           ? onMap.map((p) => {
               const post = stepThrough && p.key === focusKey && opens.has(p.key) ? byId.get(p.postId) : undefined;
               return post?.kind === 'photo' && (post.song || post.location) ? (
-                <FocusedPost key={p.key} photo={p} post={post} view={view} middle={middle} reach={reach} height={size.height} preview={preview} only="topline" />
+                <FocusedPost key={p.key} photo={p} post={post} view={view} middle={middle} reach={reach} height={size.height} preview={p.key === heardKey ? preview : null} only="topline" />
               ) : null;
             })
           : null}

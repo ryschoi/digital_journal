@@ -40,6 +40,8 @@ export type LinerNotesProps = {
   posts: Post[];
   /** The song whose preview is playing, shown (with sound bars) where the counts are while the sheet's down. */
   playing?: SongInfo | null;
+  /** A song in the list tapped: it plays in the map's playback. */
+  onPlay: (song: SongInfo) => void;
   /** A song or note was held, to take it out of the collection. */
   onHold: (postId: string) => void;
   /** Whether it's on screen. Hidden, it hears `onDismiss` once it's gone, so whatever's next can show. */
@@ -68,7 +70,7 @@ export type LinerNotesHandle = {
  * to the top. The map above it still moves while it's up. Swipe down on the list (at its top) or drag the handle to bring it
  * back down, or tap the map, which calls `close` on `ref`, to put it away. Nothing shows if there are neither songs nor notes.
  */
-export function LinerNotes({ posts, playing, onHold, visible, onDismiss, onOpen, initial = 'closed', ref }: LinerNotesProps) {
+export function LinerNotes({ posts, playing, onPlay, onHold, visible, onDismiss, onOpen, initial = 'closed', ref }: LinerNotesProps) {
   const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
@@ -248,16 +250,16 @@ export function LinerNotes({ posts, playing, onHold, visible, onDismiss, onOpen,
                 bounces={false}
                 onScroll={(e) => scrollY.set(e.nativeEvent.contentOffset.y)}
                 scrollEventThrottle={16}
-                // Starts below where the blur begins to fade, so the first words are on the full blur. Halfway, the bottom of
-                // the list is off the bottom of the screen, so there's that much more room at its end to scroll it into view.
+                // Starts below the list's own top fade, so the first song isn't faded until it's scrolled. Halfway, the bottom
+                // of the list is off the bottom of the screen, so there's that much more room at its end to scroll it into view.
                 contentContainerStyle={{
-                  paddingTop: space[3],
+                  paddingTop: FADE_INTO,
                   paddingBottom: insets.bottom + space[6] + (detent === 'half' ? half : 0),
                 }}
                 showsVerticalScrollIndicator={false}
                 scrollEnabled={open}
               >
-                <Tracklist songs={songs} notes={notes} onHold={onHold} />
+                <Tracklist songs={songs} notes={notes} playing={playing} onPlay={onPlay} onHold={onHold} />
               </ScrollView>
               </FadeTop>
             </Animated.View>

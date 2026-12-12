@@ -5,6 +5,7 @@ import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, w
 
 import { isSpotifyConnected, SPOTIFY_ENABLED, spotifyPlayback } from '@/lib/spotify';
 import type { SongInfo } from '@/posts/song';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from './Icon';
@@ -94,7 +95,7 @@ export function Chip({
         borderRadius: 100,
         borderCurve: 'continuous',
         backgroundColor: colors.widgetFill,
-        opacity: pressed ? 0.6 : 1,
+        opacity: pressed ? PRESSED_OPACITY : 1,
       })}
     >
       {busy ? (

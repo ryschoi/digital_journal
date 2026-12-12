@@ -3,6 +3,7 @@ import { Modal, Pressable, View } from 'react-native';
 
 import { Button, Notice, Text } from '@/components/ui';
 import { SPOTIFY_ENABLED, spotifyNowPlaying } from '@/lib/spotify';
+import { TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 import { SONG_APPS, type SongInfo } from '@/posts/song';
 
@@ -44,7 +45,7 @@ export function SongSheet({
       <View style={{ flex: 1, backgroundColor: colors.bg, padding: space[5], gap: space[4] }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text variant="h2">{editing ? 'Edit song link' : 'Add a Song'}</Text>
-          <Pressable onPress={onClose} accessibilityRole="button" hitSlop={10}>
+          <Pressable onPress={onClose} accessibilityRole="button" hitSlop={TEXT_HIT_SLOP}>
             <Text variant="label" tone="accent">
               Cancel
             </Text>

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PAD } from '@/components/BoardHeader';
 import { setCollectionCover } from '@/posts/posts';
 import type { Collection, Post } from '@/posts/types';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
@@ -66,7 +67,7 @@ function Sheet({ collection, posts, onClose }: { collection: Collection; posts: 
                 accessibilityRole="radio"
                 accessibilityState={{ selected: on }}
                 accessibilityLabel={item.song ? 'Album cover' : 'Photo'}
-                style={({ pressed }) => ({ width: size, height: size, opacity: pressed ? 0.7 : 1 })}
+                style={({ pressed }) => ({ width: size, height: size, opacity: pressed ? PRESSED_OPACITY : 1 })}
               >
                 <Image source={{ uri: item.uri }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} />
                 {/* Dimmed with a tick when chosen, as in Photos. */}

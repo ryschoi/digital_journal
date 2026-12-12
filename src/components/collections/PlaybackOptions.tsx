@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { Pressable, Switch, Text as RNText, View } from 'react-native';
+import { Switch, Text as RNText, View } from 'react-native';
 
 import { Glass } from '../feed/Glass';
+import { Segmented } from '../feed/Segmented';
 import { useTheme } from '@/theme/useTheme';
 
 /** How fast the tour goes from photo to photo: its multiplier (1 is as designed). */
@@ -32,22 +33,7 @@ export function PlaybackOptions({
       <View style={{ padding: space[3], gap: space[3] }}>
         <View style={{ gap: space[2] }}>
           <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>Speed</RNText>
-          <View style={{ flexDirection: 'row', gap: 4, padding: 3, borderRadius: 12, borderCurve: 'continuous', backgroundColor: 'rgba(255,255,255,0.1)' }}>
-            {SPEEDS.map((s) => {
-              const on = s.value === speed;
-              return (
-                <Pressable
-                  key={s.label}
-                  onPress={() => onSpeed(s.value)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  style={{ flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 9, borderCurve: 'continuous', backgroundColor: on ? 'rgba(255,255,255,0.22)' : 'transparent' }}
-                >
-                  <RNText style={[type.widgetCaption, { color: colors.onBoard, opacity: on ? 1 : 0.7 }]}>{s.label}</RNText>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Segmented stretch options={SPEEDS.map((s) => ({ value: s.value, label: s.label }))} value={speed} onChange={onSpeed} />
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
           <RNText style={[type.widgetText, { color: colors.onBoard, flex: 1 }]}>Reduce Movement</RNText>

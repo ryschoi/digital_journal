@@ -1,32 +1,16 @@
 import { router } from 'expo-router';
-import * as Haptics from 'expo-haptics';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, Platform, Pressable, StyleSheet, Text as RNText, View } from 'react-native';
-import Animated, {
-  Extrapolation,
-  interpolate,
-  runOnJS,
-  scrollTo,
-  useAnimatedReaction,
-  useAnimatedRef,
-  useAnimatedScrollHandler,
-  useAnimatedStyle,
-  useDerivedValue,
-  useSharedValue,
-  type SharedValue,
-} from 'react-native-reanimated';
+import { memo, useMemo } from 'react';
+import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, Text as RNText, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { scheduleOnUI } from 'react-native-worklets';
 
 import { BOTTOM_SPACE, PAD, RADIUS } from '@/components/BoardHeader';
-import { ANGLE, AXIS, BEFORE, BEHIND, COVER, COVERS_LOWER, OUTLINE, SCRUB_LOWER, STEP, TURN, along } from '@/components/calendar/SongStack';
-import { SCRUB_ROOM, Scrubber, ScrubberShade } from '@/components/calendar/Scrubber';
 import { createCollection, deleteCollection, renameCollection } from '@/posts/posts';
 import type { Collection, Post } from '@/posts/types';
 import { forgetCollection, rememberCollection } from '@/posts/usePosts';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
-import { Icon } from '../feed/Icon';
+import { GlassButton } from '../feed/Glass';
 import { PostCover, postsIn } from './CollectionCover';
 import { useNamePrompt } from './useNamePrompt';
 
@@ -43,105 +27,64 @@ export function confirmDeleteCollection(name: string, onConfirm: () => void) {
   ]);
 }
 
-/** How far the floor shadow runs out in front of a cover, and how far it leans (degrees) toward the bottom left as it does. */
-const GROUND = 34;
-const GROUND_LEAN = 41;
+/** Room between covers, across and down. */
+const COVER_GAP = 16;
 
-const StackedCollection = memo(function StackedCollection({
+/** One collection: its cover, then its name and how many posts are in it. Tap to open; hold to rename or delete (yours only). */
+const CollectionTile = memo(function CollectionTile({
   collection,
   posts,
-  index,
-  scroll,
-  at,
-  front,
-  isFront,
-  onPress,
+  size,
   onLongPress,
 }: {
   collection: Collection;
   posts: Post[];
-  index: number;
-  scroll: SharedValue<number>;
-  /** Which collection is at the front, in collections (fractional mid-scroll). */
-  at: SharedValue<number>;
-  /** Where the front cover's top-left sits, in the stack's own space. */
-  front: { x: number; y: number };
-  isFront: boolean;
-  onPress: (index: number, id: string) => void;
-  onLongPress: (index: number) => void;
+  size: number;
+  onLongPress?: (c: Collection) => void;
 }) {
-  const { colors, shadow } = useTheme();
-  const style = useAnimatedStyle(() => {
-    // How many places back this one is: 0 at the front, negative once it's been scrolled past.
-    const p = index - at.value;
-    const d = along(p);
-    return {
-      position: 'absolute',
-      left: 0,
-      top: 0,
-      opacity: interpolate(p, [-BEFORE - 2, -BEFORE, BEHIND, BEHIND + 2], [0, 1, 1, 0], Extrapolation.CLAMP),
-      transform: [{ translateY: scroll.value + front.y + d * AXIS.y }, { translateX: front.x + d * AXIS.x }, { skewY: `${ANGLE}deg` }, { scaleX: TURN }],
-    };
-  });
+  const { colors, space, type } = useTheme();
+  const count = posts.length;
+  const items = `${count} ${count === 1 ? 'item' : 'items'}`;
   return (
-    <Animated.View style={[style, { boxShadow: shadow.high, borderRadius: RADIUS }]}>
-      {/* The ground it stands on: its shadow on the floor, running out in front of it toward the bottom left, darkest where it touches. */}
-      <View
-        pointerEvents="none"
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: COVER - 2,
-          width: COVER,
-          height: GROUND,
-          transformOrigin: 'top',
-          transform: [{ skewX: `${-GROUND_LEAN}deg` }],
-          backgroundImage: 'linear-gradient(to bottom, rgba(0,0,0,0.38), rgba(0,0,0,0.12) 45%, rgba(0,0,0,0))',
-        }}
-      />
-      <Pressable
-        onPress={() => onPress(index, collection.id)}
-        onLongPress={() => onLongPress(index)}
-        delayLongPress={350}
-        accessibilityRole="button"
-        accessibilityLabel={isFront ? `${collection.name}, ${posts.length} ${posts.length === 1 ? 'item' : 'items'}` : undefined}
-      >
-        <View style={{ width: COVER, height: COVER, borderRadius: RADIUS, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.board }}>
-          <PostCover posts={posts} size={COVER} cover={collection.cover} />
-          <View
-            pointerEvents="none"
-            style={[StyleSheet.absoluteFill, { borderRadius: RADIUS, borderCurve: 'continuous', borderWidth: OUTLINE, borderColor: colors.coverOutline }]}
-          />
-        </View>
-      </Pressable>
-    </Animated.View>
+    <Pressable
+      onPress={() => router.push({ pathname: '/collection/[id]', params: { id: collection.id } })}
+      onLongPress={onLongPress ? () => onLongPress(collection) : undefined}
+      delayLongPress={350}
+      accessibilityRole="button"
+      accessibilityLabel={`${collection.name}, ${items}`}
+      style={({ pressed }) => ({ width: size, gap: space[2], opacity: pressed ? PRESSED_OPACITY : 1 })}
+    >
+      <View style={{ width: size, height: size, borderRadius: RADIUS, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.board }}>
+        <PostCover posts={posts} size={size} cover={collection.cover} />
+      </View>
+      <View style={{ gap: 2 }}>
+        <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
+          {collection.name}
+        </RNText>
+        <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>{items}</RNText>
+      </View>
+    </Pressable>
   );
 });
 
 /**
- * Your collections, laid out like the Songs page: each cover stands whole in a row that runs from the bottom left to the
- * top right, the front one apart in the middle and the rest packed behind it. Scroll to bring the next one forward; tap the
- * front one to open it (or any other to bring it forward); hold the front one to rename or delete it. Yours and the premade
- * ones ("This past week") are in one row, last edited first; premade ones open the same but can't be changed (their count
- * says "Premade"). "New Collection" is in the top right.
+ * The Collections page. The premade ones ("This past week") sit on a shelf along the top, which scrolls sideways, the same size as yours; yours are
+ * below in two columns, last edited first. Tap one to open it; hold one of yours to rename or delete it (premade ones can't
+ * be changed). "+ New" is in the top right.
  */
 export function CollectionGrid({ collections, premade, posts }: { collections: Collection[]; premade: Collection[]; posts: Post[] }) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const { width } = useWindowDimensions();
   const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
   const { ask, prompt } = useNamePrompt();
-  // Yours and the premade ones together, last edited first. A premade one was last edited when a post in it last was
-  // (added or changed), since it fills itself; yours, when you last renamed it or added or took out a post.
-  const { all, inEach } = useMemo(() => {
-    const each = [...collections, ...premade].map((c) => {
-      const inIt = postsIn(c, byId);
-      const edited = c.smart ? Math.max(0, ...inIt.map((p) => p.updatedAt)) : c.updatedAt;
-      return { c, inIt, edited };
-    });
-    each.sort((a, b) => b.edited - a.edited);
-    return { all: each.map((e) => e.c), inEach: each.map((e) => e.inIt) };
-  }, [collections, premade, byId]);
+  // Premade ones in their own order (past week, past month, ...); yours last edited first (renamed, or a post added or taken out).
+  const shelf = useMemo(() => premade.map((c) => ({ c, inIt: postsIn(c, byId) })), [premade, byId]);
+  const yours = useMemo(
+    () => [...collections].sort((a, b) => b.updatedAt - a.updatedAt).map((c) => ({ c, inIt: postsIn(c, byId) })),
+    [collections, byId],
+  );
+  const tile = (width - PAD * 2 - COVER_GAP) / 2;
 
   const open = (id: string) => router.push({ pathname: '/collection/[id]', params: { id } });
   // Once it's made, it opens, ready for posts to be added to it. It's put in the shared journal first, so its screen finds
@@ -174,155 +117,44 @@ export function CollectionGrid({ collections, premade, posts }: { collections: C
     ]);
   };
 
-  const ref = useAnimatedRef<Animated.ScrollView>();
-  // It opens scrolled to the bottom, so dragging down (the way the covers move) brings later ones forward.
-  const end = Math.max(all.length - 1, 0) * STEP;
-  const scroll = useSharedValue(end);
-  const onScroll = useAnimatedScrollHandler((e) => {
-    scroll.set(e.contentOffset.y);
-  });
-  const at = useDerivedValue(() => (end - scroll.value) / STEP);
-
-  const [frontIndex, setFrontIndex] = useState(0);
-  const frontChanged = (i: number) => {
-    setFrontIndex(i);
-    void Haptics.selectionAsync();
-  };
-  useAnimatedReaction(
-    () => Math.min(Math.max(Math.round(at.value), 0), Math.max(all.length - 1, 0)),
-    (i, prev) => {
-      if (prev !== null && i !== prev) runOnJS(frontChanged)(i);
-    },
-  );
-
-  // Read through refs so the cover handlers never change, and swiping doesn't re-render every cover.
-  const frontRef = useRef(frontIndex);
-  const endRef = useRef(end);
-  const allRef = useRef(all);
-  const manageRef = useRef(manage);
-  useEffect(() => {
-    frontRef.current = frontIndex;
-    endRef.current = end;
-    allRef.current = all;
-    manageRef.current = manage;
-  });
-  const onCoverPress = useCallback(
-    (index: number, id: string) => {
-      if (index === frontRef.current) {
-        router.push({ pathname: '/collection/[id]', params: { id } });
-        return;
-      }
-      const to = endRef.current - index * STEP;
-      scheduleOnUI(() => {
-        'worklet';
-        scrollTo(ref, 0, to, true);
-      });
-    },
-    [ref],
-  );
-  const onCoverHold = useCallback((index: number) => {
-    const c = allRef.current[index];
-    if (index === frontRef.current && c && !c.smart) manageRef.current(c);
-  }, []);
-
-  // The scroll bar along the bottom, from the last collection (left) to the first (right).
-  const alongBar = useDerivedValue(() => (all.length > 1 ? 1 - Math.min(1, Math.max(0, at.value / (all.length - 1))) : 1));
-  const scrubTo = (a: number) => {
-    'worklet';
-    scrollTo(ref, 0, end - (1 - a) * end, false);
-  };
-  const settle = () => {
-    'worklet';
-    scrollTo(ref, 0, end - Math.round(at.value) * STEP, true);
-  };
-  const scrubHidden = useDerivedValue(() => false);
-
-  const front = useMemo(() => (size ? { x: size.width / 2 - COVER / 2, y: size.height * 0.55 - COVER / 2 + COVERS_LOWER } : { x: 0, y: 0 }), [size]);
-  const below = insets.bottom + BOTTOM_SPACE + (all.length > 1 ? SCRUB_ROOM + SCRUB_LOWER : 0);
-  const current = all[Math.min(frontIndex, all.length - 1)];
-  const count = current ? inEach[Math.min(frontIndex, all.length - 1)].length : 0;
+  const heading = [type.sheetTitle, { color: colors.onBoard, paddingHorizontal: PAD }];
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ flex: 1, marginBottom: below }} onLayout={(e) => setSize(e.nativeEvent.layout)}>
-        {size && all.length > 0 ? (
-          <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: -below }}>
-            <Animated.ScrollView
-              ref={ref}
-              contentOffset={{ x: 0, y: end }}
-              // When collections are added or removed, go back to the bottom.
-              onContentSizeChange={() => ref.current?.scrollTo({ x: 0, y: end, animated: false })}
-              onScroll={onScroll}
-              scrollEventThrottle={16}
-              showsVerticalScrollIndicator={false}
-              snapToInterval={STEP}
-              decelerationRate="fast"
-              contentContainerStyle={{ height: size.height + below + (all.length - 1) * STEP }}
-            >
-              {/* Last first, so earlier covers are drawn over the ones behind them; only those near the front are drawn. */}
-              {all
-                .map((collection, index) => ({ collection, index }))
-                .filter(({ index }) => index >= frontIndex - BEFORE - 3 && index <= frontIndex + BEHIND + 3)
-                .reverse()
-                .map(({ collection, index }) => (
-                  <StackedCollection
-                    key={collection.id}
-                    collection={collection}
-                    posts={inEach[index]}
-                    index={index}
-                    scroll={scroll}
-                    at={at}
-                    front={front}
-                    isFront={index === frontIndex}
-                    onPress={onCoverPress}
-                    onLongPress={onCoverHold}
-                  />
-                ))}
-            </Animated.ScrollView>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingTop: space[2], paddingBottom: insets.bottom + BOTTOM_SPACE + space[5], gap: space[5] }}
+      >
+        <View style={{ paddingHorizontal: PAD, flexDirection: 'row', justifyContent: 'flex-end' }}>
+          <GlassButton ios="plus" material="add" label="New" accessibilityLabel="New collection" onPress={newCollection} />
+        </View>
+
+        {shelf.length > 0 ? (
+          <View style={{ gap: space[3] }}>
+            <RNText style={heading}>Premade</RNText>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: COVER_GAP }}>
+              {shelf.map(({ c, inIt }) => (
+                <CollectionTile key={c.id} collection={c} posts={inIt} size={tile} />
+              ))}
+            </ScrollView>
           </View>
         ) : null}
 
-        {all.length === 0 ? (
-          <RNText style={[type.widgetCaption, { color: colors.onBoardMuted, position: 'absolute', left: PAD, right: PAD, top: '50%', textAlign: 'center' }]}>
-            No collections yet.
-          </RNText>
-        ) : null}
-
-        {/* The front collection's name and size, in the empty corner above the stack. */}
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[2], flexDirection: 'row', justifyContent: 'space-between', gap: space[4] }}>
-          <View style={{ flex: 1, gap: 2 }}>
-            {current ? (
-              <>
-                <RNText numberOfLines={2} style={[type.widgetText, { color: colors.onBoard }]}>
-                  {current.name}
-                </RNText>
-                <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
-                  {current.smart ? 'Premade · ' : ''}
-                  {count} {count === 1 ? 'item' : 'items'}
-                </RNText>
-              </>
-            ) : null}
-          </View>
-          <Pressable
-            onPress={newCollection}
-            accessibilityRole="button"
-            accessibilityLabel="New collection"
-            hitSlop={8}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[1], opacity: pressed ? 0.7 : 1 })}
-          >
-            <Icon ios="plus" material="add" size={16} color={colors.onBoardMuted} />
-            <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>New Collection</RNText>
-          </Pressable>
+        <View style={{ gap: space[3] }}>
+          {shelf.length > 0 ? <RNText style={heading}>Yours</RNText> : null}
+          {yours.length > 0 ? (
+            <View style={{ paddingHorizontal: PAD, flexDirection: 'row', flexWrap: 'wrap', columnGap: COVER_GAP, rowGap: space[5] }}>
+              {yours.map(({ c, inIt }) => (
+                <CollectionTile key={c.id} collection={c} posts={inIt} size={tile} onLongPress={manage} />
+              ))}
+            </View>
+          ) : (
+            <RNText style={[type.widgetCaption, { color: colors.onBoardMuted, paddingHorizontal: PAD, paddingTop: space[4], textAlign: 'center' }]}>
+              No collections yet.
+            </RNText>
+          )}
         </View>
-      </View>
-
-      {/* Around the scroll bar, from its label down, no covers show. */}
-      {size && all.length > 1 ? <ScrubberShade bottom={insets.bottom + BOTTOM_SPACE - SCRUB_LOWER} /> : null}
-      {size && all.length > 1 ? (
-        <View style={{ position: 'absolute', left: PAD, right: PAD, bottom: insets.bottom + BOTTOM_SPACE - SCRUB_LOWER }}>
-          <Scrubber along={alongBar} scrubTo={scrubTo} label={current?.name ?? ''} width={size.width - PAD * 2} hidden={scrubHidden} onFinalize={settle} />
-        </View>
-      ) : null}
+      </ScrollView>
       {prompt}
     </View>
   );

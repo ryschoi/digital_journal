@@ -117,7 +117,7 @@ function Cell({ post, width }: { post: Post; width: number }) {
   // Its height is set, so where everything is stays what was worked out; its words are cut off after as many lines as it has room for.
   return (
     <View style={{ width, height: noteHeight(post), overflow: 'hidden' }}>
-      <RNText numberOfLines={NOTE_LINES} style={[type.postCaption, { fontSize: 15, lineHeight: NOTE_LINE_HEIGHT, color: colors.onBoard }]}>
+      <RNText numberOfLines={NOTE_LINES} style={[type.subhead, { lineHeight: NOTE_LINE_HEIGHT, color: colors.onBoard }]}>
         {textOf(post).trim()}
       </RNText>
     </View>
@@ -129,7 +129,7 @@ const DaySection = memo(function DaySection({ section, cell, wide }: { section: 
   const { colors, type } = useTheme();
   return (
     <View style={{ height: section.height, paddingLeft: LEFT }}>
-      <RNText style={[type.widgetCaption, { fontSize: 15, lineHeight: DATE_HEIGHT, height: DATE_HEIGHT, color: colors.onBoardMuted }]}>{dateOf(section.day.posts[0].createdAt)}</RNText>
+      <RNText style={[type.subhead, { lineHeight: DATE_HEIGHT, height: DATE_HEIGHT, color: colors.onBoardMuted }]}>{dateOf(section.day.posts[0].createdAt)}</RNText>
       {section.rows.map((row, i) => (
         row.chips ? (
           <ScrollView key={i} horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginTop: i === 0 ? DATE_GAP : ROW_GAP, height: row.height }} contentContainerStyle={{ gap: CHIP_GAP, paddingRight: LEFT }}>

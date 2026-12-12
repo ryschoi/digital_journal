@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { READABLE, TopBlur } from './TopBlur';
+import { PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 
 /** Side margins, matching the iOS Home Screen's. */
 export const PAD = 28;
@@ -91,12 +92,12 @@ export function BoardHeader({
                 onPress={onTitlePress}
                 onLayout={(e) => setTitleWidth(e.nativeEvent.layout.width)}
                 accessibilityRole="button"
-                hitSlop={8}
+                hitSlop={TEXT_HIT_SLOP}
                 style={({ pressed }) => ({
                   flexDirection: 'row',
                   gap: 4,
                   alignItems: 'center',
-                  opacity: pressed ? 0.6 : 1,
+                  opacity: pressed ? PRESSED_OPACITY : 1,
                   maxWidth: row > 0 ? to - from : undefined,
                   transform: [{ translateX: shift }],
                 })}

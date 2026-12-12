@@ -4,7 +4,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 
 import { useTheme } from '@/theme/useTheme';
 
-import { CircleButton } from '../feed/CircleButton';
+import { GlassButton } from '../feed/Glass';
 import { NATIVE_OPTIONS, OptionsPopover } from './OptionsPopover';
 
 /**
@@ -63,28 +63,25 @@ export const PlaybackButtons = memo(function PlaybackButtons({
           reduceMovement={reduceMovement}
           onReduceMovement={onReduceMovement}
         >
-          <CircleButton
-            systemImage="slider.horizontal.3"
-            materialIcon="tune"
-            label={options ? 'Hide playback options' : 'Playback options'}
-            small
+          <GlassButton
+            ios="slider.horizontal.3"
+            material="tune"
+            accessibilityLabel={options ? 'Hide playback options' : 'Playback options'}
             onPress={() => setOptions((o) => !o)}
           />
         </OptionsPopover>
         {showMute ? (
-          <CircleButton
-            systemImage={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
-            materialIcon={muted ? 'volume_off' : 'volume_up'}
-            label={muted ? 'Unmute' : 'Mute'}
-            small
+          <GlassButton
+            ios={muted ? 'speaker.slash.fill' : 'speaker.wave.2.fill'}
+            material={muted ? 'volume_off' : 'volume_up'}
+            accessibilityLabel={muted ? 'Unmute' : 'Mute'}
             onPress={onToggleMute}
           />
         ) : null}
-        <CircleButton
-          systemImage={touring ? 'pause.fill' : 'play.fill'}
-          materialIcon={touring ? 'pause' : 'play_arrow'}
-          label={touring ? 'Pause' : 'Play'}
-          uniform
+        <GlassButton
+          ios={touring ? 'pause.fill' : 'play.fill'}
+          material={touring ? 'pause' : 'play_arrow'}
+          accessibilityLabel={touring ? 'Pause' : 'Play'}
           onPress={onTogglePlay}
         />
       </Animated.View>

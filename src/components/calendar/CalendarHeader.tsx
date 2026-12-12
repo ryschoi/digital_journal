@@ -6,8 +6,10 @@ import { BoardHeader, useHeaderHeight } from '@/components/BoardHeader';
 import { READABLE, TopBlur } from '@/components/TopBlur';
 import { PagerContext, PageSwipe } from '@/components/home/pager';
 import { SettingsButton } from '@/components/calendar/SettingsButton';
+import { GlassButton } from '@/components/feed/Glass';
 import { Icon } from '@/components/feed/Icon';
 import type { PhotosView } from '@/components/feed/MapFeed';
+import { ICON_SIZE, PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 /** The Posts page, the first. */
@@ -63,8 +65,8 @@ export function CalendarHeader({
                   accessibilityRole="tab"
                   accessibilityLabel={t.label}
                   accessibilityState={{ selected: i === page }}
-                  hitSlop={8}
-                  style={({ pressed }) => ({ flexDirection: 'row', gap: 4, opacity: pressed ? 0.6 : 1 })}
+                  hitSlop={TEXT_HIT_SLOP}
+                  style={({ pressed }) => ({ flexDirection: 'row', gap: 4, opacity: pressed ? PRESSED_OPACITY : 1 })}
                 >
                   {t.title(i === page ? colors.onBoard : colors.onBoardMuted)}
                 </Pressable>
@@ -87,7 +89,7 @@ export function CalendarHeader({
 
 /**
  * Switches posts between the views they show in (see MapFeed; the map and the feed unless `views` says otherwise), one after
- * the other: its icon is the next one's, with no circle behind it, and turns in on each switch, but not as the button appears.
+ * the other: its icon is the next one's, in a glass circle like the header's other buttons, and turns in on each switch, but not as the button appears.
  */
 export function ViewToggle({
   view,
@@ -102,24 +104,21 @@ export function ViewToggle({
   const { colors } = useTheme();
   return (
     <LayoutAnimationConfig skipEntering>
-      <Pressable
+      <GlassButton
         onPress={() => onView(next)}
-        accessibilityRole="button"
         accessibilityLabel={next === 'feed' ? 'Show as a feed' : next === 'grid' ? 'Show as a grid' : 'Show on the map'}
-        hitSlop={12}
-        style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         {/* Keyed, so each switch turns the new icon in. */}
         <Animated.View key={view} entering={ICON_IN}>
           {next === 'feed' ? (
-            <Icon ios="rectangle.grid.1x2" material="view_agenda" size={20} color={colors.onBoard} />
+            <Icon ios="list.bullet" material="list" size={ICON_SIZE.regular} color={colors.onBoard} />
           ) : next === 'grid' ? (
-            <Icon ios="square.grid.3x3" material="grid_view" size={20} color={colors.onBoard} />
+            <Icon ios="square.grid.3x3" material="grid_view" size={ICON_SIZE.regular} color={colors.onBoard} />
           ) : (
-            <Icon ios="photo.on.rectangle.angled" material="dashboard" size={20} color={colors.onBoard} />
+            <Icon ios="photo.on.rectangle.angled" material="dashboard" size={ICON_SIZE.regular} color={colors.onBoard} />
           )}
         </Animated.View>
-      </Pressable>
+      </GlassButton>
     </LayoutAnimationConfig>
   );
 }

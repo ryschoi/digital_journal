@@ -1,4 +1,3 @@
-import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Image } from 'expo-image';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import {
@@ -6,7 +5,6 @@ import {
   Keyboard,
   LayoutAnimation,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   TextInput,
@@ -23,10 +21,10 @@ import { MAX_PHOTOS, pickPhotos } from '@/posts/photo';
 import type { SongInfo } from '@/posts/song';
 import { Text } from '@/components/ui';
 import { textOf, type Photo, type PostContent, type SongSize } from '@/posts/types';
+import { BUTTON_SIZE, PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
-import { Glass, GlassButton } from './Glass';
-import { Icon } from './Icon';
+import { GlassButton } from './Glass';
 import { DateField } from './DateField';
 import { PhotoSongField } from './PhotoSongField';
 import { photoUri, Photos, photosHeight, PostMedia, type ShowPage } from './PostView';
@@ -88,9 +86,6 @@ function withTyped(
 
 /** The size of each photo in a batch's strip. */
 const THUMB = 52;
-/** The add button on another post's tile. */
-const ADD_SIZE = 26;
-const liquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 /**
  * How the photos of a stack lie, front first: a little turn and shift each, like a pile on a table. Three piles, by post, so a
  * row of stacks doesn't look stamped out.
@@ -223,26 +218,12 @@ function StackLayer({
   );
 }
 
-/** On another post's tile in a batch's strip: adds that post's photos to the open one. A small plus in Liquid Glass (frosted blur before iOS 26), on the tile's bottom-right corner. */
+/** On another post's tile in a batch's strip: adds that post's photos to the open one. A small glass +, on the tile's bottom-right corner. */
 function AddBadge({ onPress, label }: { onPress: () => void; label: string }) {
-  const { colors } = useTheme();
-  const shape = { width: ADD_SIZE, height: ADD_SIZE, borderRadius: ADD_SIZE / 2, alignItems: 'center', justifyContent: 'center' } as const;
-  const plus = <Icon ios="plus" material="add" size={12} color={colors.onBoard} />;
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => ({ position: 'absolute', right: -6, bottom: -6, opacity: pressed ? 0.6 : 1 })}
-    >
-      {liquidGlass ? (
-        <GlassView colorScheme="dark" glassEffectStyle="regular" style={shape}>
-          {plus}
-        </GlassView>
-      ) : (
-        <Glass style={shape}>{plus}</Glass>
-      )}
-    </Pressable>
+    <View style={{ position: 'absolute', right: -6, bottom: -6 }}>
+      <GlassButton ios="plus" material="add" size="small" onPress={onPress} accessibilityLabel={label} />
+    </View>
   );
 }
 
@@ -254,7 +235,7 @@ function AddBadge({ onPress, label }: { onPress: () => void; label: string }) {
  * cancelling drops them all.
  */
 function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (drafts: Draft[]) => void; onClose: () => void }) {
-  const { colors } = useTheme();
+  const { colors, type } = useTheme();
   const { width } = useWindowDimensions();
   const nextKey = useRef(drafts.length);
   const [posts, setPosts] = useState<BatchPost[]>(() => drafts.map((draft, key) => ({ key, draft })));
@@ -403,7 +384,7 @@ function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (dra
                           backgroundColor: colors.board,
                         }}
                       >
-                        <Text variant="label" style={{ color: colors.onBoard, fontSize: 11, lineHeight: 14 }}>
+                        <Text style={[type.caption2, { color: colors.onBoard }]}>
                           {photos.length}
                         </Text>
                       </View>
@@ -534,15 +515,8 @@ function Sheet({
     <View style={{ marginTop: space[3], gap: space[2] }}>
       <DateField value={shownDate} onChange={setDate} />
       {shortcut ? (
-        <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'flex-start', paddingHorizontal: 20 }}>
-          <Text
-            variant="label"
-            style={{
-              color: colors.onBoardSelected,
-              fontSize: 16,
-              lineHeight: 22,
-            }}
-          >
+        <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={TEXT_HIT_SLOP} style={({ pressed }) => ({ alignSelf: 'flex-start', paddingHorizontal: 20, opacity: pressed ? PRESSED_OPACITY : 1 })}>
+          <Text style={[type.sheetBody, { color: colors.onBoardSelected }]}>
             {shortcut.label}
           </Text>
         </Pressable>
@@ -630,7 +604,9 @@ function Sheet({
                   ? (i) => (
                       <View style={{ position: 'absolute', top: 8, right: 8 }}>
                         <GlassButton
-                          icon={<Icon ios="xmark" material="close" size={14} color={colors.onBoard} />}
+                          ios="xmark"
+                          material="close"
+                          size="small"
                           onPress={() => (onSplitOff ? askWhatToDo(i) : setPhotos(photos.filter((_, j) => j !== i)))}
                           accessibilityLabel={`Remove photo ${i + 1}`}
                         />
@@ -644,11 +620,12 @@ function Sheet({
               style={{
                 position: 'absolute',
                 right: 8,
-                top: photosHeight(photos, previewWidth) - 36 - 8,
+                top: photosHeight(photos, previewWidth) - BUTTON_SIZE.regular - 8,
               }}
             >
               <GlassButton
-                icon={<Icon ios="plus" material="add" size={16} color={colors.onBoard} />}
+                ios="plus"
+                material="add"
                 onPress={() => void addPhotos()}
                 accessibilityLabel="Add photos"
               />

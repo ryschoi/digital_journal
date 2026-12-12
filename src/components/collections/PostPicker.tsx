@@ -11,6 +11,7 @@ import { dayKey, parseDayKey } from '@/posts/days';
 import { setCollectionPosts } from '@/posts/posts';
 import type { SongInfo } from '@/posts/song';
 import { textOf, type Collection, type Photo, type Post } from '@/posts/types';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
@@ -181,7 +182,7 @@ function FilterChip({ label, on, onPress }: { label: string; on: boolean; onPres
         borderRadius: 16,
         borderCurve: 'continuous',
         backgroundColor: on ? colors.onBoard : colors.widgetFill,
-        opacity: pressed ? 0.7 : 1,
+        opacity: pressed ? PRESSED_OPACITY : 1,
       })}
     >
       <RNText style={[type.widgetText, { color: on ? colors.board : colors.onBoard }]}>{label}</RNText>
@@ -245,7 +246,7 @@ function Card({ post, on, onPress, width }: { post: Post; on: boolean; onPress: 
       accessibilityRole="checkbox"
       accessibilityState={{ checked: on }}
       accessibilityLabel={`${kind}, ${when}, ${timeOf(post.createdAt)}`}
-      style={({ pressed }) => ({ gap: 6, opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => ({ gap: 6, opacity: pressed ? PRESSED_OPACITY : 1 })}
     >
       {post.kind === 'photo' && post.song ? <SongLine song={post.song} /> : null}
       <View>

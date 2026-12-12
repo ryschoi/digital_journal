@@ -1,7 +1,8 @@
 import { useState, type ReactElement } from 'react';
-import { Alert, Modal, Platform, Pressable, Text as RNText, TextInput, View, type TextStyle } from 'react-native';
+import { Alert, Modal, Platform, Text as RNText, TextInput, View, type TextStyle } from 'react-native';
 
 import { RADIUS } from '@/components/BoardHeader';
+import { GlassButton } from '@/components/feed/Glass';
 import { useTheme } from '@/theme/useTheme';
 
 const noOutline: TextStyle = { outlineWidth: 0 };
@@ -63,13 +64,9 @@ function NameBox({ ask, onClose }: { ask: Ask; onClose: () => void }) {
             placeholderTextColor={colors.onBoardMuted}
             style={[type.sheetBody, { color: colors.onBoard, padding: space[3], borderRadius: RADIUS / 2, backgroundColor: colors.widgetFill }, noOutline]}
           />
-          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space[5] }}>
-            <Pressable onPress={onClose} accessibilityRole="button" hitSlop={8}>
-              <RNText style={[type.sheetBody, { color: colors.onBoardMuted }]}>Cancel</RNText>
-            </Pressable>
-            <Pressable onPress={done} accessibilityRole="button" hitSlop={8} style={{ opacity: name.trim() ? 1 : 0.4 }}>
-              <RNText style={[type.sheetTitle, { color: colors.onBoard }]}>{ask.done}</RNText>
-            </Pressable>
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: space[3] }}>
+            <GlassButton label="Cancel" onPress={onClose} />
+            <GlassButton label={ask.done} onPress={done} disabled={!name.trim()} />
           </View>
         </View>
       </View>

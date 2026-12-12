@@ -4,11 +4,12 @@ import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text as RNTe
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/auth/AuthProvider';
-import { Icon } from '@/components/feed/Icon';
+import { GlassButton } from '@/components/feed/Glass';
 import { LOCAL_ONLY } from '@/lib/localMode';
 import { useJournal } from '@/posts/usePosts';
 import { syncEngine } from '@/sync/syncEngine';
 import { describeSyncStatus, useSyncStatus } from '@/sync/useSyncStatus';
+import { type } from '@/theme/typography';
 import { useTheme } from '@/theme/useTheme';
 
 function confirm(message: string, onConfirm: () => void) {
@@ -37,7 +38,7 @@ export default function Account() {
   const { email, signOut } = useAuth();
   const sync = useSyncStatus();
   const { posts, collections, loading, loadingMore } = useJournal();
-  const { colors } = useTheme();
+  const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
   const c = {
     page: colors.board,
@@ -72,15 +73,15 @@ export default function Account() {
         {/* Who's signed in. */}
         <View style={{ alignItems: 'center', marginBottom: 28 }}>
           <View style={{ width: 88, height: 88, borderRadius: 44, backgroundColor: c.avatar, alignItems: 'center', justifyContent: 'center' }}>
-            <RNText style={{ fontSize: 40, fontWeight: '500', color: colors.onBoard, includeFontPadding: false }}>{initial}</RNText>
+            <RNText style={[type.largeTitle, { color: colors.onBoard, includeFontPadding: false }]}>{initial}</RNText>
           </View>
-          <RNText style={{ marginTop: 14, fontSize: 15, lineHeight: 20, fontWeight: '500', color: c.label }}>
+          <RNText style={[type.subheadStrong, { marginTop: 14, color: c.label }]}>
             {loading || loadingMore ? ' ' : `${plural(posts.length, 'Post')}, ${plural(collections.length, 'Collection')}`}
           </RNText>
           {LOCAL_ONLY ? (
-            <RNText style={{ fontSize: 15, lineHeight: 20, color: c.label }}>Stored on this device only</RNText>
+            <RNText style={[type.subhead, { color: c.label }]}>Stored on this device only</RNText>
           ) : (
-            <RNText style={{ fontSize: 15, lineHeight: 20, color: c.label }}>{describeSyncStatus(sync)}</RNText>
+            <RNText style={[type.subhead, { color: c.label }]}>{describeSyncStatus(sync)}</RNText>
           )}
         </View>
 
@@ -113,42 +114,21 @@ export default function Account() {
         )}
       </ScrollView>
 
-      {/* Close, top right, as a round button. */}
-      <Pressable
-        onPress={() => router.dismiss()}
-        accessibilityRole="button"
-        accessibilityLabel="Close"
-        hitSlop={8}
-        style={({ pressed }) => ({
-          position: 'absolute',
-          top: 16,
-          right: 16,
-          width: 44,
-          height: 44,
-          borderRadius: 22,
-          backgroundColor: c.row,
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: pressed ? 0.6 : 1,
-          shadowColor: colors.board,
-          shadowOpacity: 0.12,
-          shadowRadius: 8,
-          shadowOffset: { width: 0, height: 2 },
-        })}
-      >
-        <Icon ios="xmark" material="close" size={17} color={c.label} />
-      </Pressable>
+      {/* Close, top right: the same glass ✕ as every sheet's. */}
+      <View style={{ position: 'absolute', top: space[4], right: space[4] }}>
+        <GlassButton ios="xmark" material="close" accessibilityLabel="Close" onPress={() => router.dismiss()} />
+      </View>
     </View>
   );
 }
 
 /** The small grey heading above a group. */
 function Heading({ children, color }: { children: string; color: ColorValue }) {
-  return <RNText style={{ fontSize: 17, lineHeight: 22, fontWeight: '600', color, marginLeft: SIDE, marginBottom: 8, marginTop: 4 }}>{children}</RNText>;
+  return <RNText style={[type.sheetTitle, { color, marginLeft: SIDE, marginBottom: 8, marginTop: 4 }]}>{children}</RNText>;
 }
 
 function Footnote({ children, color }: { children: string; color: ColorValue }) {
-  return <RNText style={{ fontSize: 13, lineHeight: 18, color, marginHorizontal: SIDE, marginTop: 8 }}>{children}</RNText>;
+  return <RNText style={[type.footnote, { color, marginHorizontal: SIDE, marginTop: 8 }]}>{children}</RNText>;
 }
 
 /** A rounded block of rows, with a thin line between them that starts in from the left. */
@@ -199,9 +179,9 @@ function Row({
         backgroundColor: down && pressed ? pressed : 'transparent',
       })}
     >
-      <RNText style={{ fontSize: 17, lineHeight: 22, color: label }}>{title}</RNText>
+      <RNText style={[type.sheetBody, { color: label }]}>{title}</RNText>
       {value ? (
-        <RNText numberOfLines={1} style={{ fontSize: 17, lineHeight: 22, color: secondary, flexShrink: 1 }}>
+        <RNText numberOfLines={1} style={[type.sheetBody, { color: secondary, flexShrink: 1 }]}>
           {value}
         </RNText>
       ) : null}

@@ -23,7 +23,7 @@ import {
   type LinerNotesHandle,
 } from "@/components/collections/LinerNotes";
 import { PostPicker } from "@/components/collections/PostPicker";
-import { CircleButton } from "@/components/feed/CircleButton";
+import { GlassButton } from "@/components/feed/Glass";
 import { Icon } from "@/components/feed/Icon";
 import {
   MapFeed,
@@ -41,6 +41,7 @@ import {
   Tracklist,
 } from "@/components/collections/LinerNotesContent";
 import { PlaybackButtons } from "@/components/collections/PlaybackButtons";
+import type { SongInfo } from "@/posts/song";
 import { usePreview } from "@/posts/usePreview";
 import { useTheme } from "@/theme/useTheme";
 
@@ -150,6 +151,12 @@ export default function CollectionScreen() {
   const { songs, notes } = useMemo(() => linerPosts(shown), [shown]);
   // The soundtrack in order, oldest first: what a preview that ends goes on to (see usePreview).
   const soundtrack = useMemo(() => songs.map((s) => s.song), [songs]);
+  // What plays on between photos with songs, on the map: only songs no photo there plays itself, so a photo's song never
+  // starts before that photo's in focus (and then flips to another and back as the map goes on to it).
+  const between = useMemo(() => {
+    const photos = new Set(shown.flatMap((p) => (p.kind === "photo" && p.song ? [p.song.url] : [])));
+    return soundtrack.filter((s) => !photos.has(s.url));
+  }, [shown, soundtrack]);
   // Without photos there's no map or feed, and with one added again it starts on the map.
   if (!hasPhotos && view !== "map") setView("map");
   // The liner notes are only over the map; the feed has the songs and notes in it.
@@ -189,20 +196,25 @@ export default function CollectionScreen() {
   useEffect(() => {
     void AccessibilityInfo.isReduceMotionEnabled().then((on) => on && setReduceMovement(true));
   }, []);
+  // A song tapped in the liner notes (or the list without photos): it plays as if its photo were in focus, until the map
+  // moves on to another photo, or it's left for the feed.
+  const [chosen, setChosen] = useState<SongInfo | null>(null);
+  if (inFeed && chosen) setChosen(null);
   const watched = inFeed ? feedPost : focusedPost;
   const watchedPost = byId.get(watched ?? "");
   // On the map only photos have songs in focus; in the feed, any post with one (a song post, or a note or photos with a song).
   const watchedSong =
-    watchedPost?.kind === "photo" || (inFeed && watchedPost)
+    (!inFeed && chosen) ||
+    (watchedPost?.kind === "photo" || (inFeed && watchedPost)
       ? watchedPost.song
-      : undefined;
+      : undefined);
   // A photo or post with no song leaves the music going; it fades out when nothing's in focus any more (or the page is left).
   const { state: preview, playing } = usePreview(
     watchedSong,
-    focused && !picking && (view === "map" || inFeed) && watched !== null,
-    soundtrack,
+    focused && !picking && (view === "map" || inFeed) && (watched !== null || (!inFeed && !!chosen)),
+    between,
     touring && !inFeed,
-    inFeed ? feedPost : focusedKey,
+    inFeed ? feedPost : chosen ? `chosen:${chosen.url}` : focusedKey,
     // In the feed it's the post's own song, over and over.
     inFeed,
     muted,
@@ -293,6 +305,7 @@ export default function CollectionScreen() {
                   tourSpeed={tourSpeed}
                   reduceMovement={reduceMovement}
                   onFocusPost={(postId, key) => {
+                    setChosen(null);
                     setFocusedPost(postId);
                     setFocusedKey(key);
                   }}
@@ -313,6 +326,8 @@ export default function CollectionScreen() {
               <Tracklist
                 songs={songs}
                 notes={notes}
+                playing={playing}
+                onPlay={setChosen}
                 onHold={(postId) =>
                   editable && askToRemove(() => void setInCollection(id, postId, false))
                 }
@@ -335,6 +350,7 @@ export default function CollectionScreen() {
             ref={liner}
             posts={shown}
             playing={playing}
+            onPlay={setChosen}
             onHold={(postId) =>
               editable && askToRemove(() => void setInCollection(id, postId, false))
             }
@@ -376,7 +392,7 @@ export default function CollectionScreen() {
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: space[4],
+                    gap: space[3],
                   }}
                 >
                   {/* As on the Posts page: the map, or a feed of everything in it. Only with photos to put on the map. */}
@@ -387,10 +403,10 @@ export default function CollectionScreen() {
                     />
                   ) : null}
                   {editable ? (
-                    <CircleButton
-                      systemImage="plus"
-                      materialIcon="add"
-                      label="Add posts"
+                    <GlassButton
+                      ios="plus"
+                      material="add"
+                      accessibilityLabel="Add posts"
                       onPress={() => go("pick")}
                     />
                   ) : null}
@@ -398,10 +414,10 @@ export default function CollectionScreen() {
               ) : undefined
             }
             left={
-              <CircleButton
-                systemImage="chevron.left"
-                materialIcon="arrow_back"
-                label="Back"
+              <GlassButton
+                ios="chevron.left"
+                material="arrow_back"
+                accessibilityLabel="Back"
                 onPress={() => go("back")}
               />
             }

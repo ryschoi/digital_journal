@@ -221,7 +221,7 @@ function CoverTile({ size, selected, onPress }: { size: SongSize; selected: bool
       </View>
       <RNText
         numberOfLines={1}
-        style={[ios ? { fontSize: 12, lineHeight: 18, fontWeight: '500' } : type.small, { color: menuColors.label ?? colors.text }]}
+        style={[ios ? type.widgetCaption : type.small, { color: menuColors.label ?? colors.text }]}
       >
         {label}
       </RNText>
@@ -252,7 +252,7 @@ function MenuRow({ action, onPress }: { action: PostAction; onPress: () => void 
       <View style={{ width: 28, alignItems: 'center' }}>
         <Icon ios={action.systemImage} material={action.materialIcon} size={17} color={color} />
       </View>
-      <RNText style={[ios ? { fontSize: 17, lineHeight: 20, letterSpacing: -0.43 } : type.body, { color }]}>{action.label}</RNText>
+      <RNText style={[ios ? type.sheetBody : type.body, { color }]}>{action.label}</RNText>
     </Pressable>
   );
 }

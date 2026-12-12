@@ -6,6 +6,7 @@ import { PAD } from '@/components/BoardHeader';
 import { createCollection, setInCollection } from '@/posts/posts';
 import type { Collection, Post } from '@/posts/types';
 import { rememberCollection } from '@/posts/usePosts';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
@@ -71,7 +72,7 @@ function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[
       accessibilityRole="checkbox"
       accessibilityState={{ checked: on }}
       accessibilityLabel={name}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[2], opacity: pressed ? 0.6 : 1 })}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[2], opacity: pressed ? PRESSED_OPACITY : 1 })}
     >
       {cover}
       <View style={{ flex: 1, gap: 2 }}>
@@ -91,7 +92,7 @@ function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[
         <Pressable
           onPress={() => ask({ title: 'New Collection', initial: '', done: 'Add', then: (name) => setAdded((a) => [...a, name]) })}
           accessibilityRole="button"
-          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[2], opacity: pressed ? 0.6 : 1 })}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[2], opacity: pressed ? PRESSED_OPACITY : 1 })}
         >
           <View style={{ width: THUMB, height: THUMB, borderRadius: 10, borderCurve: 'continuous', backgroundColor: colors.widgetFill, alignItems: 'center', justifyContent: 'center' }}>
             <Icon ios="plus" material="add" size={18} color={colors.onBoard} />

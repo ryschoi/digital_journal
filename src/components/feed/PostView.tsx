@@ -24,6 +24,7 @@ import {
   type SongSize,
 } from "@/posts/types";
 import type { PreviewState } from "@/posts/usePreview";
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from "@/theme/useTheme";
 
 import { Icon } from "./Icon";
@@ -344,7 +345,7 @@ export function SongCard({
         borderRadius: RADIUS,
         borderCurve: "continuous",
         backgroundColor: colors.widgetFill,
-        opacity: pressed ? 0.7 : 1,
+        opacity: pressed ? PRESSED_OPACITY : 1,
       })}
     >
       <View
@@ -515,7 +516,7 @@ export function PhotoSong({ song, onLongPress, preview }: { song: SongInfo; onLo
         paddingHorizontal: 4,
         alignSelf: "flex-start",
         maxWidth: "100%",
-        opacity: pressed ? 0.6 : 1,
+        opacity: pressed ? PRESSED_OPACITY : 1,
       })}
     >
       {song.artworkUrl ? (
@@ -620,7 +621,7 @@ function MoreButton({ onPress }: { onPress: () => void }) {
       accessibilityLabel="Post options"
       // The dots are tiny, so the tap area reaches well past them.
       hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
-      style={({ pressed }) => ({ opacity: pressed ? 0.5 : 1 })}
+      style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
     >
       <Image
         source={require("../../../assets/icons/kebab.svg")}
