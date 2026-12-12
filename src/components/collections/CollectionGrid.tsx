@@ -27,7 +27,7 @@ import { forgetCollection, rememberCollection } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
-import { CollectionCover, postsIn } from './CollectionCover';
+import { PostCover, postsIn } from './CollectionCover';
 import { useNamePrompt } from './useNamePrompt';
 
 /** Asks before deleting a collection (its posts stay). */
@@ -46,35 +46,6 @@ export function confirmDeleteCollection(name: string, onConfirm: () => void) {
 /** How far the floor shadow runs out in front of a cover, and how far it leans (degrees) toward the bottom left as it does. */
 const GROUND = 34;
 const GROUND_LEAN = 41;
-
-/** How each premade collection's cover looks: a colour and a symbol of its own, since it has no picture chosen for it. */
-const LOOKS: Record<string, { color: 'swatchBlue' | 'swatchPurple' | 'swatchOrange'; ios: 'calendar' | 'calendar.badge.clock' | 'sun.max.fill'; material: 'calendar_view_week' | 'calendar_month' | 'wb_sunny' }> = {
-  'smart:past-week': { color: 'swatchBlue', ios: 'calendar', material: 'calendar_view_week' },
-  'smart:past-month': { color: 'swatchPurple', ios: 'calendar.badge.clock', material: 'calendar_month' },
-  'smart:morning': { color: 'swatchOrange', ios: 'sun.max.fill', material: 'wb_sunny' },
-};
-
-/** A premade collection's cover: flat colour with a big symbol and a small sparkle (it fills itself), not a photo from it. */
-function PremadeCover({ id }: { id: string }) {
-  const { colors } = useTheme();
-  const look = LOOKS[id] ?? LOOKS['smart:past-week'];
-  return (
-    <View
-      style={{
-        width: COVER,
-        height: COVER,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundImage: `linear-gradient(135deg, ${colors[look.color]}, rgba(0,0,0,0.45))`,
-      }}
-    >
-      <Icon ios={look.ios} material={look.material} size={60} color="rgba(255,255,255,0.92)" />
-      <View style={{ position: 'absolute', top: 10, right: 10 }}>
-        <Icon ios="sparkles" material="auto_awesome" size={16} color="rgba(255,255,255,0.8)" />
-      </View>
-    </View>
-  );
-}
 
 const StackedCollection = memo(function StackedCollection({
   collection,
@@ -136,7 +107,7 @@ const StackedCollection = memo(function StackedCollection({
         accessibilityLabel={isFront ? `${collection.name}, ${posts.length} ${posts.length === 1 ? 'item' : 'items'}` : undefined}
       >
         <View style={{ width: COVER, height: COVER, borderRadius: RADIUS, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.board }}>
-          {collection.smart ? <PremadeCover id={collection.id} /> : <CollectionCover posts={posts} size={COVER} radius={RADIUS} cover={collection.cover} />}
+          <PostCover posts={posts} size={COVER} cover={collection.cover} />
           <View
             pointerEvents="none"
             style={[StyleSheet.absoluteFill, { borderRadius: RADIUS, borderCurve: 'continuous', borderWidth: OUTLINE, borderColor: colors.coverOutline }]}
@@ -150,8 +121,9 @@ const StackedCollection = memo(function StackedCollection({
 /**
  * Your collections, laid out like the Songs page: each cover stands whole in a row that runs from the bottom left to the
  * top right, the front one apart in the middle and the rest packed behind it. Scroll to bring the next one forward; tap the
- * front one to open it (or any other to bring it forward); hold the front one to rename or delete it. Yours come first, then
- * the premade ones ("This past week"), which open the same but can't be changed. "New Collection" is in the top right.
+ * front one to open it (or any other to bring it forward); hold the front one to rename or delete it. Yours and the premade
+ * ones ("This past week") are in one row, last edited first; premade ones open the same but can't be changed (their count
+ * says "Premade"). "New Collection" is in the top right.
  */
 export function CollectionGrid({ collections, premade, posts }: { collections: Collection[]; premade: Collection[]; posts: Post[] }) {
   const { colors, space, type } = useTheme();
@@ -159,10 +131,17 @@ export function CollectionGrid({ collections, premade, posts }: { collections: C
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
   const { ask, prompt } = useNamePrompt();
-  // Yours, or the premade ones: one group at a time, so which is which is never in doubt.
-  const [group, setGroup] = useState<'yours' | 'premade'>('yours');
-  const all = group === 'yours' ? collections : premade;
-  const inEach = useMemo(() => all.map((c) => postsIn(c, byId)), [all, byId]);
+  // Yours and the premade ones together, last edited first. A premade one was last edited when a post in it last was
+  // (added or changed), since it fills itself; yours, when you last renamed it or added or took out a post.
+  const { all, inEach } = useMemo(() => {
+    const each = [...collections, ...premade].map((c) => {
+      const inIt = postsIn(c, byId);
+      const edited = c.smart ? Math.max(0, ...inIt.map((p) => p.updatedAt)) : c.updatedAt;
+      return { c, inIt, edited };
+    });
+    each.sort((a, b) => b.edited - a.edited);
+    return { all: each.map((e) => e.c), inEach: each.map((e) => e.inIt) };
+  }, [collections, premade, byId]);
 
   const open = (id: string) => router.push({ pathname: '/collection/[id]', params: { id } });
   // Once it's made, it opens, ready for posts to be added to it. It's put in the shared journal first, so its screen finds
@@ -205,15 +184,6 @@ export function CollectionGrid({ collections, premade, posts }: { collections: C
   const at = useDerivedValue(() => (end - scroll.value) / STEP);
 
   const [frontIndex, setFrontIndex] = useState(0);
-  // Switching group starts at the front of the other one.
-  const switchGroup = (g: 'yours' | 'premade') => {
-    if (g === group) return;
-    const to = Math.max((g === 'yours' ? collections : premade).length - 1, 0) * STEP;
-    setGroup(g);
-    setFrontIndex(0);
-    scroll.set(to);
-    ref.current?.scrollTo({ x: 0, y: to, animated: false });
-  };
   const frontChanged = (i: number) => {
     setFrontIndex(i);
     void Haptics.selectionAsync();
@@ -314,30 +284,12 @@ export function CollectionGrid({ collections, premade, posts }: { collections: C
 
         {all.length === 0 ? (
           <RNText style={[type.widgetCaption, { color: colors.onBoardMuted, position: 'absolute', left: PAD, right: PAD, top: '50%', textAlign: 'center' }]}>
-            {group === 'yours' ? 'No collections yet.' : 'Premade collections show up once you have posts that fit them.'}
+            No collections yet.
           </RNText>
         ) : null}
 
         {/* The front collection's name and size, in the empty corner above the stack. */}
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[2], alignItems: 'center' }}>
-          <View style={{ flexDirection: 'row', gap: 4, padding: 3, borderRadius: 14, borderCurve: 'continuous', backgroundColor: colors.widgetFill }}>
-            {(['yours', 'premade'] as const).map((g) => {
-              const on = g === group;
-              return (
-                <Pressable
-                  key={g}
-                  onPress={() => switchGroup(g)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  style={{ paddingVertical: 6, paddingHorizontal: space[4], borderRadius: 11, borderCurve: 'continuous', backgroundColor: on ? colors.coverOutline : 'transparent' }}
-                >
-                  <RNText style={[type.widgetCaption, { color: colors.onBoard, opacity: on ? 1 : 0.6 }]}>{g === 'yours' ? 'Yours' : 'Premade'}</RNText>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-        <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[2] + 52, flexDirection: 'row', justifyContent: 'space-between', gap: space[4] }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', left: PAD, right: PAD, top: space[2], flexDirection: 'row', justifyContent: 'space-between', gap: space[4] }}>
           <View style={{ flex: 1, gap: 2 }}>
             {current ? (
               <>
@@ -345,12 +297,12 @@ export function CollectionGrid({ collections, premade, posts }: { collections: C
                   {current.name}
                 </RNText>
                 <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
+                  {current.smart ? 'Premade · ' : ''}
                   {count} {count === 1 ? 'item' : 'items'}
                 </RNText>
               </>
             ) : null}
           </View>
-          {group === 'yours' ? (
           <Pressable
             onPress={newCollection}
             accessibilityRole="button"
@@ -361,7 +313,6 @@ export function CollectionGrid({ collections, premade, posts }: { collections: C
             <Icon ios="plus" material="add" size={16} color={colors.onBoardMuted} />
             <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>New Collection</RNText>
           </Pressable>
-          ) : null}
         </View>
       </View>
 

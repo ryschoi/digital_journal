@@ -67,11 +67,6 @@ const CENTRED_AFTER_MS = 300;
 /** Paged (see Feed's `paged`): how much a post above or below the one in the middle shows, once it's this far from it. */
 const UNFOCUSED = 0.4;
 const UNFOCUSED_FROM = 320;
-/**
- * Paged, how much room there's at least above the first post and below the last, past what's needed for them to come to
- * the middle: as much as half a short post, so a short one there can still be centred.
- */
-const PAGED_ENDS = 120;
 /** Paged, the most room between one post's dot on the scroll bar and the next. */
 const PAGED_DOT_SPACING = 14;
 
@@ -132,7 +127,7 @@ export const Feed = memo(function Feed({
   collections: Collection[];
   focus: FeedFocus | null;
   topInset?: number;
-  /** Where a `centered` post's (first) photo ended up, once it's stopped moving. */
+  /** Where a `centered` post's (first) photo ended up, once it's stopped moving (or the post itself, if it has no photos). */
   onFocusPhoto?: (rect: PhotoRect) => void;
   /** Hears a tap on a post, with where the photo showing is, and which of its photos it is, if it has any. */
   onTapPost?: (postId: string, photo: PhotoRect | null, page: number) => void;
@@ -186,6 +181,11 @@ export const Feed = memo(function Feed({
   const scrollY = useSharedValue(0);
   const [viewHeight, setViewHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
+  // The furthest it can scroll, for the centring below (which runs a frame at a time, after the state it saw).
+  const maxScroll = useRef(0);
+  useEffect(() => {
+    maxScroll.current = Math.max(0, contentHeight - viewHeight);
+  }, [contentHeight, viewHeight]);
   // Where each post's row starts down the list, and how tall it is, as it's laid out: for its dot on the scroll bar, and
   // (paged) where it's centred. Gathered a frame at a time.
   const laidOut = useRef(new Map<string, { y: number; h: number }>());
@@ -239,8 +239,12 @@ export const Feed = memo(function Feed({
       }),
     [rows, rowLayouts],
   );
-  // How far it's scrolled for each to be in the middle (or as near as the top allows).
-  const snaps = useMemo(() => middles.map((m) => (m === null ? null : Math.max(0, m - clearMiddle))), [middles, clearMiddle]);
+  // How far it's scrolled for each to be in the middle, or as near as the feed's ends allow: there's no extra room above the
+  // first post or below the last for them to come all the way to the middle.
+  const snaps = useMemo(
+    () => middles.map((m) => (m === null ? null : Math.min(Math.max(0, m - clearMiddle), Math.max(0, range)))),
+    [middles, clearMiddle, range],
+  );
   const snapOffsets = useMemo(
     () => (paged ? [...new Set(snaps.filter((s): s is number => s !== null))].sort((a, b) => a - b) : undefined),
     [paged, snaps],
@@ -350,7 +354,7 @@ export const Feed = memo(function Feed({
     lastJump.current =
       focus.centered || paged
         ? { index, viewPosition: 0.5, viewOffset: clearMiddle - viewHeight / 2 - roomAbove / 2 }
-        : { index, viewPosition: 0, viewOffset: headerHeight };
+        : { index, viewPosition: 0, viewOffset: headerHeight + space[3] };
     const jump = lastJump.current;
     list.current?.scrollToIndex({ ...jump, animated: false });
     if (!focus.centered) return;
@@ -365,7 +369,9 @@ export const Feed = memo(function Feed({
     const again = () => void (finding.current = requestAnimationFrame(look));
     const look = () => {
       if (++tries > FIND_TRIES) return;
-      const photo = focusPhoto.current;
+      // A song or a note has no photo: where the post itself is is told instead.
+      const hasPhoto = row.post.kind === 'photo';
+      const photo = hasPhoto ? focusPhoto.current : focusRow.current;
       const post = focusRow.current;
       const feed = root.current;
       if (!photo || !post || !feed) {
@@ -378,15 +384,16 @@ export const Feed = memo(function Feed({
           const still = before !== null && Math.abs(before - top) < 0.5;
           before = top;
           if (!still) return again();
-          const off = top + roomAbove + (postHeight - roomAbove) / 2 - clearMiddle;
-          if (!corrected && Math.abs(off) > 0.5) {
+          // Where it should be, kept within the feed's ends (a jump to the first or last post can overshoot them).
+          const to = Math.min(Math.max(0, scrollY.value + top + roomAbove + (postHeight - roomAbove) / 2 - clearMiddle), maxScroll.current);
+          if (!corrected && Math.abs(to - scrollY.value) > 0.5) {
             corrected = true;
             before = null;
-            list.current?.scrollToOffset({ offset: Math.max(0, scrollY.value + off), animated: false });
+            list.current?.scrollToOffset({ offset: to, animated: false });
             return again();
           }
           // Only once its photo's drawn.
-          if (!drawnPhotos.current.has(`${row.post.id}-${focus.photo ?? 0}`)) return again();
+          if (hasPhoto && !drawnPhotos.current.has(`${row.post.id}-${focus.photo ?? 0}`)) return again();
           photo.measureInWindow((x, y, width, height) =>
             onFocusPhoto?.({ x: x - feedX, y: y - feedY, width, height }),
           );
@@ -461,7 +468,8 @@ export const Feed = memo(function Feed({
                         ? (photo, page) => tapPost(item.post.id, photo, page)
                         : undefined
                   }
-                  rest={index === stagedIndex ? rest : undefined}
+                  // A note's words are all it has, so they show with it rather than building in after.
+                  rest={index === stagedIndex && item.post.kind !== 'note' ? rest : undefined}
                   onPhotoShown={(page, shown) => photoShown(`${item.post.id}-${page}`, shown)}
                 />
               </View>
@@ -496,15 +504,14 @@ export const Feed = memo(function Feed({
             list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
             // Centring, it's put exactly in place as it's drawn (see the focus above).
             if (centering.current) return;
-            const jump = lastJump.current?.index === index ? lastJump.current : { index, viewPosition: 0, viewOffset: headerHeight };
+            const jump = lastJump.current?.index === index ? lastJump.current : { index, viewPosition: 0, viewOffset: headerHeight + space[3] };
             setTimeout(() => list.current?.scrollToIndex({ ...jump, animated: false }), 100);
           }}
           contentContainerStyle={{
-            // Paged, the first and last can come to the middle too, with board above and below them.
-            paddingTop: paged ? Math.max(headerHeight, clearMiddle - PAGED_ENDS) : headerHeight,
-            paddingBottom: paged
-              ? Math.max(insets.bottom + BOTTOM_SPACE + space[5], viewHeight - clearMiddle - PAGED_ENDS)
-              : insets.bottom + BOTTOM_SPACE + space[5],
+            // Just clear of the header and the bottom, paged or not: the first and last posts rest at the ends, not the middle.
+            // A little room under the header, so the first post isn't right up against it.
+            paddingTop: headerHeight + space[3],
+            paddingBottom: insets.bottom + BOTTOM_SPACE + space[5],
           }}
           // What's on screen stays put as posts above it are drawn (until then their heights are only guessed), so a post
           // opened from the map doesn't shift once it's there.

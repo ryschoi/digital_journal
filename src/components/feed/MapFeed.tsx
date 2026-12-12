@@ -34,6 +34,12 @@ const LIFT_OUT = { duration: 200, easing: Easing.in(Easing.quad) };
 const OPEN_GIVE_UP_MS = 4000;
 /** The feed's built unseen this long after it's first shown, so it's ready before it's first switched to. */
 const FEED_EARLY_MS = 600;
+/**
+ * Opening a post tapped in the grid: once the feed has it in place, the post comes in on its own, and its details and the
+ * posts around it build in after it (starting this far into it).
+ */
+const POST_IN = { duration: 160, easing: Easing.out(Easing.cubic) };
+const AROUND_AFTER_MS = 90;
 
 /** How one of the two is drawn: how much it shows, how much bigger, and how far down. */
 type Look = { opacity: SharedValue<number>; scale: SharedValue<number>; y: SharedValue<number> };
@@ -166,7 +172,8 @@ export function MapFeed({
   // scrolls to the post, centred, with everything but its photo hidden, and says where its photo is (`to`). The map's other
   // photos fade away as it glides its photo to exactly there. Then the feed's shown, at once: only its photo shows, right
   // over the map's, on the same board, so nothing changes; and everything else in the feed fades in around it.
-  const [opening, setOpening] = useState<{ postId: string; to: PhotoRect | null } | null>(null);
+  // `from` says where it was tapped: from the grid there's no photo to glide, so the post just comes in where it lands.
+  const [opening, setOpening] = useState<{ postId: string; to: PhotoRect | null; from: 'map' | 'grid' } | null>(null);
   // Going back to the map from a post tapped in the feed (see `closePost`).
   const [closing, setClosing] = useState(false);
   // The post being brought on or taken off around its photo, and how much of everything else in the feed shows meanwhile.
@@ -210,29 +217,58 @@ export function MapFeed({
     around.set(0);
     setStaged(id);
     setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo, n: (f?.n ?? 0) + 1 }));
-    setOpening({ postId: id, to: null });
+    setOpening({ postId: id, to: null, from: 'map' });
     // Where it's going, straight away, so the header's button turns with it (nothing can be touched meanwhile).
     setView('feed');
     giveUp.current = setTimeout(revealFeed, OPEN_GIVE_UP_MS);
   });
-  // A post tapped in the grid: the feed fades in over it, scrolled to the post (as from the header's button, since a tile
-  // isn't a photo to glide into its place).
+  // Once the feed has the post tapped in the grid in place: the post comes in on its own, and then everything else in the
+  // feed builds in around it.
+  const revealFromGrid = useStable(() => {
+    clearTimeout(giveUp.current);
+    cancelAnimation(feedLook.opacity);
+    feedLook.y.set(0);
+    feedLook.scale.set(0.98);
+    feedLook.opacity.set(withTiming(1, POST_IN));
+    feedLook.scale.set(withTiming(1, POST_IN));
+    around.set(
+      withDelay(
+        AROUND_AFTER_MS,
+        withTiming(1, { duration: AROUND_MS, easing: Easing.out(Easing.cubic) }, (done) => {
+          if (done) runOnJS(opened)();
+        }),
+      ),
+    );
+  });
+  // A post tapped in the grid: the grid clears away at once, while the feed, unseen, scrolls to the post and centres it
+  // with everything but the post hidden. Only once it's there is it shown (see revealFromGrid), so the feed's never seen
+  // finding its place.
   const openFromGrid = useStable((id: string) => {
     const post = posts.find((p) => p.id === id);
     if (!post || opening || closing) return;
     setFeedBuilt(true);
     backTo.current = 'grid';
+    hideNow(feedLook);
+    cancelAnimation(around);
+    around.set(0);
+    setStaged(id);
     setFocus((f) => ({ day: dayKey(post.createdAt), postId: id, centered: true, photo: 0, n: (f?.n ?? 0) + 1 }));
+    setOpening({ postId: id, to: null, from: 'grid' });
     setView('feed');
-    lift('feed');
+    gridLook.opacity.set(withTiming(0, LIFT_OUT));
+    gridLook.scale.set(withTiming(1.03, LIFT_OUT));
+    giveUp.current = setTimeout(revealFromGrid, OPEN_GIVE_UP_MS);
   });
   const onFocusPhoto = useStable((to: PhotoRect) => {
+    // Only while a post's being opened (a song or note from the map just fades in, and needn't hear where it is).
+    if (!opening) return;
+    if (opening.from === 'grid') return revealFromGrid();
     setOpening((o) => (o && !o.to ? { ...o, to } : o));
     // Still shown if the map's glide never gets there.
     clearTimeout(giveUp.current);
     giveUp.current = setTimeout(revealFeed, OPEN_GIVE_UP_MS);
   });
-  const openTo = useMemo(() => (opening?.to ? { postId: opening.postId, ...opening.to } : null), [opening]);
+  const openTo = useMemo(() => (opening?.to && opening.from === 'map' ? { postId: opening.postId, ...opening.to } : null), [opening]);
 
   // Going back, the other way round: everything around the post's photo in the feed fades away, while the map, under the
   // feed, puts the post's photo exactly where it is in the feed, with its other photos hidden. Once both are done the feed's

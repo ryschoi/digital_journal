@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Alert, Platform, PlatformColor, Pressable, ScrollView, Text as RNText, View, type ColorValue } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text as RNText, View, type ColorValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/auth/AuthProvider';
@@ -31,8 +31,7 @@ const SIDE = 16;
 
 /**
  * The account page, laid out like the profile sheet in Apple's own apps (Photos, say): a big avatar and name, then rounded
- * groups of rows under small grey headings. On iOS it takes the system's colours, so it follows light and dark with the rest
- * of the phone; elsewhere it falls back to the theme.
+ * groups of rows under small grey headings. Always dark, in the board's colours, like the rest of the sheets over it.
  */
 export default function Account() {
   const { email, signOut } = useAuth();
@@ -40,18 +39,17 @@ export default function Account() {
   const { posts, collections, loading, loadingMore } = useJournal();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const ios = Platform.OS === 'ios';
   const c = {
-    page: ios ? PlatformColor('systemGroupedBackground') : colors.bg,
-    row: ios ? PlatformColor('secondarySystemGroupedBackground') : colors.surface,
-    label: ios ? PlatformColor('label') : colors.text,
-    secondary: ios ? PlatformColor('secondaryLabel') : colors.textMuted,
-    tertiary: ios ? PlatformColor('tertiaryLabel') : colors.textMuted,
-    separator: ios ? PlatformColor('separator') : colors.line,
-    pressed: ios ? PlatformColor('systemFill') : colors.surfaceSunk,
-    blue: ios ? PlatformColor('systemBlue') : colors.accentText,
-    red: ios ? PlatformColor('systemRed') : colors.dangerFg,
-    avatar: ios ? PlatformColor('systemGray') : colors.primary,
+    page: colors.board,
+    row: colors.widgetFill,
+    label: colors.onBoard,
+    secondary: colors.onBoardMuted,
+    tertiary: colors.onBoardMuted,
+    separator: colors.coverOutline,
+    pressed: colors.coverOutline,
+    blue: colors.onBoardSelected,
+    red: colors.onBoardDanger,
+    avatar: colors.onBoardMuted,
   };
 
   function handleSignOut() {
@@ -102,7 +100,7 @@ export default function Account() {
                 title="Sync Now"
                 pressed={c.pressed}
                 onPress={() => void syncEngine.syncNow()}
-                trailing={sync.state === 'syncing' ? <ActivityIndicator /> : undefined}
+                trailing={sync.state === 'syncing' ? <ActivityIndicator color={c.secondary} /> : undefined}
               />
             </Group>
             {sync.error ? <Footnote color={c.red}>{sync.error}</Footnote> : null}
