@@ -19,6 +19,8 @@ import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { type } from '@/theme/typography';
 import { useTheme } from '@/theme/useTheme';
 
+import { mark } from '@/lib/perfLog';
+
 import { Glass, liquidGlass } from './Glass';
 import { Icon } from './Icon';
 
@@ -164,6 +166,14 @@ export function Fan<K extends string>({
       progress.set(withTiming(0, { duration: 180 }));
     }
   }, [visible, spin, progress, step, restSpin, OPENS_ON]);
+
+  // Development only: when the opening actually starts moving, for timing slow taps (see perfLog).
+  useAnimatedReaction(
+    () => progress.value > 0.01,
+    (moving, before) => {
+      if (moving && before === false) runOnJS(mark)('fan started opening');
+    },
+  );
 
   // On while the cards are at least a little visible (see GlassCircle).
   const [glassOn, setGlassOn] = useState(false);

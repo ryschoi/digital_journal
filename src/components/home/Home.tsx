@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, Profiler, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
@@ -11,6 +11,7 @@ import { SongStack } from '@/components/calendar/SongStack';
 import { MapFeed, type MapFeedHandle, type PhotosView } from '@/components/feed/MapFeed';
 import { PhotoZoomProvider } from '@/components/feed/PhotoZoom';
 import { CollectionsPage } from '@/components/collections/CollectionsPage';
+import { logSlowRender, watchStalls } from '@/lib/perfLog';
 import { useJournal } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
 
@@ -61,6 +62,8 @@ function HomePages() {
   const headerHeight = useHeaderHeight();
   const { posts, collections, smartCollections, loadingMore, waiting } = useJournal();
   const [locked, setLocked] = useState(false);
+  // Development only: logs slow renders and JS stalls (see perfLog).
+  useEffect(watchStalls, []);
   // The Posts page: the map or the feed (see MapFeed), for the header's button.
   const [photosView, setPhotosView] = useState<PhotosView>('map');
   const mapFeed = useRef<MapFeedHandle>(null);
@@ -143,13 +146,19 @@ function HomePages() {
                 {/* The pages start under the header. The posts run on up under it (behind its blur) as they scroll, rather
                     than being cut off below it; the songs stay below it. */}
                 <View style={{ width }}>
-                  {postsPage(mapFeed, setPhotosView)}
+                  <Profiler id="posts page" onRender={logSlowRender}>
+                    {postsPage(mapFeed, setPhotosView)}
+                  </Profiler>
                 </View>
                 <View style={{ width }}>
-                  <CollectionsPage posts={posts} collections={collections} premade={smartCollections} />
+                  <Profiler id="collections page" onRender={logSlowRender}>
+                    <CollectionsPage posts={posts} collections={collections} premade={smartCollections} />
+                  </Profiler>
                 </View>
                 <View style={{ width, paddingTop: headerHeight }}>
-                  <SongStack posts={posts} active={page === PAGES - 1} />
+                  <Profiler id="songs page" onRender={logSlowRender}>
+                    <SongStack posts={posts} active={page === PAGES - 1} />
+                  </Profiler>
                 </View>
               </Animated.ScrollView>
             </GestureDetector>

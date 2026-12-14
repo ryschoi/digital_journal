@@ -1,10 +1,11 @@
-import { useState, type ComponentProps } from 'react';
+import { Profiler, useState, type ComponentProps } from 'react';
 import { Alert, Platform } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD } from '@/components/BoardHeader';
 import { useHomeLock } from '@/components/home/Home';
+import { logSlowRender, mark } from '@/lib/perfLog';
 import { photoPosts } from '@/posts/bulk';
 import { BULK_PHOTOS, MAX_PHOTOS, pickPhotos, takePhoto } from '@/posts/photo';
 import type { Photo } from '@/posts/types';
@@ -111,14 +112,19 @@ export function NewPost({
         </Animated.View>
       ) : null}
 
-      <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
+      <Profiler id="fan" onRender={logSlowRender}>
+        <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
+      </Profiler>
 
       {/* Above the fan, so it can close it again. */}
       <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }, style]}>
         <GlassButton
           ios={fanOpen ? 'xmark' : 'plus'}
           material={fanOpen ? 'close' : 'add'}
-          onPress={() => setFanOpen(!fanOpen)}
+          onPress={() => {
+            mark(fanOpen ? '+ tapped (closing)' : '+ tapped (opening)');
+            setFanOpen(!fanOpen);
+          }}
           accessibilityLabel={fanOpen ? 'Close' : 'New post'}
         />
       </Animated.View>

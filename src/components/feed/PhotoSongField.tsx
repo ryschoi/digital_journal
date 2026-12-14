@@ -61,10 +61,13 @@ export function PhotoSongField({ song, onChange }: { song: SongInfo | undefined;
   }
 
   async function addPlaying() {
+    // The song on the chip is what was tapped, and it's checked every second while it shows, so it goes in at once rather
+    // than after another trip to Spotify.
+    if (playing) return add(playing);
     setBusy('spotify');
     setError(null);
     try {
-      // Asked again, in case the song's changed since the sheet opened. Signs in to Spotify first if needed.
+      // Nothing on the chip yet: asked now, signing in to Spotify first if needed.
       const now = await spotifyNowPlaying();
       if (now) {
         setPlaying(now);

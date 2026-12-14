@@ -322,6 +322,14 @@ function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (dra
     setPosts([...posts.slice(0, index + 1), out, ...posts.slice(index + 1)]);
   };
 
+  // A post of one photo, taken out of the batch by its photo's x (there's no stack to take the photo out of).
+  const remove = (i: number) => {
+    LayoutAnimation.configureNext(LAYOUT_SPRING);
+    setPosts(posts.filter((_, j) => j !== i));
+    // The next one along opens in its place, or the one before it, at the end.
+    setIndex(Math.min(index, posts.length - 2));
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
       <SheetToolbar
@@ -435,6 +443,8 @@ function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (dra
                   onPost={() => {}}
                   onClose={onClose}
                   onSplitOff={splitOff}
+                  // The last post left can't be taken out: cancelling does that.
+                  onRemove={posts.length > 1 ? () => remove(i) : undefined}
                   onPhotos={(photos) => setLive((now) => ({ ...now, [p.key]: photos }))}
                 />
               </View>
@@ -452,6 +462,7 @@ function Sheet({
   onClose,
   embedded = false,
   onSplitOff,
+  onRemove,
   onPhotos,
   startPhoto,
   ref,
@@ -463,6 +474,8 @@ function Sheet({
   embedded?: boolean;
   /** In a batch: gets a photo that's been taken out, to make a post of its own. */
   onSplitOff?: (photo: Photo) => void;
+  /** In a batch: takes this post out of it altogether (its one photo's x). */
+  onRemove?: () => void;
   /** In a batch: told the photos each time they change, so the strip can show them. */
   onPhotos?: (photos: Photo[]) => void;
   /** Which photo to open on, when it's one that's just been added. */
@@ -616,16 +629,22 @@ function Sheet({
               photos={photos}
               showPage={show}
               width={previewWidth}
-              // A photo post keeps at least one.
+              // A photo post keeps at least one; in a batch, the x on a post's only photo takes the post out.
               overlay={
-                photos.length > 1
+                photos.length > 1 || onRemove
                   ? (i) => (
                       <View style={{ position: 'absolute', top: 8, right: 8 }}>
                         <GlassButton
                           ios="xmark"
                           material="close"
                           size="small"
-                          onPress={() => (onSplitOff ? askWhatToDo(i) : setPhotos(photos.filter((_, j) => j !== i)))}
+                          onPress={() =>
+                            photos.length === 1
+                              ? onRemove?.()
+                              : onSplitOff
+                                ? askWhatToDo(i)
+                                : setPhotos(photos.filter((_, j) => j !== i))
+                          }
                           accessibilityLabel={`Remove photo ${i + 1}`}
                         />
                       </View>
