@@ -180,8 +180,8 @@ export default function CollectionScreen() {
     setTouring(on);
   }, []);
   const togglePlay = useCallback(() => (touringRef.current ? map.current?.pause() : map.current?.play()), []);
-  // The photo in focus on the map plays its song's preview, if it has one (see usePreview). The feed, as on the Posts page,
-  // plays nothing.
+  // The photo in focus on the map plays its song's preview, if it has one (see usePreview). The feed plays its own (see Feed's
+  // `active`), as the Posts page's does.
   const [focusedPost, setFocusedPost] = useState<string | null>(null);
   // Which photo of it, so another photo of the same post is a new focus (its song checked again) too.
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -277,6 +277,8 @@ export default function CollectionScreen() {
               collections={collections}
               topInset={headerHeight}
               onView={setView}
+              // Its feed plays songs, as the Posts page's does, while nothing's over it.
+              active={focused && !picking}
               // Posts are added from the header's +, from all of them.
               newPost={false}
               map={(wiring) => (

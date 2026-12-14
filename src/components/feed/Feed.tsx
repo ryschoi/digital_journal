@@ -1,7 +1,7 @@
 import { BlurTargetView } from 'expo-blur';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FlatList, StyleSheet, Text as RNText, useWindowDimensions, View, type LayoutChangeEvent, type ListViewToken, type StyleProp, type ViewInstance, type ViewStyle } from 'react-native';
-import Animated, { runOnJS, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BoardHeader, BOTTOM_SPACE, clearMiddleOf, FEED_PAD, GAP, PAD, useFloatingHeaderHeight } from '@/components/BoardHeader';
@@ -9,6 +9,7 @@ import { alongPosts, BAR_BOTTOM, BAR_DROP, EdgeScrollBar, postMarks, scrolledFor
 import { dateOf } from '@/components/calendar/Scrubber';
 import { Text } from '@/components/ui';
 import { dayKey, parseDayKey } from '@/posts/days';
+import { usePreview } from '@/posts/usePreview';
 import type { Collection, Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
@@ -58,6 +59,8 @@ const FIND_TRIES = 240;
 const JUMP_AGAIN_EVERY = 8;
 
 type Row = { post: Post; day: string; firstOfDay: boolean };
+/** How long a post stays nearest the middle before its song comes in, so scrolling past several doesn't start each. */
+const CENTRED_AFTER_MS = 300;
 /** The room above a row's post: more above the first of a day, so days read as groups; none above the first. */
 const roomAboveOf = (rows: Row[], i: number) => (i === 0 ? 0 : rows[i].firstOfDay ? DAY_GAP : GAP * 2);
 
@@ -82,7 +85,13 @@ export const Feed = memo(function Feed({
   newPost = true,
   loadingMore = false,
   waiting = 0,
+  active = false,
 }: {
+  /**
+   * Whether it's what's on screen: then the post nearest the middle plays its song's preview, if it has one (see
+   * usePreview), and a post with none stops the music. Everything fades out once it's not.
+   */
+  active?: boolean;
   posts: Post[];
   collections: Collection[];
   focus: FeedFocus | null;
@@ -203,6 +212,45 @@ export const Feed = memo(function Feed({
     const tail = raw.length - unreachable;
     return raw.map((t, i) => (i < unreachable ? t : from + ((range - from) * (i - unreachable + 1)) / tail));
   }, [scrollMarks, rows, rowTops, contentHeight, range, headerHeight, insets.bottom, space]);
+  // The post nearest the middle (or as near as the feed's ends let posts come), told once it's stayed there a moment.
+  const middles = useMemo(
+    () =>
+      rows.map((r, i) => {
+        const l = rowLayouts.get(r.post.id);
+        if (!l) return null;
+        const above = roomAboveOf(rows, i);
+        return Math.min(Math.max(0, l.y + above + (l.h - above) / 2 - clearMiddle), Math.max(0, range));
+      }),
+    [rows, rowLayouts, clearMiddle, range],
+  );
+  const [centred, setCentred] = useState<string | null>(null);
+  const centredTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(centredTimer.current), []);
+  const tellCentred = useCallback(
+    (index: number) => {
+      clearTimeout(centredTimer.current);
+      centredTimer.current = setTimeout(() => setCentred(rows[index]?.post.id ?? null), CENTRED_AFTER_MS);
+    },
+    [rows],
+  );
+  useAnimatedReaction(
+    () => {
+      let best = -1;
+      for (let i = 0; i < middles.length; i++) {
+        const m = middles[i];
+        if (m !== null && (best < 0 || Math.abs(m - scrollY.value) < Math.abs((middles[best] ?? 0) - scrollY.value))) best = i;
+      }
+      return best;
+    },
+    (now, before) => {
+      if (now !== before && now >= 0) runOnJS(tellCentred)(now);
+    },
+  );
+  // Muting keeps it going silently, so unmuting picks up where it's got to.
+  const [muted, setMuted] = useState(false);
+  const centredSong = rows.find((r) => r.post.id === centred)?.post.song;
+  const { state: preview } = usePreview(centredSong, active && centred !== null, [], false, centred, true, muted);
+  const mute = useMemo(() => ({ muted, toggle: () => setMuted((m) => !m) }), [muted]);
   const along = useDerivedValue(() => alongPosts(targets, scrollY.value));
   const scrollToOffset = (offset: number) => list.current?.scrollToOffset({ offset, animated: false });
   const date = parseDayKey(shownDay);
@@ -304,6 +352,7 @@ export const Feed = memo(function Feed({
 
 
   const postWidth = width - FEED_PAD * 2;
+  const extraData = useMemo(() => ({ centred, preview, mute }), [centred, preview, mute]);
   const stagedIndex = useMemo(() => (stage ? rows.findIndex((r) => r.post.id === stage.postId) : -1), [stage, rows]);
   const rest = stage?.rest;
   // Always set, for the same reason as StagedRow's.
@@ -317,6 +366,8 @@ export const Feed = memo(function Feed({
           data={rows}
           keyExtractor={(r) => r.post.id}
           CellRendererComponent={Cell}
+          // Its rows show which post's song is playing, and whether it's muted.
+          extraData={extraData}
           renderItem={({ item, index }) => {
             const body = (
               <View
@@ -333,6 +384,8 @@ export const Feed = memo(function Feed({
                   // A note's words are all it has, so they show with it rather than building in after.
                   rest={index === stagedIndex && item.post.kind !== 'note' ? rest : undefined}
                   onPhotoShown={(page, shown) => photoShown(`${item.post.id}-${page}`, shown)}
+                  preview={item.post.id === centred ? preview : null}
+                  mute={mute}
                 />
               </View>
             );

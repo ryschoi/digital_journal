@@ -109,8 +109,11 @@ export function MapFeed({
   newPost = true,
   loadingMore,
   waiting,
+  active = true,
   ref,
 }: {
+  /** Whether it's on screen (its page showing, nothing over it): only then does the feed play its posts' songs. */
+  active?: boolean;
   posts: Post[];
   collections: Collection[];
   /** How tall the header floating over both is. */
@@ -371,6 +374,7 @@ export function MapFeed({
             newPost={newPost}
             loadingMore={loadingMore}
             waiting={waiting}
+            active={active && view === 'feed'}
           />
         </Animated.View>
       ) : null}

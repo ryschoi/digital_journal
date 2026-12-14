@@ -24,7 +24,8 @@ import {
   type SongSize,
 } from "@/posts/types";
 import type { PreviewState } from "@/posts/usePreview";
-import { PRESSED_OPACITY } from '@/theme/controls';
+import { DISABLED_OPACITY, MIN_TOUCH, PRESSED_OPACITY } from '@/theme/controls';
+
 import { useTheme } from "@/theme/useTheme";
 
 import { Icon } from "./Icon";
@@ -34,6 +35,9 @@ import { showActionSheet, type PostChoices } from "./postActions";
 import { openLink } from "@/lib/openLink";
 import { usePostMenu } from "./PostMenu";
 import { fullUri } from "@/posts/thumbs";
+
+/** The feed's mute, shown beside every song line in it: whether its previews are muted, and switching that. */
+export type FeedMute = { muted: boolean; toggle: () => void };
 
 /** Corners of song covers (Figma 92:190). Song cards use RADIUS. */
 export const COVER_RADIUS = 12;
@@ -402,6 +406,8 @@ export function PostMedia({
   aboveStyle,
   belowStyle,
   onPhotoShown,
+  preview,
+  mute,
 }: {
   post: PostContent;
   width: number;
@@ -417,6 +423,10 @@ export function PostMedia({
   belowStyle?: MovingStyle;
   /** See Photos' `onShown`. */
   onPhotoShown?: (page: number, shown: boolean) => void;
+  /** How its song's preview is going, if it's the one playing (see usePreview). */
+  preview?: PreviewState | null;
+  /** In the feed: its mute, beside the song line. */
+  mute?: FeedMute;
 }) {
   if (post.kind === "song")
     return (
@@ -431,7 +441,7 @@ export function PostMedia({
     return post.song ? (
       <View style={{ paddingTop: 4, flexDirection: "row", alignItems: "center", gap: 20, paddingRight: 4 }}>
         <View style={{ flex: 1 }}>
-          <PhotoSong song={post.song} onLongPress={onLongPress} />
+          <PhotoSong song={post.song} onLongPress={onLongPress} preview={preview} mute={mute} />
         </View>
         {onMore ? <MoreButton onPress={onMore} /> : null}
       </View>
@@ -440,7 +450,7 @@ export function PostMedia({
     <View style={{ gap: 6 }}>
       {post.song || post.location ? (
         <Animated.View style={aboveStyle}>
-          <PhotosTopline post={post} onLongPress={onLongPress} />
+          <PhotosTopline post={post} onLongPress={onLongPress} preview={preview} mute={mute} />
         </Animated.View>
       ) : null}
       <Photos ref={photoRef} photos={post.photos} width={width} showPage={showPage} onPage={onPage} dotsStyle={belowStyle} onShown={onPhotoShown} zoomId={zoomId} />
@@ -449,12 +459,22 @@ export function PostMedia({
 }
 
 /** What's above a photo post's photos: its song, and where they were taken. Nothing, if it has neither. */
-export function PhotosTopline({ post, onLongPress, preview }: { post: PhotoPost; onLongPress?: () => void; preview?: PreviewState | null }) {
+export function PhotosTopline({
+  post,
+  onLongPress,
+  preview,
+  mute,
+}: {
+  post: PhotoPost;
+  onLongPress?: () => void;
+  preview?: PreviewState | null;
+  mute?: FeedMute;
+}) {
   const { colors, type } = useTheme();
   if (!post.song && !post.location) return null;
   return (
     <View style={{ gap: 6 }}>
-      {post.song ? <PhotoSong song={post.song} onLongPress={onLongPress} preview={preview} /> : null}
+      {post.song ? <PhotoSong song={post.song} onLongPress={onLongPress} preview={preview} mute={mute} /> : null}
       {post.location ? (
         <View
           style={{
@@ -486,10 +506,21 @@ export function PhotosTopline({ post, onLongPress, preview }: { post: PhotoPost;
 }
 
 /** The song with some photos: a small cover, then its title and artist on one line. Tapping it opens it in its app. */
-export function PhotoSong({ song, onLongPress, preview }: { song: SongInfo; onLongPress?: () => void; preview?: PreviewState | null }) {
+export function PhotoSong({
+  song,
+  onLongPress,
+  preview,
+  mute,
+}: {
+  song: SongInfo;
+  onLongPress?: () => void;
+  preview?: PreviewState | null;
+  /** With it, a speaker beside the song mutes or unmutes the feed (grayed out on a song with no preview to play). */
+  mute?: FeedMute;
+}) {
   const { colors, type } = useTheme();
   const words = [song.title, song.artist].filter(Boolean).join(" · ");
-  return (
+  const line = (
     <Pressable
       onPress={() => void openLink(song.url)}
       onLongPress={onLongPress}
@@ -523,7 +554,43 @@ export function PhotoSong({ song, onLongPress, preview }: { song: SongInfo; onLo
       </RNText>
       {/* Whether its preview is playing (see usePreview): the sound bars, as in a new post, while it is; a slashed speaker for a song with none. */}
       {preview === 'playing' ? <SoundBars /> : null}
-      {preview === 'none' ? <Icon ios="speaker.slash.fill" material="volume_off" size={12} color={colors.onBoardMuted} /> : null}
+      {preview === 'none' && !mute ? <Icon ios="speaker.slash.fill" material="volume_off" size={12} color={colors.onBoardMuted} /> : null}
+    </Pressable>
+  );
+  if (!mute) return line;
+  // All the way to the right, past the song's words.
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flex: 1, alignItems: "flex-start" }}>{line}</View>
+      <MuteButton mute={mute} preview={preview} />
+    </View>
+  );
+}
+
+/** How big the feed's mute is: a little bigger than the song's words, so it's easy to see and hit. */
+const MUTE_ICON = 16;
+
+/** The feed's mute: a bare speaker that mutes or unmutes its songs, grayed out on a song with no preview to play. */
+export function MuteButton({ mute, preview }: { mute: FeedMute; preview?: PreviewState | null }) {
+  const { colors } = useTheme();
+  const none = preview === "none";
+  const slop = (MIN_TOUCH - MUTE_ICON) / 2;
+  return (
+    <Pressable
+      onPress={mute.toggle}
+      disabled={none}
+      accessibilityRole="button"
+      accessibilityLabel={none ? "No preview for this song" : mute.muted ? "Unmute" : "Mute"}
+      // Its touch reaches well past it, but not over a ⋮ beside it.
+      hitSlop={{ top: slop, bottom: slop, left: 12, right: 4 }}
+      style={({ pressed }) => ({ opacity: none ? DISABLED_OPACITY : pressed ? PRESSED_OPACITY : 1 })}
+    >
+      <Icon
+        ios={mute.muted || none ? "speaker.slash.fill" : "speaker.wave.2.fill"}
+        material={mute.muted || none ? "volume_off" : "volume_up"}
+        size={MUTE_ICON}
+        color={colors.onBoardMuted}
+      />
     </Pressable>
   );
 }
@@ -553,6 +620,8 @@ export function PostCaption({
   compact,
   flush,
   onMore,
+  mute,
+  preview,
 }: {
   text: string;
   time?: string;
@@ -561,6 +630,9 @@ export function PostCaption({
   compact?: boolean;
   flush?: boolean;
   onMore?: () => void;
+  /** A song post's mute, beside its ⋮ (see MuteButton), and how its preview is going. */
+  mute?: FeedMute;
+  preview?: PreviewState | null;
 }) {
   const { colors, type } = useTheme();
   return (
@@ -595,7 +667,15 @@ export function PostCaption({
           </RNText>
         ) : null}
       </View>
-      {onMore ? <MoreButton onPress={onMore} /> : null}
+      {mute ? (
+        // Level with each other, on the first line of the words.
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 20, height: type.postCaption.lineHeight }}>
+          <MuteButton mute={mute} preview={preview} />
+          {onMore ? <MoreButton onPress={onMore} /> : null}
+        </View>
+      ) : onMore ? (
+        <MoreButton onPress={onMore} />
+      ) : null}
     </View>
   );
 }
@@ -634,6 +714,8 @@ export function PostView({
   onPress,
   rest,
   onPhotoShown,
+  preview,
+  mute,
 }: {
   post: Post;
   width: number;
@@ -648,6 +730,10 @@ export function PostView({
   onPress?: (photo: ViewInstance | null, page: number) => void;
   /** See Photos' `onShown`. */
   onPhotoShown?: (page: number, shown: boolean) => void;
+  /** How its song's preview is going, if it's the one playing in the feed (see usePreview). */
+  preview?: PreviewState | null;
+  /** The feed's mute, beside its song line. */
+  mute?: FeedMute;
 }) {
   const { ref, open, opened, menu } = usePostMenu(choices);
   // The photo showing, and which it is, for `onPress`, and for `photoRef` too.
@@ -683,6 +769,8 @@ export function PostView({
         aboveStyle={lifted ? undefined : aboveStyle}
         belowStyle={lifted ? undefined : belowStyle}
         onPhotoShown={lifted ? undefined : onPhotoShown}
+        preview={lifted ? undefined : preview}
+        mute={lifted ? undefined : mute}
         // Pinched to zoom in the feed, not in the copy lifted with its menu.
         zoomId={lifted ? undefined : post.id}
       />
@@ -694,6 +782,9 @@ export function PostView({
             time={lifted ? undefined : whenOf(post.createdAt)}
             muted={post.kind === "note"}
             onMore={moreOnSong ? undefined : more}
+            // A song post has no song line to put its mute beside, so it goes by its ⋮.
+            mute={!lifted && post.kind === "song" ? mute : undefined}
+            preview={!lifted && post.kind === "song" ? preview : undefined}
           />
         </Animated.View>
       )}

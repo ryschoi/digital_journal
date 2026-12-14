@@ -15,6 +15,7 @@ import { FILTER_DROP, FILTER_HEIGHT, FILTER_ROOM, filterKey, filterPosts, NO_FIL
 import { CollectionsPage } from '@/components/collections/CollectionsPage';
 import { logSlowRender, watchStalls } from '@/lib/perfLog';
 import { useJournal } from '@/posts/usePosts';
+import { useIsFocused } from 'expo-router';
 import { useTheme } from '@/theme/useTheme';
 
 import { PagerContext } from './pager';
@@ -79,6 +80,8 @@ function HomePages() {
   const x = useSharedValue(0);
   // Opens on the posts.
   const [page, setPage] = useState(PHOTOS);
+  // Not while another screen (a collection, settings) is over it.
+  const focused = useIsFocused();
   const shown = useSharedValue(PHOTOS);
   const onScroll = useAnimatedScrollHandler((e) => {
     x.set(e.contentOffset.x);
@@ -127,6 +130,8 @@ function HomePages() {
         onView={onView}
         loadingMore={loadingMore}
         waiting={waiting}
+        // Its feed plays songs only while the Posts page is the one showing.
+        active={page === PHOTOS && focused}
         map={(wiring) => (
           // A new map for each filter, so it opens again on the newest of them.
           <PhotoMap key={filterKey(filter)} posts={shownPosts} collections={collections} topInset={postsTop} loadingMore={loadingMore} waiting={waiting} {...wiring} />
