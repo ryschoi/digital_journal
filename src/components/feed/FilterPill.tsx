@@ -1,6 +1,7 @@
-import { Text as RNText, View } from 'react-native';
+import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
+import { Pressable, Text as RNText, View } from 'react-native';
 
-import { ICON_SIZE } from '@/theme/controls';
+import { hitSlopFor, ICON_SIZE, PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Glass } from './Glass';
@@ -30,6 +31,44 @@ export function FilterPill({ label, on }: { label: string; on: boolean }) {
         <Icon ios="chevron.down" material="expand_more" size={ICON_SIZE.small} color={color} />
       </View>
     </Glass>
+  );
+}
+
+/**
+ * A button in the filter pills' size (as on the Posts page): the same glass, height and smaller words, its symbol before
+ * them (where a filter has its ▾ after), and bright. For "+ New" on the Collections page.
+ */
+export function PillButton({
+  label,
+  ios,
+  material,
+  onPress,
+  accessibilityLabel,
+}: {
+  label: string;
+  ios: SFSymbol;
+  material: AndroidSymbol;
+  onPress: () => void;
+  accessibilityLabel?: string;
+}) {
+  const { colors, space, type } = useTheme();
+  // Bright, as the app's other buttons are: it's always there to use.
+  const color = colors.onBoard;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      hitSlop={hitSlopFor(FILTER_PILL)}
+      style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
+    >
+      <Glass style={{ height: FILTER_PILL, borderRadius: FILTER_PILL / 2 }}>
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: space[1], paddingLeft: space[3], paddingRight: space[4] }}>
+          <Icon ios={ios} material={material} size={ICON_SIZE.small} color={color} />
+          <RNText style={[type.footnote, { fontWeight: '600', color }]}>{label}</RNText>
+        </View>
+      </Glass>
+    </Pressable>
   );
 }
 

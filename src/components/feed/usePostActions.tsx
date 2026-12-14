@@ -33,7 +33,7 @@ function confirmDelete(onConfirm: () => void) {
   ]);
 }
 
-/** A post's menu: a song's cover size, then Add to Collection, Edit and Delete. */
+/** A post's menu: a song's cover size, then Edit collections, Edit post and Delete. */
 function postChoices(p: Post, onChange: (content: PostContent) => void, onCollect: () => void, onEdit: () => void, onDelete: () => void): PostChoices {
   return {
     cover:
@@ -41,8 +41,8 @@ function postChoices(p: Post, onChange: (content: PostContent) => void, onCollec
         ? { size: p.size ?? 'default', onChange: (size) => onChange({ kind: 'song', song: p.song, note: p.note, size: size === 'large' ? 'large' : undefined, date: p.date }) }
         : undefined,
     actions: [
-      { label: 'Add to Collection', systemImage: 'rectangle.stack.badge.plus', materialIcon: 'library_add', onPress: onCollect },
-      { label: 'Edit', systemImage: 'pencil', materialIcon: 'edit', onPress: onEdit },
+      { label: 'Edit collections', systemImage: 'rectangle.stack.badge.plus', materialIcon: 'library_add', onPress: onCollect },
+      { label: 'Edit post', systemImage: 'pencil', materialIcon: 'edit', onPress: onEdit },
       { label: 'Delete', systemImage: 'trash', materialIcon: 'delete', destructive: true, onPress: onDelete },
     ],
   };

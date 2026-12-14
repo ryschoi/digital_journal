@@ -22,15 +22,39 @@ const RULES: { id: string; name: string; has: (post: Post, now: Date) => boolean
       return post.createdAt >= since.getTime() && post.createdAt <= now.getTime();
     },
   },
-  // Posted any time before noon (in the phone's time zone).
-  { id: 'morning', name: 'Morning time', has: (post) => new Date(post.createdAt).getHours() < 12 },
 ];
 
-/** The premade collections that have something in them, from `posts`, in the order above. */
+/** Whether a post has a picture to be a cover: photos, or a song's album cover. */
+const pictured = (p: Post) => p.kind === 'photo' || (p.kind === 'song' && !!p.song.artworkUrl);
+
+/**
+ * The premade collections that have something in them, from `posts`, in the order above. Each one's cover is a post not
+ * already in one before it (so "This past month" shows one from before this past week), its newest with a picture; failing
+ * that, any with a picture that isn't already a cover; failing that, its newest with a picture, as a collection's usually is.
+ */
 export function smartCollections(posts: Post[], now: Date = new Date()): Collection[] {
+  const newestFirst = [...posts].sort((a, b) => b.createdAt - a.createdAt);
+  const before = new Set<string>();
+  const covers = new Set<string>();
   return RULES.flatMap((rule) => {
-    const postIds = posts.filter((p) => rule.has(p, now)).map((p) => p.id);
-    if (postIds.length === 0) return [];
-    return [{ kind: 'collection' as const, id: `${SMART_PREFIX}${rule.id}`, name: rule.name, postIds, createdAt: 0, updatedAt: 0, smart: true as const }];
+    const inIt = newestFirst.filter((p) => rule.has(p, now));
+    if (inIt.length === 0) return [];
+    const withPicture = inIt.filter(pictured);
+    const coverPost =
+      withPicture.find((p) => !before.has(p.id)) ?? withPicture.find((p) => !covers.has(p.id)) ?? withPicture[0];
+    inIt.forEach((p) => before.add(p.id));
+    if (coverPost) covers.add(coverPost.id);
+    return [
+      {
+        kind: 'collection' as const,
+        id: `${SMART_PREFIX}${rule.id}`,
+        name: rule.name,
+        postIds: inIt.map((p) => p.id),
+        ...(coverPost ? { cover: { postId: coverPost.id, ...(coverPost.kind === 'photo' ? { photo: 0 } : {}) } } : {}),
+        createdAt: 0,
+        updatedAt: 0,
+        smart: true as const,
+      },
+    ];
   });
 }

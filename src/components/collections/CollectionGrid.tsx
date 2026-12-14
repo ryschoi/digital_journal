@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { memo, useMemo } from 'react';
-import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, Text as RNText, useWindowDimensions, View } from 'react-native';
+import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, StyleSheet, Text as RNText, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mark } from '@/lib/perfLog';
@@ -11,7 +11,7 @@ import { forgetCollection, rememberCollection } from '@/posts/usePosts';
 import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
-import { GlassButton } from '../feed/Glass';
+import { PillButton } from '../feed/FilterPill';
 import { PostCover, postsIn } from './CollectionCover';
 import { useNamePrompt } from './useNamePrompt';
 
@@ -30,18 +30,25 @@ export function confirmDeleteCollection(name: string, onConfirm: () => void) {
 
 /** Room between covers, across and down. */
 const COVER_GAP = 16;
+/** How much of the board's scrim lies over a premade one's cover, so its name on it reads: darkened, not dark. */
+const TITLED_DIM = 0.75;
 
-/** One collection: its cover, then its name and how many posts are in it. Tap to open; hold to rename or delete (yours only). */
+/**
+ * One collection: its cover, then its name and how many posts are in it. Tap to open; hold to rename or delete (yours only).
+ * `titled` (the premade ones): its name's on its cover instead, which is darkened for it, with just the count below.
+ */
 const CollectionTile = memo(function CollectionTile({
   collection,
   posts,
   size,
   onLongPress,
+  titled = false,
 }: {
   collection: Collection;
   posts: Post[];
   size: number;
   onLongPress?: (c: Collection) => void;
+  titled?: boolean;
 }) {
   const { colors, space, type } = useTheme();
   const count = posts.length;
@@ -60,11 +67,21 @@ const CollectionTile = memo(function CollectionTile({
     >
       <View style={{ width: size, height: size, borderRadius: RADIUS, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.board }}>
         <PostCover posts={posts} size={size} cover={collection.cover} />
+        {titled ? (
+          <View style={[StyleSheet.absoluteFill, { justifyContent: 'flex-end', padding: space[3] }]}>
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.boardScrim, opacity: TITLED_DIM }]} />
+            <RNText numberOfLines={2} style={[type.sheetTitle, { color: colors.onBoard }]}>
+              {collection.name}
+            </RNText>
+          </View>
+        ) : null}
       </View>
       <View style={{ gap: 2 }}>
-        <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
-          {collection.name}
-        </RNText>
+        {titled ? null : (
+          <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
+            {collection.name}
+          </RNText>
+        )}
         <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>{items}</RNText>
       </View>
     </Pressable>
@@ -130,15 +147,14 @@ export function CollectionGrid({ collections, premade, posts }: { collections: C
         contentContainerStyle={{ paddingTop: space[2], paddingBottom: insets.bottom + BOTTOM_SPACE + space[5], gap: space[5] }}
       >
         <View style={{ paddingHorizontal: PAD, flexDirection: 'row', justifyContent: 'flex-end' }}>
-          <GlassButton ios="plus" material="add" label="New" accessibilityLabel="New collection" onPress={newCollection} />
+          <PillButton ios="plus" material="add" label="New" accessibilityLabel="New collection" onPress={newCollection} />
         </View>
 
         {shelf.length > 0 ? (
           <View style={{ gap: space[3] }}>
-            <RNText style={heading}>Premade</RNText>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: PAD, gap: COVER_GAP }}>
               {shelf.map(({ c, inIt }) => (
-                <CollectionTile key={c.id} collection={c} posts={inIt} size={tile} />
+                <CollectionTile key={c.id} collection={c} posts={inIt} size={tile} titled />
               ))}
             </ScrollView>
           </View>

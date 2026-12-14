@@ -223,7 +223,7 @@ export default function CollectionScreen() {
     if (!post) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     const { actions } = choicesFor(post);
-    const edit = actions.filter((a) => a.label === "Edit");
+    const edit = actions.filter((a) => a.label === "Edit post");
     const del = actions.filter((a) => a.label === "Delete");
     showActionSheet({
       actions: [

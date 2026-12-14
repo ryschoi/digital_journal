@@ -14,9 +14,20 @@ test('this past week and month go by how long ago', () => {
   assert.deepEqual(got['This past month'], ['today', 'lastWeek']);
 });
 
-test('morning time is before noon, whatever the day', () => {
-  const got = ids([post('early', new Date(2026, 5, 1, 6, 30)), post('late', new Date(2026, 5, 1, 12, 0)), post('night', new Date(2026, 5, 1, 23, 0))]);
-  assert.deepEqual(got['Morning time'], ['early']);
+const photo = (id: string, at: Date): Post =>
+  ({ id, createdAt: at.getTime(), updatedAt: at.getTime(), kind: 'photo', photos: [{ jpeg: '', width: 1, height: 1 }] }) as unknown as Post;
+const covers = (posts: Post[]) => Object.fromEntries(smartCollections(posts, now).map((c) => [c.name, c.cover?.postId]));
+
+test('the past month\'s cover is from before this past week', () => {
+  const got = covers([photo('today', new Date(2026, 11, 10, 14)), photo('yesterday', new Date(2026, 11, 9, 14)), photo('lastWeek', new Date(2026, 11, 1, 14))]);
+  assert.equal(got['This past week'], 'today');
+  assert.equal(got['This past month'], 'lastWeek');
+});
+
+test('with nothing from before the week, the month still shows another picture', () => {
+  const got = covers([photo('today', new Date(2026, 11, 10, 14)), photo('yesterday', new Date(2026, 11, 9, 14))]);
+  assert.equal(got['This past week'], 'today');
+  assert.equal(got['This past month'], 'yesterday');
 });
 
 test('an empty one is left out', () => {
