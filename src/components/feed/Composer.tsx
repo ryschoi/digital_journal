@@ -145,8 +145,10 @@ export function Composer({
   onPostBatch?: (drafts: Draft[]) => void;
   onClose: () => void;
 }) {
+  const { colors } = useTheme();
   return (
-    <Modal visible={draft !== null || !!batch} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    // backdropColor: the sheet's own colour, or the Modal's default white shows round its corners.
+    <Modal visible={draft !== null || !!batch} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.board} onRequestClose={onClose}>
       {/* Keyed so each draft starts from its own text. */}
       {batch ? (
         <BatchSheet drafts={batch} onPost={onPostBatch ?? (() => {})} onClose={onClose} />
@@ -524,16 +526,18 @@ function Sheet({
   }));
   // The song as it'll look, without what's being typed below. (Photos have their own layout.)
   const dateField = (
-    <View style={{ marginTop: space[3], gap: space[2] }}>
-      <DateField value={shownDate} onChange={setDate} />
-      {shortcut ? (
-        <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={TEXT_HIT_SLOP} style={({ pressed }) => ({ alignSelf: 'flex-start', opacity: pressed ? PRESSED_OPACITY : 1 })}>
-          {/* The system font, as the date above it (the app's Text would bring its own). */}
-          <RNText style={[type.sheetBody, { color: colors.onBoardSelected }]}>{shortcut.label}</RNText>
-        </Pressable>
-      ) : null}
+    <View style={{ marginTop: space[3], gap: space[5] }}>
       {/* A new post can go straight into collections; an existing one's are changed from its menu. */}
       {editing ? null : <CollectionField value={collections} onChange={setCollections} />}
+      <View style={{ gap: space[2] }}>
+        <DateField value={shownDate} onChange={setDate} />
+        {shortcut ? (
+          <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={TEXT_HIT_SLOP} style={({ pressed }) => ({ alignSelf: 'flex-start', opacity: pressed ? PRESSED_OPACITY : 1 })}>
+            {/* The system font, as the date above it (the app's Text would bring its own). */}
+            <RNText style={[type.sheetBody, { color: colors.onBoardSelected }]}>{shortcut.label}</RNText>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
   const media = draft.content.kind === 'song' ? { ...draft.content, note: undefined, size } : null;

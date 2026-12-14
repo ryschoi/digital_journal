@@ -41,7 +41,7 @@ export function SongSheet({
   }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.bg} onRequestClose={onClose}>
       <View style={{ flex: 1, backgroundColor: colors.bg, padding: space[5], gap: space[4] }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text variant="h2">{editing ? 'Edit song link' : 'Add a Song'}</Text>

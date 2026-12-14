@@ -9,7 +9,7 @@ import { useTheme } from '@/theme/useTheme';
 import { Icon } from './Icon';
 
 /**
- * In the post sheet, under the date: which collections the new post goes in. A row that opens the collections sheet (to tick
+ * In the post sheet, above the date: which collections the new post goes in. A row that opens the collections sheet (to tick
  * them, or start a new one), and under it a chip for each collection, to tap in or out without opening it; new ones come
  * first. They're saved with the post.
  */
@@ -45,7 +45,8 @@ export function CollectionField({ value, onChange }: { value: CollectionChoice; 
     </Pressable>
   );
   return (
-    <>
+    // Its own box, so the chips stay close under the row whatever space the sheet puts round the field.
+    <View style={{ gap: space[2] }}>
       <Pressable
         onPress={() => setOpen(true)}
         accessibilityRole="button"
@@ -59,7 +60,10 @@ export function CollectionField({ value, onChange }: { value: CollectionChoice; 
           paddingBottom: 8,
         })}
       >
-        <Icon ios="rectangle.stack.badge.plus" material="library_add" size={18} color={colors.onBoard} />
+        {/* Nudged in a little, to look in line with the date below it. */}
+        <View style={{ marginLeft: 2 }}>
+          <Icon ios="rectangle.stack.badge.plus" material="library_add" size={18} color={colors.onBoard} />
+        </View>
         <View style={{ flex: 1 }}>
           <RNText numberOfLines={1} style={[type.sheetBody, { color: colors.onBoard }]}>
             Add to Collection
@@ -75,7 +79,8 @@ export function CollectionField({ value, onChange }: { value: CollectionChoice; 
           contentContainerStyle={{ gap: space[2] }}
         >
           {value.added.map((name, i) => chip(`new-${i}`, name, true, () => onChange({ ...value, added: value.added.filter((_, j) => j !== i) })))}
-          {collections.map((c) => chip(c.id, c.name, value.ids.includes(c.id), () => toggle(c.id)))}
+          {/* As on the collections page: most recently changed first. */}
+          {[...collections].sort((a, b) => b.updatedAt - a.updatedAt).map((c) => chip(c.id, c.name, value.ids.includes(c.id), () => toggle(c.id)))}
         </ScrollView>
       ) : null}
       <CollectionChooser
@@ -89,6 +94,6 @@ export function CollectionField({ value, onChange }: { value: CollectionChoice; 
         }}
         onClose={() => setOpen(false)}
       />
-    </>
+    </View>
   );
 }

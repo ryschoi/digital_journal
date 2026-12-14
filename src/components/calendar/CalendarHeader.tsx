@@ -9,7 +9,7 @@ import { SettingsButton } from '@/components/calendar/SettingsButton';
 import { GlassButton } from '@/components/feed/Glass';
 import { Icon } from '@/components/feed/Icon';
 import type { PhotosView } from '@/components/feed/MapFeed';
-import { ICON_SIZE, PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
+import { BUTTON_SIZE, hitSlopFor, ICON_SIZE, PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 /** The Posts page, the first. */
@@ -25,8 +25,8 @@ const BLUR_BELOW = 20;
 /**
  * The names of the pages along the top: Posts, Collections, Songs, the one you're
  * on (`page`) brightest. Tap one to go to it, or swipe along it to turn the pages, even from the photo map, which keeps sideways drags for itself. It
- * stays put while the pages move under it. On the Posts page, a button on the right switches it between the grid and the
- * feed (`view`, `onView`).
+ * stays put while the pages move under it. On the Posts page, a bare button on the right switches it between the grid and the
+ * feed (`view`, `onView`), left of the profile button.
  */
 export function CalendarHeader({
   page,
@@ -76,8 +76,8 @@ export function CalendarHeader({
           right={
             page === PHOTOS ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
+                <ViewToggle view={view} onView={onView} views={['grid', 'feed']} bare />
                 <SettingsButton />
-                <ViewToggle view={view} onView={onView} views={['grid', 'feed']} />
               </View>
             ) : undefined
           }
@@ -89,36 +89,59 @@ export function CalendarHeader({
 
 /**
  * Switches posts between the views they show in (see MapFeed; the map and the feed unless `views` says otherwise), one after
- * the other: its icon is the next one's, in a glass circle like the header's other buttons, and turns in on each switch, but not as the button appears.
+ * the other: its icon is the next one's, in a glass circle like the header's other buttons (or on its own, `bare`, as on the Posts
+ * page), and turns in on each switch, but not as the button appears.
  */
 export function ViewToggle({
   view,
   onView,
   views = ['map', 'feed'],
+  bare = false,
 }: {
   view: PhotosView;
   onView: (view: PhotosView) => void;
   views?: PhotosView[];
+  bare?: boolean;
 }) {
   const next = views[(views.indexOf(view) + 1) % views.length];
   const { colors } = useTheme();
+  const accessibilityLabel = next === 'feed' ? 'Show as a feed' : next === 'grid' ? 'Show as a grid' : 'Show on the map';
+  // Keyed, so each switch turns the new icon in.
+  const icon = (
+    <Animated.View key={view} entering={ICON_IN}>
+      {next === 'feed' ? (
+        <Icon ios="scroll" material="list" size={ICON_SIZE.regular} color={colors.onBoard} />
+      ) : next === 'grid' ? (
+        <Icon ios="square.grid.3x3" material="grid_view" size={ICON_SIZE.regular} color={colors.onBoard} />
+      ) : (
+        <Icon ios="photo.on.rectangle.angled" material="dashboard" size={ICON_SIZE.regular} color={colors.onBoard} />
+      )}
+    </Animated.View>
+  );
   return (
     <LayoutAnimationConfig skipEntering>
-      <GlassButton
-        onPress={() => onView(next)}
-        accessibilityLabel={next === 'feed' ? 'Show as a feed' : next === 'grid' ? 'Show as a grid' : 'Show on the map'}
-      >
-        {/* Keyed, so each switch turns the new icon in. */}
-        <Animated.View key={view} entering={ICON_IN}>
-          {next === 'feed' ? (
-            <Icon ios="list.bullet" material="list" size={ICON_SIZE.regular} color={colors.onBoard} />
-          ) : next === 'grid' ? (
-            <Icon ios="square.grid.3x3" material="grid_view" size={ICON_SIZE.regular} color={colors.onBoard} />
-          ) : (
-            <Icon ios="photo.on.rectangle.angled" material="dashboard" size={ICON_SIZE.regular} color={colors.onBoard} />
-          )}
-        </Animated.View>
-      </GlassButton>
+      {bare ? (
+        // The glass button's footprint, without the glass, so the header doesn't shift.
+        <Pressable
+          onPress={() => onView(next)}
+          accessibilityRole="button"
+          accessibilityLabel={accessibilityLabel}
+          hitSlop={hitSlopFor(BUTTON_SIZE.regular)}
+          style={({ pressed }) => ({
+            width: BUTTON_SIZE.regular,
+            height: BUTTON_SIZE.regular,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed ? PRESSED_OPACITY : 1,
+          })}
+        >
+          {icon}
+        </Pressable>
+      ) : (
+        <GlassButton onPress={() => onView(next)} accessibilityLabel={accessibilityLabel}>
+          {icon}
+        </GlassButton>
+      )}
     </LayoutAnimationConfig>
   );
 }

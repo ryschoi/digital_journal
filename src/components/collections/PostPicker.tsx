@@ -55,8 +55,9 @@ const CHUNK = 24;
  * by the filters at the top. The ones in the collection start ticked; tap a card to tick or untick it, then Done to save them.
  */
 export function PostPicker({ collection, posts, visible, onClose }: { collection: Collection; posts: Post[]; visible: boolean; onClose: () => void }) {
+  const { colors } = useTheme();
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.board} onRequestClose={onClose}>
       {/* Started afresh each time it opens, from what's in the collection then. */}
       {/* Gestures (the scroll bar's) need a root of their own inside a modal on Android. */}
       <GestureHandlerRootView style={{ flex: 1 }}>{visible ? <Sheet collection={collection} posts={posts} onClose={onClose} /> : null}</GestureHandlerRootView>

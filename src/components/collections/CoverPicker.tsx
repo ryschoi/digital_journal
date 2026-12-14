@@ -22,8 +22,9 @@ const GAP = 2;
  * to make it the cover.
  */
 export function CoverPicker({ collection, posts, visible, onClose }: { collection: Collection; posts: Post[]; visible: boolean; onClose: () => void }) {
+  const { colors } = useTheme();
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.board} onRequestClose={onClose}>
       {/* Started afresh each time it opens, from the cover then. */}
       {visible ? <Sheet collection={collection} posts={posts} onClose={onClose} /> : null}
     </Modal>

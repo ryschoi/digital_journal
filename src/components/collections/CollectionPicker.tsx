@@ -9,6 +9,7 @@ import { rememberCollection } from '@/posts/usePosts';
 import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
+import { Glass } from '../feed/Glass';
 import { Icon } from '../feed/Icon';
 import { SheetToolbar } from '../feed/SheetToolbar';
 import { CollectionCover, postsIn } from './CollectionCover';
@@ -36,6 +37,7 @@ export function CollectionPicker({
   collections: Collection[];
   onClose: () => void;
 }) {
+  const { colors } = useTheme();
   const save = async (p: Post, { ids, added }: CollectionChoice) => {
     onClose();
     const ticked = new Set(ids);
@@ -46,7 +48,7 @@ export function CollectionPicker({
     for (const name of added) rememberCollection(await createCollection(name, [p.id]));
   };
   return (
-    <Modal visible={post !== null} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={post !== null} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.board} onRequestClose={onClose}>
       {/* Keyed so each post starts from the collections it's in. */}
       {post ? (
         <Sheet
@@ -82,8 +84,9 @@ export function CollectionChooser({
   onDone: (choice: CollectionChoice) => void;
   onClose: () => void;
 }) {
+  const { colors } = useTheme();
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.board} onRequestClose={onClose}>
       {visible ? <Sheet cover={[]} initial={chosen} posts={posts} collections={collections} onDone={onDone} onClose={onClose} /> : null}
     </Modal>
   );
@@ -153,16 +156,17 @@ function Sheet({
           accessibilityRole="button"
           style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space[4], paddingVertical: space[2], opacity: pressed ? PRESSED_OPACITY : 1 })}
         >
-          <View style={{ width: THUMB, height: THUMB, borderRadius: 10, borderCurve: 'continuous', backgroundColor: colors.widgetFill, alignItems: 'center', justifyContent: 'center' }}>
+          <Glass style={{ width: THUMB, height: THUMB, borderRadius: 10, borderCurve: 'continuous', alignItems: 'center', justifyContent: 'center' }}>
             <Icon ios="plus" material="add" size={18} color={colors.onBoard} />
-          </View>
+          </Glass>
           <RNText style={[type.sheetBody, { color: colors.onBoard }]}>New Collection</RNText>
         </Pressable>
 
         {added.map((name, i) =>
           row(`new-${i}`, <CollectionCover posts={cover} size={THUMB} radius={10} />, name, 'New', true, () => setAdded((a) => a.filter((_, j) => j !== i))),
         )}
-        {collections.map((c) => {
+        {/* As on the collections page: most recently changed first. */}
+        {[...collections].sort((a, b) => b.updatedAt - a.updatedAt).map((c) => {
           const inIt = postsIn(c, byId);
           const count = inIt.length;
           return row(
