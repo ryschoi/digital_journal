@@ -613,12 +613,12 @@ export function PostCaption({
 }
 
 /** A post's ⋮, for its menu as a sheet. */
-function MoreButton({ onPress }: { onPress: () => void }) {
+export function MoreButton({ onPress, accessibilityLabel = "Post options" }: { onPress: () => void; accessibilityLabel?: string }) {
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel="Post options"
+      accessibilityLabel={accessibilityLabel}
       // The dots are tiny, so the tap area reaches well past them.
       hitSlop={{ top: 12, bottom: 12, left: 16, right: 16 }}
       style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}

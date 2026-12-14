@@ -10,6 +10,7 @@ import {
   type ViewInstance,
 } from "react-native";
 import Animated, {
+  Easing,
   Extrapolation,
   FadeIn,
   FadeOut,
@@ -21,7 +22,9 @@ import Animated, {
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useDerivedValue,
+  useReducedMotion,
   useSharedValue,
+  withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
@@ -29,6 +32,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { BOTTOM_SPACE, PAD, RADIUS } from "@/components/BoardHeader";
 import { GlassButton } from "@/components/feed/Glass";
+import { KebabMenu } from "@/components/feed/KebabMenu";
+import { useHome } from "@/components/home/Home";
 import { Text } from "@/components/ui";
 import { songsOf, type Post, type SongOf } from "@/posts/types";
 import { usePreview } from "@/posts/usePreview";
@@ -44,6 +49,8 @@ export const COVER = 160;
 export const OUTLINE = 5;
 /** How much further down the front cover (and the stacks with it) sits, past just below the middle. */
 export const COVERS_LOWER = 36;
+/** How long a song's note takes to unroll to its full length, or back. */
+const NOTE_MS = 280;
 /** How far to scroll to bring the next song to the front. */
 export const STEP = 80;
 /** How far into the usual bottom room the scroll bar sits, as on the photo map. */
@@ -207,15 +214,42 @@ export const SongStack = memo(function SongStack({ posts, active = true }: { pos
   const [frontIndex, setFrontIndex] = useState(0);
   // The front song's 30-second preview plays while this page shows, and loops until another comes to the front.
   const [muted, setMuted] = useState(false);
-  usePreview(songs[Math.min(frontIndex, songs.length - 1)]?.song ?? null, active && songs.length > 0, [], false, songs[Math.min(frontIndex, songs.length - 1)]?.id ?? null, true, muted);
+  const { openPost } = useHome();
+  const { state: preview } = usePreview(songs[Math.min(frontIndex, songs.length - 1)]?.song ?? null, active && songs.length > 0, [], false, songs[Math.min(frontIndex, songs.length - 1)]?.id ?? null, true, muted);
   // The front song's note shows two lines; if it's longer, tapping it shows all of it, with the covers blurred below it.
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteLong, setNoteLong] = useState(false);
+  // While it opens, is open, or closes, the whole note is drawn, in a box whose height unrolls between two lines' and all of it.
+  const [noteFull, setNoteFull] = useState(false);
+  const noteShort = useSharedValue(0);
+  const noteTall = useSharedValue(0);
+  const noteHeight = useSharedValue(0);
+  const noteOpenShown = useDerivedValue(() => noteOpen);
+  const scrubHidden = noteOpenShown;
+  const noteBox = useAnimatedStyle(() => ({ height: noteHeight.value, overflow: "hidden" }));
+  const still = useReducedMotion();
+  function openNote() {
+    noteHeight.set(noteShort.value);
+    setNoteFull(true);
+    setNoteOpen(true);
+    noteHeight.set(withTiming(noteTall.value, { duration: still ? 0 : NOTE_MS, easing: Easing.out(Easing.cubic) }));
+  }
+  function closeNote() {
+    setNoteOpen(false);
+    noteHeight.set(
+      withTiming(noteShort.value, { duration: still ? 0 : NOTE_MS, easing: Easing.out(Easing.cubic) }, (done) => {
+        if (done) runOnJS(setNoteFull)(false);
+      }),
+    );
+  }
+  // The mute button steps aside while the note's open, as the scroll bar does.
+  const muteStyle = useAnimatedStyle(() => ({ opacity: withTiming(noteOpenShown.value ? 0 : 1, { duration: 150 }) }));
   // On Android, what the blur blurs.
   const blurTarget = useRef<ViewInstance>(null);
   function frontChanged(i: number) {
     setFrontIndex(i);
     setNoteOpen(false);
+    setNoteFull(false);
     void Haptics.selectionAsync();
   }
   useAnimatedReaction(
@@ -264,7 +298,6 @@ export const SongStack = memo(function SongStack({ posts, active = true }: { pos
     "worklet";
     scrollTo(ref, 0, end - Math.round(at.value) * STEP, true);
   };
-  const scrubHidden = useDerivedValue(() => noteOpen);
 
   const front = useMemo(
     () =>
@@ -372,11 +405,12 @@ export const SongStack = memo(function SongStack({ posts, active = true }: { pos
           <Animated.View
             entering={FadeIn.duration(200)}
             exiting={FadeOut.duration(200)}
-            style={StyleSheet.absoluteFill}
+            // Down to the bottom of the screen, like the covers, so the blur doesn't stop in a line where the container ends.
+            style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: -below }}
           >
             <NoteBlur target={blurTarget} />
             <Pressable
-              onPress={() => setNoteOpen(false)}
+              onPress={closeNote}
               accessibilityRole="button"
               accessibilityLabel="Close note"
               style={StyleSheet.absoluteFill}
@@ -384,15 +418,19 @@ export const SongStack = memo(function SongStack({ posts, active = true }: { pos
           </Animated.View>
         ) : null}
 
-        {/* Mute or unmute the preview of the front song. */}
-        <View style={{ position: "absolute", right: PAD, bottom: space[3] }}>
+        {/* Mute or unmute the preview of the front song; grayed out when it has none to play. */}
+        <Animated.View
+          pointerEvents={noteOpen ? "none" : "auto"}
+          style={[{ position: "absolute", right: PAD, bottom: space[3] }, muteStyle]}
+        >
           <GlassButton
             ios={muted ? "speaker.slash.fill" : "speaker.wave.2.fill"}
             material={muted ? "volume_off" : "volume_up"}
-            accessibilityLabel={muted ? "Unmute" : "Mute"}
+            accessibilityLabel={preview === "none" ? "No preview for this song" : muted ? "Unmute" : "Mute"}
             onPress={() => setMuted((m) => !m)}
+            disabled={preview === "none"}
           />
-        </View>
+        </Animated.View>
 
         {/* The front song's details and note, in the empty corner above the stack. */}
         <View
@@ -405,45 +443,72 @@ export const SongStack = memo(function SongStack({ posts, active = true }: { pos
             gap: 2,
           }}
         >
-          <RNText
-            numberOfLines={2}
-            style={[type.widgetText, { color: colors.onBoard }]}
-          >
-            {current.song.title}
-          </RNText>
-          {current.song.artist ? (
-            <RNText
-              numberOfLines={1}
-              style={[type.widgetCaption, { color: colors.onBoardMuted }]}
-            >
-              {current.song.artist}
-            </RNText>
-          ) : null}
-          <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
-            {new Date(current.createdAt).toLocaleDateString(undefined, {
-              weekday: "short",
-              month: "short",
-              day: "numeric",
-            })}
-          </RNText>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[3] }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <RNText
+                numberOfLines={2}
+                style={[type.widgetText, { color: colors.onBoard }]}
+              >
+                {current.song.title}
+              </RNText>
+              {current.song.artist ? (
+                <RNText
+                  numberOfLines={1}
+                  style={[type.widgetCaption, { color: colors.onBoardMuted }]}
+                >
+                  {current.song.artist}
+                </RNText>
+              ) : null}
+              <RNText style={[type.widgetCaption, { color: colors.onBoardMuted }]}>
+                {new Date(current.createdAt).toLocaleDateString(undefined, {
+                  weekday: "short",
+                  month: "short",
+                  day: "numeric",
+                })}
+              </RNText>
+            </View>
+            {/* ⋮ beside the title, as on a post in the feed; on iOS its choices open in the system's pull-down menu. */}
+            <View style={{ height: type.widgetText.lineHeight, justifyContent: "center" }}>
+              <KebabMenu
+                accessibilityLabel="Song options"
+                actions={[
+                  {
+                    label: "Go to in feed",
+                    systemImage: "scroll",
+                    materialIcon: "list",
+                    onPress: () => openPost(current.id),
+                  },
+                ]}
+              />
+            </View>
+          </View>
           {current.note?.trim() ? (
             // The note written with it, as under a post in the feed.
             <Pressable
               disabled={!noteLong}
-              onPress={() => setNoteOpen((open) => !open)}
+              onPress={noteOpen ? closeNote : openNote}
               accessibilityRole="button"
               accessibilityState={{ expanded: noteOpen }}
-              style={{ marginTop: space[2] }}
+              // Kept in from the right, clear of the top of the song stack.
+              style={{ marginTop: space[2], marginRight: space[7] }}
             >
-              <RNText
-                numberOfLines={noteOpen ? undefined : 2}
-                style={[type.postCaption, { color: colors.onBoard }]}
-              >
-                {current.note.trim()}
-              </RNText>
-              {/* The whole note, unseen, to tell whether it's longer than two lines. */}
+              {noteFull ? (
+                <Animated.View style={noteBox}>
+                  <RNText style={[type.postCaption, { color: colors.onBoard }]}>{current.note.trim()}</RNText>
+                </Animated.View>
+              ) : (
+                <RNText
+                  numberOfLines={2}
+                  onLayout={(e) => noteShort.set(e.nativeEvent.layout.height)}
+                  style={[type.postCaption, { color: colors.onBoard }]}
+                >
+                  {current.note.trim()}
+                </RNText>
+              )}
+              {/* The whole note, unseen, to tell whether it's longer than two lines, and how tall it is. */}
               <RNText
                 aria-hidden
+                onLayout={(e) => noteTall.set(e.nativeEvent.layout.height)}
                 onTextLayout={(e) =>
                   setNoteLong(e.nativeEvent.lines.length > 2)
                 }
