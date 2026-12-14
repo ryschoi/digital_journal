@@ -10,7 +10,6 @@ import { PhotoMap } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
 import { MapFeed, type MapFeedHandle, type PhotosView } from '@/components/feed/MapFeed';
 import { PhotoZoomProvider } from '@/components/feed/PhotoZoom';
-import { PostGrid } from '@/components/feed/PostGrid';
 import { CollectionsPage } from '@/components/collections/CollectionsPage';
 import { useJournal } from '@/posts/usePosts';
 import { useTheme } from '@/theme/useTheme';
@@ -45,8 +44,8 @@ const PAGES = 3;
 
 /**
  * The app's pages side by side, swiped between: your posts, your collections, and
- * every song, under a header naming them. It opens on the posts, which show in a grid (a finger over one enlarges it) or, switched
- * from the header, on the map or as a feed of every post one after another (where new posts are made). There's no history: wherever you go is where you
+ * every song, under a header naming them. It opens on the posts, scattered down the map or, switched
+ * from the header, as a feed of every post one after another (where new posts are made). There's no history: wherever you go is where you
  * are, so there's nothing to go back to.
  */
 export function Home() {
@@ -62,8 +61,8 @@ function HomePages() {
   const headerHeight = useHeaderHeight();
   const { posts, collections, smartCollections, loadingMore, waiting } = useJournal();
   const [locked, setLocked] = useState(false);
-  // The Posts page: the grid, the map or the feed (see MapFeed), for the header's button.
-  const [photosView, setPhotosView] = useState<PhotosView>('grid');
+  // The Posts page: the map or the feed (see MapFeed), for the header's button.
+  const [photosView, setPhotosView] = useState<PhotosView>('map');
   const mapFeed = useRef<MapFeedHandle>(null);
 
   const pager = useAnimatedRef<Animated.ScrollView>();
@@ -104,7 +103,7 @@ function HomePages() {
     [pager, width],
   );
 
-  // The Posts page: the grid (which pinches out into the timeline), the map or the feed.
+  // The Posts page: the map or the feed.
   const postsPage = (feed: typeof mapFeed, onView: (view: PhotosView) => void) => (
       <MapFeed
         ref={feed}
@@ -114,7 +113,6 @@ function HomePages() {
         onView={onView}
         loadingMore={loadingMore}
         waiting={waiting}
-        grid={(open) => <PostGrid posts={posts} collections={collections} topInset={headerHeight} onOpen={open} loadingMore={loadingMore} />}
         map={(wiring) => (
           <PhotoMap posts={posts} collections={collections} topInset={headerHeight} loadingMore={loadingMore} waiting={waiting} {...wiring} />
         )}

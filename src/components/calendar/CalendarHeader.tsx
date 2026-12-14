@@ -25,7 +25,7 @@ const BLUR_BELOW = 20;
 /**
  * The names of the pages along the top: Posts, Collections, Songs, the one you're
  * on (`page`) brightest. Tap one to go to it, or swipe along it to turn the pages, even from the photo map, which keeps sideways drags for itself. It
- * stays put while the pages move under it. On the Posts page, a bare button on the right switches it between the grid and the
+ * stays put while the pages move under it. On the Posts page, a bare button on the right switches it between the map and the
  * feed (`view`, `onView`), left of the profile button.
  */
 export function CalendarHeader({
@@ -76,7 +76,7 @@ export function CalendarHeader({
           right={
             page === PHOTOS ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space[3] }}>
-                <ViewToggle view={view} onView={onView} views={['grid', 'feed']} bare />
+                <ViewToggle view={view} onView={onView} views={['map', 'feed']} bare />
                 <SettingsButton />
               </View>
             ) : undefined

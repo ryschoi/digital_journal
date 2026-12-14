@@ -70,7 +70,7 @@ const SWIPE_ROOM = -8;
 const SMALLEST = 60;
 const LARGEST = 100;
 /** Photos in the middle of the screen are drawn this much bigger, and ones at the edges this much smaller. */
-const MIDDLE_SCALE = 1.8;
+const MIDDLE_SCALE = 2.1;
 /**
  * A collection's map, where what matters is the things together rather than when: a round cluster spiralling out from the
  * newest in the middle, closer together, and growing less towards the middle (so they can sit closer without ever
@@ -151,9 +151,14 @@ const DAY_STEP = 48;
 const ROOMY_SPACING = { gap: GAP, roomy: ROOMY, sameDay: SAME_DAY_STEP, day: DAY_STEP };
 const TIGHT_SPACING = { gap: 6, roomy: 12, sameDay: 16, day: 16 };
 type Spacing = typeof ROOMY_SPACING;
-/** How far left or right of the middle a photo aims for, and the furthest it can go; a busy day spreads up and down instead. */
-const SPREAD = 70;
+/**
+ * How far left or right of the middle a photo aims for (at least SPREAD, up to BAND), and the furthest it can go; a busy day
+ * spreads up and down instead. Each aims for the other side from the one before it, mostly (SWITCH_SIDE of the time), so
+ * the map zig-zags across the screen rather than running down the middle.
+ */
+const SPREAD = 40;
 const BAND = 130;
+const SWITCH_SIDE = 0.75;
 /** How often a photo starts a pair with the next one from the same day: side by side. */
 const STACK = 0.6;
 /** On screen, the space kept beside the leftmost and rightmost photos; the map can't be dragged sideways any further. */
@@ -471,6 +476,8 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
   const placed: (Placed & { room: number })[] = [];
   // Whether the last photo kept a spot free for the next, right across the middle from it.
   let partnerSpot: { x: number; y: number } | null = null;
+  // Which side of the middle the last one aimed for (see SWITCH_SIDE).
+  let side = photos[0] && random(hash(photos[0].key) ^ 0x5bd1e995)() < 0.5 ? -1 : 1;
   photos.forEach((photo, i) => {
     const own = random(hash(photo.key));
     const long = SMALLEST + own() * (LARGEST - SMALLEST);
@@ -502,8 +509,13 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
     const prev = placed.at(-1);
     const sameDay = prev?.day === photo.day;
     let spot: { x: number; y: number };
+    // Off to one side, mostly the other from the one before.
+    const aside = () => {
+      if (own() < SWITCH_SIDE) side = -side;
+      return side * (SPREAD + own() * (BAND - SPREAD));
+    };
     if (!prev) {
-      spot = { x: 0, y: 0 };
+      spot = { x: aside(), y: 0 };
     } else if (sameDay && partnerSpot) {
       // Right beside the last one, in the spot it kept free.
       spot = find(partnerSpot.y, partnerSpot.x);
@@ -519,7 +531,7 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
         placed.push({ ...photo, ...spot, width, height, room });
         return;
       }
-      spot = find(start, (own() * 2 - 1) * SPREAD);
+      spot = find(start, aside());
     }
     partnerSpot = null;
     placed.push({ ...photo, ...spot, width, height, room });
