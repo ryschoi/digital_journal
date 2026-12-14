@@ -16,6 +16,9 @@ import { SoundBars } from '../feed/SongChip';
 type Song = SongOf;
 type Note = NotePost & Post;
 
+/** Spotify's logo, for the button that opens a song in Spotify. */
+const SPOTIFY_LOGO = require('../../../assets/icons/spotify.png');
+
 /** A song's cover in the tracklist. */
 const ROW_COVER = 44;
 
@@ -129,7 +132,12 @@ export function Tracklist({
                   accessibilityLabel={`Open in ${app}`}
                   style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
                 >
-                  <Icon ios="arrow.up.right" material="north_east" size={14} color={colors.onBoardMuted} />
+                  {app === 'Spotify' ? (
+                    // Spotify's own logo, in white, so it's clear where it goes.
+                    <Image source={SPOTIFY_LOGO} tintColor={colors.onBoard} style={{ width: 16, height: 16 }} />
+                  ) : (
+                    <Icon ios="arrow.up.right" material="north_east" size={14} color={colors.onBoardMuted} />
+                  )}
                 </Pressable>
               </Pressable>
             );

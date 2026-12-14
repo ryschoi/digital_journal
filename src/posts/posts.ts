@@ -177,11 +177,13 @@ const sorted = ({ posts, collections }: Journal): Journal => ({
 /** Every post, newest first. */
 export const listPosts = async () => (await listJournal()).posts;
 
-export async function createPost(content: PostContent): Promise<void> {
+/** A new post. Resolves its id, once it's been saved. */
+export async function createPost(content: PostContent): Promise<string> {
   const id = randomUUID();
   const now = Date.now();
   await localStore.upsert({ id, ciphertext: encrypt(id, content), createdAt: now, updatedAt: now, deleted: false, dirty: true });
   afterWrite();
+  return id;
 }
 
 /** Changes what a post says, and its date if `content.date` is set. */

@@ -16,6 +16,11 @@ import { useNamePrompt } from './useNamePrompt';
 
 const THUMB = 48;
 
+/** Which collections a new post goes in: ones already made (`ids`) and new ones to make with it (`added`, by name). */
+export type CollectionChoice = { ids: string[]; added: string[] };
+
+export const NO_COLLECTIONS: CollectionChoice = { ids: [], added: [] };
+
 /**
  * A sheet for which collections a post is in: every collection, ticked if it's in it; tap to tick or untick, or start a new
  * one with it. Nothing changes until Done.
@@ -31,21 +36,81 @@ export function CollectionPicker({
   collections: Collection[];
   onClose: () => void;
 }) {
+  const save = async (p: Post, { ids, added }: CollectionChoice) => {
+    onClose();
+    const ticked = new Set(ids);
+    for (const c of collections) {
+      const was = c.postIds.includes(p.id);
+      if (was !== ticked.has(c.id)) await setInCollection(c.id, p.id, !was);
+    }
+    for (const name of added) rememberCollection(await createCollection(name, [p.id]));
+  };
   return (
     <Modal visible={post !== null} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       {/* Keyed so each post starts from the collections it's in. */}
-      {post ? <Sheet key={post.id} post={post} posts={posts} collections={collections} onClose={onClose} /> : null}
+      {post ? (
+        <Sheet
+          key={post.id}
+          cover={[post]}
+          initial={{ ids: collections.filter((c) => c.postIds.includes(post.id)).map((c) => c.id), added: [] }}
+          posts={posts}
+          collections={collections}
+          onDone={(choice) => void save(post, choice)}
+          onClose={onClose}
+        />
+      ) : null}
     </Modal>
   );
 }
 
-function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[]; collections: Collection[]; onClose: () => void }) {
+/**
+ * The same sheet for a post that's still being written (in the post sheet): it only picks, and hands back what was picked on
+ * Done (`onDone`), to be saved with the post.
+ */
+export function CollectionChooser({
+  visible,
+  chosen,
+  posts,
+  collections,
+  onDone,
+  onClose,
+}: {
+  visible: boolean;
+  chosen: CollectionChoice;
+  posts: Post[];
+  collections: Collection[];
+  onDone: (choice: CollectionChoice) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      {visible ? <Sheet cover={[]} initial={chosen} posts={posts} collections={collections} onDone={onDone} onClose={onClose} /> : null}
+    </Modal>
+  );
+}
+
+function Sheet({
+  cover,
+  initial,
+  posts,
+  collections,
+  onDone,
+  onClose,
+}: {
+  /** What a new collection's cover shows: the post, if it's been made. */
+  cover: Post[];
+  initial: CollectionChoice;
+  posts: Post[];
+  collections: Collection[];
+  onDone: (choice: CollectionChoice) => void;
+  onClose: () => void;
+}) {
   const { colors, space, type } = useTheme();
   const insets = useSafeAreaInsets();
   const byId = useMemo(() => new Map(posts.map((p) => [p.id, p])), [posts]);
-  const [ticked, setTicked] = useState(() => new Set(collections.filter((c) => c.postIds.includes(post.id)).map((c) => c.id)));
+  const [ticked, setTicked] = useState(() => new Set(initial.ids));
   // New collections to make on Done, with this post in them.
-  const [added, setAdded] = useState<string[]>([]);
+  const [added, setAdded] = useState<string[]>(initial.added);
   const { ask, prompt } = useNamePrompt();
 
   const toggle = (id: string) =>
@@ -56,14 +121,8 @@ function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[
       return next;
     });
 
-  const done = async () => {
-    onClose();
-    for (const c of collections) {
-      const was = c.postIds.includes(post.id);
-      if (was !== ticked.has(c.id)) await setInCollection(c.id, post.id, !was);
-    }
-    for (const name of added) rememberCollection(await createCollection(name, [post.id]));
-  };
+  // Only collections that are still there.
+  const done = () => onDone({ ids: collections.filter((c) => ticked.has(c.id)).map((c) => c.id), added });
 
   const row = (key: string, cover: React.ReactNode, name: string, detail: string, on: boolean, onPress: () => void) => (
     <Pressable
@@ -87,7 +146,7 @@ function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
-      <SheetToolbar title="Add to Collection" doneLabel="Done" canDone onCancel={onClose} onDone={() => void done()} />
+      <SheetToolbar title="Add to Collection" doneLabel="Done" canDone onCancel={onClose} onDone={done} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: PAD, paddingTop: space[5], paddingBottom: insets.bottom + PAD }}>
         <Pressable
           onPress={() => ask({ title: 'New Collection', initial: '', done: 'Add', then: (name) => setAdded((a) => [...a, name]) })}
@@ -101,7 +160,7 @@ function Sheet({ post, posts, collections, onClose }: { post: Post; posts: Post[
         </Pressable>
 
         {added.map((name, i) =>
-          row(`new-${i}`, <CollectionCover posts={[post]} size={THUMB} radius={10} />, name, 'New', true, () => setAdded((a) => a.filter((_, j) => j !== i))),
+          row(`new-${i}`, <CollectionCover posts={cover} size={THUMB} radius={10} />, name, 'New', true, () => setAdded((a) => a.filter((_, j) => j !== i))),
         )}
         {collections.map((c) => {
           const inIt = postsIn(c, byId);

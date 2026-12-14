@@ -2,11 +2,24 @@ import { useState } from 'react';
 import { Alert, Platform } from 'react-native';
 
 import { CollectionPicker } from '@/components/collections/CollectionPicker';
-import { createPost, deletePost, updatePost } from '@/posts/posts';
+import { createCollection, createPost, deletePost, setInCollection, updatePost } from '@/posts/posts';
+import { rememberCollection } from '@/posts/usePosts';
 import { contentOf, type Collection, type Post, type PostContent } from '@/posts/types';
 
 import { Composer, type Draft } from './Composer';
 import type { PostChoices } from './postActions';
+
+/**
+ * Puts each of the new posts (`made`, by id, with the collections chosen for it) in its collections. A new collection named
+ * for several of them is made once, with all of them in it, in the order they were posted.
+ */
+async function collect(made: { id: string; draft: Draft }[]) {
+  for (const { id, draft } of made) for (const c of draft.collections?.ids ?? []) await setInCollection(c, id, true);
+  const named = new Map<string, string[]>();
+  for (const { id, draft } of made)
+    for (const name of draft.collections?.added ?? []) named.set(name.trim(), [...(named.get(name.trim()) ?? []), id]);
+  for (const [name, ids] of named) rememberCollection(await createCollection(name, ids));
+}
 
 function confirmDelete(onConfirm: () => void) {
   const message = 'It will be deleted from your journal on all your devices.';
@@ -47,9 +60,10 @@ export function usePostActions({ posts, collections, onSaved }: { posts: Post[];
   // The post whose collections are being picked.
   const [collecting, setCollecting] = useState<Post | null>(null);
 
-  function save({ id, content }: { id?: string; content: PostContent }) {
+  function save(d: Draft) {
+    const { id, content } = d;
     setDraft(null);
-    const saving = id ? updatePost(id, content) : createPost(content);
+    const saving = id ? updatePost(id, content) : createPost(content).then((made) => collect([{ id: made, draft: d }]));
     saving.catch((e) => Alert.alert("Couldn't save the post", e instanceof Error ? e.message : String(e)));
     onSaved?.(!id);
   }
@@ -58,7 +72,11 @@ export function usePostActions({ posts, collections, onSaved }: { posts: Post[];
     setBatch(null);
     // One after another, so the first stays the oldest of any with no date of their own.
     drafts
-      .reduce((done, d) => done.then(() => createPost(d.content)), Promise.resolve())
+      .reduce(
+        (done, d) => done.then(async (made) => [...made, { id: await createPost(d.content), draft: d }]),
+        Promise.resolve<{ id: string; draft: Draft }[]>([]),
+      )
+      .then(collect)
       .catch((e) => Alert.alert("Couldn't save the posts", e instanceof Error ? e.message : String(e)));
     onSaved?.(true);
   }

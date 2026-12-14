@@ -53,15 +53,26 @@ function setVolume(player: AudioPlayer, to: number) {
 
 type OnAir = { player: AudioPlayer; preview: string; song: SongInfo };
 
-/** Starts a song's preview on whichever player isn't on air, fading in as what was on air fades out. */
+/**
+ * Starts a song's preview on whichever player isn't on air, fading in as what was on air fades out; or, with `ms` 0, a
+ * straight cut: what was on air stops and the new one starts at full volume.
+ */
 function crossfade(old: OnAir | null, first: AudioPlayer, second: AudioPlayer, song: SongInfo, preview: string, loop: boolean, ms: number, level: number): OnAir {
   const next = old?.player === first ? second : first;
-  next.volume = 0;
+  if (ms <= 0) {
+    if (old) {
+      setVolume(old.player, 0);
+      old.player.pause();
+    }
+    setVolume(next, level);
+  } else next.volume = 0;
   next.replace(preview);
   next.play();
   next.loop = loop;
-  ramp(next, level, ms);
-  if (old) ramp(old.player, 0, ms, () => old.player.pause());
+  if (ms > 0) {
+    ramp(next, level, ms);
+    if (old) ramp(old.player, 0, ms, () => old.player.pause());
+  }
   return { player: next, preview, song };
 }
 
@@ -103,6 +114,9 @@ function fadeOut(now: OnAir | null, ms = FADE_OUT_MS) {
  *
  * `muted` keeps everything going but silent, so unmuting carries on from where it's got to.
  *
+ * `cut`: `song` was picked by hand (tapped in the liner notes), so it cuts straight in rather than crossfading. Songs the
+ * soundtrack goes on to by itself afterwards still crossfade.
+ *
  * Says how the focused song's preview is going (null with no song), and which song is on air, if any. Plays even with the
  * ringer off, as music does, but lets what the user is already listening to carry on.
  */
@@ -114,6 +128,7 @@ export function usePreview(
   focus: string | null = null,
   single = false,
   muted = false,
+  cut = false,
 ): { state: PreviewState | null; playing: SongInfo | null } {
   const first = useAudioPlayer(null);
   const second = useAudioPlayer(null);
@@ -263,7 +278,7 @@ export function usePreview(
         setAir({ ...onAir.current, song });
         return;
       }
-      setAir(crossfade(onAir.current, first, second, song, preview, single, single ? QUICK_MS : FADE_IN_MS, muted ? 0 : VOLUME));
+      setAir(crossfade(onAir.current, first, second, song, preview, single, cut ? 0 : single ? QUICK_MS : FADE_IN_MS, muted ? 0 : VOLUME));
     });
     return () => {
       // Not stopping what's playing: it goes on until the next is ready, or until it's told to fade out.

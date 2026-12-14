@@ -218,6 +218,8 @@ export default function CollectionScreen() {
     // In the feed it's the post's own song, over and over.
     inFeed,
     muted,
+    // A song tapped in the liner notes cuts straight in, rather than crossfading.
+    !inFeed && !!chosen,
   );
   const { choicesFor, sheets } = usePostActions({ posts, collections });
 

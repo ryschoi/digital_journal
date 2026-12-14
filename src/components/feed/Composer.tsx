@@ -7,6 +7,7 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Text as RNText,
   TextInput,
   useWindowDimensions,
   View,
@@ -17,6 +18,7 @@ import Animated, { LayoutAnimationConfig, useAnimatedStyle, useSharedValue, with
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD, PAD } from '@/components/BoardHeader';
+import { NO_COLLECTIONS, type CollectionChoice } from '@/components/collections/CollectionPicker';
 import { MAX_PHOTOS, pickPhotos } from '@/posts/photo';
 import type { SongInfo } from '@/posts/song';
 import { Text } from '@/components/ui';
@@ -25,6 +27,7 @@ import { BUTTON_SIZE, PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { GlassButton } from './Glass';
+import { CollectionField } from './CollectionField';
 import { DateField } from './DateField';
 import { PhotoSongField } from './PhotoSongField';
 import { photoUri, Photos, photosHeight, PostMedia, type ShowPage } from './PostView';
@@ -52,8 +55,11 @@ const NEW_TITLES: Record<PostContent['kind'], string> = {
   photo: 'New Photo',
 };
 
-/** What's being posted, or a post being edited (`id`, with its current date as `createdAt`). */
-export type Draft = { content: PostContent; id?: string; createdAt?: number };
+/**
+ * What's being posted, or a post being edited (`id`, with its current date as `createdAt`). A new post can be put in
+ * collections as it's posted (`collections`).
+ */
+export type Draft = { content: PostContent; id?: string; createdAt?: number; collections?: CollectionChoice };
 
 /** The draft with what was chosen and typed: the note, a song's cover size, and the photos, where they were taken and their song. Blank fields are left out. */
 function withTyped(
@@ -488,17 +494,22 @@ function Sheet({
   // When the sheet opened, to tell whether the date shown is today's.
   const [opened] = useState(() => Date.now());
   const [dateChanged, setDateChanged] = useState(false);
+  // The collections a new post goes in.
+  const [collections, setCollections] = useState<CollectionChoice>(draft.collections ?? NO_COLLECTIONS);
   const date = dateChanged ? shownDate : draft.content.date;
   // When the earliest of the photos was taken, if they say.
   const takenTimes = photos.flatMap((p) => (p.takenAt === undefined ? [] : [p.takenAt]));
   const taken = takenTimes.length > 0 ? Math.min(...takenTimes) : undefined;
-  // The date, and a link under it to jump to the date the photo was taken, or to today: whichever isn't what's shown.
+  // The date (the photo's, when it says, to start with), and a link under it that switches between the photo's date and time
+  // and now: whichever isn't what's shown. Without a photo date, the link only shows once the date's been moved off today.
   const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
   const shortcut =
-    taken !== undefined && shownDate !== taken
-      ? { label: 'Use date photo was taken', to: () => taken }
+    taken !== undefined
+      ? shownDate === taken
+        ? { label: "Use today's date/time", to: () => opened }
+        : { label: 'Use date/time of photo', to: () => taken }
       : !sameDay(shownDate, opened)
-        ? { label: "Use today's date", to: () => opened }
+        ? { label: "Use today's date/time", to: () => opened }
         : null;
   const setDate = (d: number) => {
     setShownDate(d);
@@ -508,6 +519,7 @@ function Sheet({
     build: () => ({
       ...draft,
       content: withTyped(draft.content, text, location, size, photoSong, photos, date),
+      collections,
     }),
   }));
   // The song as it'll look, without what's being typed below. (Photos have their own layout.)
@@ -515,12 +527,13 @@ function Sheet({
     <View style={{ marginTop: space[3], gap: space[2] }}>
       <DateField value={shownDate} onChange={setDate} />
       {shortcut ? (
-        <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={TEXT_HIT_SLOP} style={({ pressed }) => ({ alignSelf: 'flex-start', paddingHorizontal: 20, opacity: pressed ? PRESSED_OPACITY : 1 })}>
-          <Text style={[type.sheetBody, { color: colors.onBoardSelected }]}>
-            {shortcut.label}
-          </Text>
+        <Pressable onPress={() => setDate(shortcut.to())} accessibilityRole="button" hitSlop={TEXT_HIT_SLOP} style={({ pressed }) => ({ alignSelf: 'flex-start', opacity: pressed ? PRESSED_OPACITY : 1 })}>
+          {/* The system font, as the date above it (the app's Text would bring its own). */}
+          <RNText style={[type.sheetBody, { color: colors.onBoardSelected }]}>{shortcut.label}</RNText>
         </Pressable>
       ) : null}
+      {/* A new post can go straight into collections; an existing one's are changed from its menu. */}
+      {editing ? null : <CollectionField value={collections} onChange={setCollections} />}
     </View>
   );
   const media = draft.content.kind === 'song' ? { ...draft.content, note: undefined, size } : null;
@@ -576,6 +589,7 @@ function Sheet({
             onPost({
               ...draft,
               content: withTyped(draft.content, text, location, size, photoSong, photos, date),
+              collections,
             })
           }
         />
