@@ -3,6 +3,7 @@ import { memo, useMemo } from 'react';
 import { ActionSheetIOS, Alert, Platform, Pressable, ScrollView, Text as RNText, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { mark } from '@/lib/perfLog';
 import { BOTTOM_SPACE, PAD, RADIUS } from '@/components/BoardHeader';
 import { createCollection, deleteCollection, renameCollection } from '@/posts/posts';
 import type { Collection, Post } from '@/posts/types';
@@ -47,7 +48,10 @@ const CollectionTile = memo(function CollectionTile({
   const items = `${count} ${count === 1 ? 'item' : 'items'}`;
   return (
     <Pressable
-      onPress={() => router.push({ pathname: '/collection/[id]', params: { id: collection.id } })}
+      onPress={() => {
+        mark('collection tapped');
+        router.push({ pathname: '/collection/[id]', params: { id: collection.id } });
+      }}
       onLongPress={onLongPress ? () => onLongPress(collection) : undefined}
       delayLongPress={350}
       accessibilityRole="button"

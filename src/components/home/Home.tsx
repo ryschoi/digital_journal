@@ -3,13 +3,15 @@ import { useWindowDimensions, View } from 'react-native';
 import { GestureDetector, useNativeGesture } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedRef, useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 
-import { useHeaderHeight } from '@/components/BoardHeader';
+import { PAD, useHeaderHeight } from '@/components/BoardHeader';
 import { LaunchScreen } from '@/components/LaunchScreen';
 import { CalendarHeader } from '@/components/calendar/CalendarHeader';
 import { PhotoMap } from '@/components/calendar/PhotoMap';
 import { SongStack } from '@/components/calendar/SongStack';
 import { MapFeed, type MapFeedHandle, type PhotosView } from '@/components/feed/MapFeed';
 import { PhotoZoomProvider } from '@/components/feed/PhotoZoom';
+import { PostFilterSwitch } from '@/components/feed/PostFilterSwitch';
+import { FILTER_DROP, FILTER_HEIGHT, FILTER_ROOM, filterKey, filterPosts, NO_FILTER, type PostFilter } from '@/components/feed/postFilters';
 import { CollectionsPage } from '@/components/collections/CollectionsPage';
 import { logSlowRender, watchStalls } from '@/lib/perfLog';
 import { useJournal } from '@/posts/usePosts';
@@ -67,6 +69,11 @@ function HomePages() {
   // The Posts page: the map or the feed (see MapFeed), for the header's button.
   const [photosView, setPhotosView] = useState<PhotosView>('map');
   const mapFeed = useRef<MapFeedHandle>(null);
+  // Which posts the Posts page shows (see PostFilterSwitch), over both the map and the feed.
+  const [filter, setFilter] = useState<PostFilter>(NO_FILTER);
+  const shownPosts = useMemo(() => filterPosts(posts, filter), [posts, filter]);
+  // The map and the feed start below the filter, which sits just under the header.
+  const postsTop = headerHeight + FILTER_DROP + FILTER_HEIGHT + FILTER_ROOM;
 
   const pager = useAnimatedRef<Animated.ScrollView>();
   const x = useSharedValue(0);
@@ -93,11 +100,14 @@ function HomePages() {
   const home = useMemo<HomeActions>(
     () => ({
       openDay: (day) => {
+        // Everything, so the day's posts are there to go to.
+        setFilter(NO_FILTER);
         // Off screen, so at once.
         mapFeed.current?.openDay(day);
         pager.current?.scrollTo({ x: PHOTOS * width, animated: true });
       },
       openPost: (postId) => {
+        setFilter(NO_FILTER);
         mapFeed.current?.openPost(postId);
         pager.current?.scrollTo({ x: PHOTOS * width, animated: true });
       },
@@ -106,20 +116,26 @@ function HomePages() {
     [pager, width],
   );
 
-  // The Posts page: the map or the feed.
+  // The Posts page: the map or the feed, with the filter over them at the top, lined up with the header's titles.
   const postsPage = (feed: typeof mapFeed, onView: (view: PhotosView) => void) => (
+    <View style={{ flex: 1 }}>
       <MapFeed
         ref={feed}
-        posts={posts}
+        posts={shownPosts}
         collections={collections}
-        topInset={headerHeight}
+        topInset={postsTop}
         onView={onView}
         loadingMore={loadingMore}
         waiting={waiting}
         map={(wiring) => (
-          <PhotoMap posts={posts} collections={collections} topInset={headerHeight} loadingMore={loadingMore} waiting={waiting} {...wiring} />
+          // A new map for each filter, so it opens again on the newest of them.
+          <PhotoMap key={filterKey(filter)} posts={shownPosts} collections={collections} topInset={postsTop} loadingMore={loadingMore} waiting={waiting} {...wiring} />
         )}
       />
+      <View pointerEvents="box-none" style={{ position: 'absolute', top: headerHeight + FILTER_DROP, left: PAD, right: PAD, alignItems: 'flex-start' }}>
+        <PostFilterSwitch value={filter} onChange={setFilter} />
+      </View>
+    </View>
   );
 
   return (

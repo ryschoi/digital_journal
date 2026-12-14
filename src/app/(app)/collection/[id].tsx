@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Profiler, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   ActionSheetIOS,
@@ -43,6 +43,7 @@ import {
 import { PlaybackButtons } from "@/components/collections/PlaybackButtons";
 import type { SongInfo } from "@/posts/song";
 import { usePreview } from "@/posts/usePreview";
+import { logSlowRender, mark } from "@/lib/perfLog";
 import { useTheme } from "@/theme/useTheme";
 
 /** How long after leaving a deleted collection's screen it's deleted: about as long as going back takes. */
@@ -243,7 +244,11 @@ export default function CollectionScreen() {
     });
   };
 
+  // Development only: when it's first drawn, for timing slow opens (see perfLog).
+  useEffect(() => mark("collection screen drawn"), []);
+
   return (
+    <Profiler id="collection screen" onRender={logSlowRender}>
     <View style={{ flex: 1, backgroundColor: colors.board }}>
       {/* A photo in the feed pinched to zoom grows over all of it, the header too. */}
       <PhotoZoomProvider>
@@ -470,5 +475,6 @@ export default function CollectionScreen() {
         />
       ) : null}
     </View>
+    </Profiler>
   );
 }

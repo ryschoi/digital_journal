@@ -34,3 +34,8 @@ export function mark(what: string) {
   console.log(`[perf] ${what}${lastMark ? ` (+${Math.round(now - lastMark)}ms since last mark)` : ''}`);
   lastMark = now;
 }
+
+/** How long something took, from `began` (a `performance.now()`). */
+export function logTook(what: string, began: number) {
+  if (__DEV__) console.log(`[perf] ${what}: ${Math.round(performance.now() - began)}ms`);
+}

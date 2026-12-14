@@ -52,6 +52,7 @@ import { Icon } from '@/components/feed/Icon';
 import { CHIP_HEIGHT, THUMB } from '@/components/feed/SongChip';
 import type { SongInfo } from '@/posts/song';
 import { useHomeLock } from '@/components/home/Home';
+import { logTook } from '@/lib/perfLog';
 import { PageSwipe, usePagerGesture } from '@/components/home/pager';
 
 /**
@@ -460,6 +461,61 @@ function hash(text: string) {
   return h >>> 0;
 }
 
+type Spot = { x: number; y: number; width: number; height: number; room: number };
+/** How big a square of the map each bucket of `Spots` covers: about as far as two photos at their biggest keep apart. */
+const SPOTS_CELL = 256;
+
+/**
+ * The photos placed so far, sorted into squares of the map by where they are, so asking whether a spot is free looks only at
+ * the ones near enough to be in its way rather than at every one. The answer is exactly what asking every one would give:
+ * any further away than the biggest gap a photo could need is never in the way. (Asking every one made laying out a map
+ * take seconds with a few hundred photos.)
+ */
+class Spots<T extends Spot> {
+  private cells = new Map<number, Map<number, T[]>>();
+  private widest = 0;
+  private tallest = 0;
+  private roomiest = 0;
+
+  add(q: T) {
+    const cx = Math.floor(q.x / SPOTS_CELL);
+    const cy = Math.floor(q.y / SPOTS_CELL);
+    let column = this.cells.get(cx);
+    if (!column) this.cells.set(cx, (column = new Map()));
+    const cell = column.get(cy);
+    if (cell) cell.push(q);
+    else column.set(cy, [q]);
+    this.widest = Math.max(this.widest, q.width);
+    this.tallest = Math.max(this.tallest, q.height);
+    this.roomiest = Math.max(this.roomiest, q.room);
+  }
+
+  /**
+   * Whether a photo `width` × `height` with `room` round it can go at (`x`, `y`): `clear` says whether one already placed is
+   * out of its way, needing at most `grow` times their sizes apart, plus their room, plus `below` more up and down.
+   */
+  free(x: number, y: number, width: number, height: number, room: number, grow: number, below: number, clear: (q: T) => boolean) {
+    // Anything further than this either way is clear whatever its size and room.
+    const reachX = ((width + this.widest) * grow) / 2 + Math.max(room, this.roomiest);
+    const reachY = ((height + this.tallest) * grow) / 2 + below + Math.max(room, this.roomiest);
+    // The square the spot's in first: what's in the way is most often there.
+    const hx = Math.floor(x / SPOTS_CELL);
+    const hy = Math.floor(y / SPOTS_CELL);
+    const home = this.cells.get(hx)?.get(hy);
+    if (home) for (const q of home) if (!clear(q)) return false;
+    for (let cx = Math.floor((x - reachX) / SPOTS_CELL); cx <= Math.floor((x + reachX) / SPOTS_CELL); cx++) {
+      const column = this.cells.get(cx);
+      if (!column) continue;
+      for (let cy = Math.floor((y - reachY) / SPOTS_CELL); cy <= Math.floor((y + reachY) / SPOTS_CELL); cy++) {
+        if (cx === hx && cy === hy) continue;
+        const cell = column.get(cy);
+        if (cell) for (const q of cell) if (!clear(q)) return false;
+      }
+    }
+    return true;
+  }
+}
+
 /**
  * Lays the photos out in date order, newest first top to bottom, as in the feed: the newest at the top
  * and older ones below it. How far down each one sits starts from its
@@ -475,6 +531,7 @@ function hash(text: string) {
  */
 function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] {
   const placed: (Placed & { room: number })[] = [];
+  const spots = new Spots<Placed & { room: number }>();
   // Whether the last photo kept a spot free for the next, right across the middle from it.
   let partnerSpot: { x: number; y: number } | null = null;
   // Which side of the middle the last one aimed for (see SWITCH_SIDE).
@@ -488,12 +545,24 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
     const room = spacing.gap + own() * spacing.roomy;
 
     const free = (x: number, y: number) =>
-      placed.every(
+      spots.free(
+        x,
+        y,
+        width,
+        height,
+        room,
+        MIDDLE_SCALE,
+        DATE_ROOM,
         (q) =>
           Math.abs(x - q.x) >= ((width + q.width) * MIDDLE_SCALE) / 2 + Math.max(room, q.room) ||
           // Each photo's date hangs below it, unscaled.
           Math.abs(y - q.y) >= ((height + q.height) * MIDDLE_SCALE) / 2 + DATE_ROOM + Math.max(room, q.room),
       );
+    const place = (spot: { x: number; y: number }) => {
+      const q = { ...photo, ...spot, width, height, room };
+      placed.push(q);
+      spots.add(q);
+    };
     // From `y`, the first free spot within the band, looking a little further left and right of `aim` each try; if it's full
     // there, step up and look again. `alsoFree` asks for another spot to be free too.
     const find = (start: number, aim: number, alsoFree?: (x: number, y: number) => boolean) => {
@@ -529,17 +598,121 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
         const apart = width * MIDDLE_SCALE + room;
         spot = find(start, (side * apart) / 2, (x, y) => free(x - side * apart, y));
         partnerSpot = { x: spot.x - side * apart, y: spot.y };
-        placed.push({ ...photo, ...spot, width, height, room });
+        place(spot);
         return;
       }
       spot = find(start, aside());
     }
     partnerSpot = null;
-    placed.push({ ...photo, ...spot, width, height, room });
+    place(spot);
   });
   // Laid out going up, then turned over so the newest is at the top. Every spot is as free above as below (including for
   // each photo's date), so none overlap the other way up either.
   return placed.map((p) => ({ ...p, y: -p.y }));
+}
+
+/**
+ * Where each item goes on the map, laid out round (a cluster) or down the page (scattered). The last few layouts are kept,
+ * so opening a collection again, or the journal reloading with the same photos (after a sync, say), doesn't lay it all out
+ * again: only what's in each item is brought up to date. Kept in memory only, and only where things go (no content).
+ */
+const LAYOUTS_KEPT = 6;
+const layouts = new Map<string, (Placed & { room?: number })[]>();
+function layOut(items: MapItem[], round: boolean | 'tight' | undefined, kept: boolean): Placed[] {
+  const how = round ? (round === 'tight' ? 'cluster tight' : 'cluster') : kept ? 'scatter tight' : 'scatter';
+  // Everything the layouts read from each item.
+  const key = `${how}\n${items.map((i) => `${i.key} ${i.day} ${i.aspect} ${i.look.kind}`).join('\n')}`;
+  const known = layouts.get(key);
+  if (known) {
+    // Most recently used last, so the oldest goes first.
+    layouts.delete(key);
+    layouts.set(key, known);
+    return known.map((p, i) => ({ ...items[i], x: p.x, y: p.y, width: p.width, height: p.height, room: p.room, ...(p.order === undefined ? null : { order: p.order }) }));
+  }
+  const began = __DEV__ ? performance.now() : 0;
+  const placed = round ? cluster(items, round === 'tight' ? TIGHT_CLUSTER : CLUSTER) : scatter(items, kept ? TIGHT_SPACING : ROOMY_SPACING);
+  if (__DEV__) logTook(`map layout (${how}, ${items.length} items)`, began);
+  layouts.set(key, placed);
+  if (layouts.size > LAYOUTS_KEPT) layouts.delete(layouts.keys().next().value!);
+  return placed;
+}
+
+/** How big a square each mark of `Crowded` covers. */
+const CROWDED_CELL = 8;
+
+/**
+ * Where on the map nothing more can go: squares so close to a photo already placed that even the smallest of the ones still
+ * to place would be in its way anywhere in them. Spots there are passed over without asking `Spots`, and as nothing's ever
+ * taken away, they stay that way. Without it, each photo in a big cluster looked again, one by one, at every spot already
+ * filled between the middle and where it went.
+ */
+class Crowded {
+  private cells = new Set<number>();
+  private narrowest: number;
+  private shortest: number;
+  private tightest: number;
+
+  constructor(
+    sizes: { width: number; height: number; room: number }[],
+    private grow: number,
+    private below: number,
+  ) {
+    this.narrowest = Math.min(...sizes.map((s) => s.width));
+    this.shortest = Math.min(...sizes.map((s) => s.height));
+    this.tightest = Math.min(...sizes.map((s) => s.room));
+  }
+
+  private static key(cx: number, cy: number) {
+    return (cx + 1e5) * 2e5 + (cy + 1e5);
+  }
+
+  has(x: number, y: number) {
+    return this.cells.has(Crowded.key(Math.floor(x / CROWDED_CELL), Math.floor(y / CROWDED_CELL)));
+  }
+
+  /** Marks the squares wholly inside the space `q` keeps clear round it from even the smallest photo. */
+  add(q: Spot) {
+    const room = Math.max(this.tightest, q.room);
+    // Strictly inside: `Spots` counts a spot exactly this far away as free.
+    const reachX = ((this.narrowest + q.width) * this.grow) / 2 + room;
+    const reachY = ((this.shortest + q.height) * this.grow) / 2 + this.below + room;
+    const fromX = Math.ceil((q.x - reachX) / CROWDED_CELL) + 1;
+    const toX = Math.floor((q.x + reachX) / CROWDED_CELL) - 2;
+    const fromY = Math.ceil((q.y - reachY) / CROWDED_CELL) + 1;
+    const toY = Math.floor((q.y + reachY) / CROWDED_CELL) - 2;
+    for (let cx = fromX; cx <= toX; cx++) for (let cy = fromY; cy <= toY; cy++) this.cells.add(Crowded.key(cx, cy));
+    this.growCore();
+  }
+
+  /** Every spot closer to the middle (0, 0) than this is crowded. */
+  core = 0;
+
+  /**
+   * Grows `core` a square's width at a time, for as long as every square whose middle is near enough to the middle (within
+   * `core` plus a square's diagonal, so the whole of each square any spot within `core` is in) is crowded. Squares
+   * nearer in were checked already, and stay crowded.
+   */
+  private growCore() {
+    const pad = CROWDED_CELL * Math.SQRT2;
+    for (;;) {
+      const inner = this.core + pad;
+      const outer = this.core + CROWDED_CELL + pad;
+      const span = Math.ceil(outer / CROWDED_CELL);
+      for (let cx = -span - 1; cx <= span; cx++) {
+        const mx = Math.abs((cx + 0.5) * CROWDED_CELL);
+        if (mx >= outer) continue;
+        const hiY = Math.sqrt(outer * outer - mx * mx);
+        const loY = mx < inner ? Math.sqrt(inner * inner - mx * mx) : 0;
+        for (let t = 0; ; t++) {
+          const my = (t + 0.5) * CROWDED_CELL;
+          if (my >= hiY) break;
+          if (my < loY) continue;
+          if (!this.cells.has(Crowded.key(cx, t)) || !this.cells.has(Crowded.key(cx, -t - 1))) return;
+        }
+      }
+      this.core += CROWDED_CELL;
+    }
+  }
 }
 
 /**
@@ -550,16 +723,30 @@ function scatter(photos: MapItem[], spacing: Spacing = ROOMY_SPACING): Placed[] 
  */
 function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] {
   const placed: (Placed & { room: number })[] = [];
-  let lastK = 0;
-  items.forEach((item) => {
+  const spots = new Spots<Placed & { room: number }>();
+  // Each one's size and room (from its own random numbers, which go on to pick its spiral's angle below).
+  const sized = items.map((item) => {
     const own = random(hash(item.key));
     const long = SMALLEST + own() * (LARGEST - SMALLEST);
     const chip = item.look.kind === 'chip';
     const width = chip ? CHIP_MAP_WIDTH : item.aspect >= 1 ? long : long * item.aspect;
     const height = chip ? CHIP_MAP_WIDTH / CHIP_ASPECT : item.aspect >= 1 ? long / item.aspect : long;
     const room = spacing.gap + own() * spacing.roomy;
+    return { own, width, height, room };
+  });
+  const full = new Crowded(sized, spacing.grow, spacing.dateRoom);
+  let lastK = 0;
+  items.forEach((item, i) => {
+    const { own, width, height, room } = sized[i];
     const free = (x: number, y: number) =>
-      placed.every(
+      spots.free(
+        x,
+        y,
+        width,
+        height,
+        room,
+        spacing.grow,
+        spacing.dateRoom,
         (q) =>
           Math.abs(x - q.x) >= ((width + q.width) * spacing.grow) / 2 + Math.max(room, q.room) ||
           Math.abs(y - q.y) >= ((height + q.height) * spacing.grow) / 2 + spacing.dateRoom + Math.max(room, q.room),
@@ -571,23 +758,31 @@ function cluster(items: MapItem[], spacing: typeof CLUSTER = CLUSTER): Placed[] 
       return { r, x: r * Math.cos(turn + k * GOLDEN_ANGLE), y: r * Math.sin(turn + k * GOLDEN_ANGLE) };
     };
     // Later ones only go further out, so each looks from about where the last one landed, rather than from the middle.
-    let k = Math.floor(lastK / 2);
-    while (!free(at(k).x, at(k).y)) k++;
+    // Spots nearer the middle than the crowded core would all be passed over below anyway.
+    let k = Math.max(Math.floor(lastK / 2), Math.floor((full.core / SPIRAL_STEP) ** 2));
+    let best = at(k);
+    while (full.has(best.x, best.y) || !free(best.x, best.y)) best = at(++k);
     // Of the free spots about as far out as the first one, the one nearest the photo before it, so ones posted around the
     // same time sit together (and stepping through them in order goes to the next one along), while the cluster still fills
     // out ring by ring, newest in the middle.
-    let best = at(k);
     const before = placed.at(-1);
     if (before) {
       const away = (s: { x: number; y: number }) => Math.hypot(s.x - before.x, s.y - before.y);
       // Only as far out as the first free one, plus a little: measured from it, so the band never creeps outwards.
       const outmost = best.r + NEAR_BAND;
-      for (let j = k + 1, tried = 0; at(j).r <= outmost && tried < NEAR_TRIES; j++, tried++) {
-        const s = at(j);
-        if (away(s) < away(best) && free(s.x, s.y)) best = s;
+      let nearest = away(best);
+      for (let j = k + 1, tried = 0, s = at(j); s.r <= outmost && tried < NEAR_TRIES; s = at(++j), tried++) {
+        const d = away(s);
+        if (d < nearest && !full.has(s.x, s.y) && free(s.x, s.y)) {
+          best = s;
+          nearest = d;
+        }
       }
     }
-    placed.push({ ...item, x: best.x, y: best.y, width, height, room, order: placed.length });
+    const q = { ...item, x: best.x, y: best.y, width, height, room, order: placed.length };
+    placed.push(q);
+    spots.add(q);
+    full.add(q);
     // The ring carries on from the first free spot, as before, so the cluster fills out at the same pace.
     lastK = k;
   });
@@ -1615,10 +1810,10 @@ export function PostMap({
 
   // `posts` is newest first.
   // Only some of the photos showing, they're drawn closer together.
-  const placed = useMemo(() => {
-    const items = itemsOf(posts, everything, keep, songs, notes);
-    return round ? cluster(items, round === 'tight' ? TIGHT_CLUSTER : CLUSTER) : scatter(items, keep ? TIGHT_SPACING : ROOMY_SPACING);
-  }, [posts, everything, round, keep, songs, notes]);
+  const placed = useMemo(
+    () => layOut(itemsOf(posts, everything, keep, songs, notes), round, !!keep),
+    [posts, everything, round, keep, songs, notes],
+  );
   const grow = round ? CLUSTER.grow : MIDDLE_SCALE;
   // The edges of every photo at its biggest, in the map's own units.
   const extent = useMemo(() => {
