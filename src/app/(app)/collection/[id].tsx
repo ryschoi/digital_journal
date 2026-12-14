@@ -179,12 +179,11 @@ export default function CollectionScreen() {
     setTouring(on);
   }, []);
   const togglePlay = useCallback(() => (touringRef.current ? map.current?.pause() : map.current?.play()), []);
-  // The photo in focus on the map, or the post the feed rests on, plays its song's preview, if it has one (see usePreview).
+  // The photo in focus on the map plays its song's preview, if it has one (see usePreview). The feed, as on the Posts page,
+  // plays nothing.
   const [focusedPost, setFocusedPost] = useState<string | null>(null);
   // Which photo of it, so another photo of the same post is a new focus (its song checked again) too.
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  const [feedPost, setFeedPost] = useState<string | null>(null);
-  const inFeed = view === "feed";
   // Mutes the previews (they carry on silently, so unmuting picks up where they've got to).
   const [muted, setMuted] = useState(false);
   // How fast the tour goes, and whether it reduces movement (starting from the device's own setting, see below), and whether
@@ -199,27 +198,21 @@ export default function CollectionScreen() {
   // A song tapped in the liner notes (or the list without photos): it plays as if its photo were in focus, until the map
   // moves on to another photo, or it's left for the feed.
   const [chosen, setChosen] = useState<SongInfo | null>(null);
-  if (inFeed && chosen) setChosen(null);
-  const watched = inFeed ? feedPost : focusedPost;
-  const watchedPost = byId.get(watched ?? "");
-  // On the map only photos have songs in focus; in the feed, any post with one (a song post, or a note or photos with a song).
-  const watchedSong =
-    (!inFeed && chosen) ||
-    (watchedPost?.kind === "photo" || (inFeed && watchedPost)
-      ? watchedPost.song
-      : undefined);
-  // A photo or post with no song leaves the music going; it fades out when nothing's in focus any more (or the page is left).
+  const onMap = view === "map";
+  if (!onMap && chosen) setChosen(null);
+  const watchedPost = byId.get(focusedPost ?? "");
+  const watchedSong = chosen || (watchedPost?.kind === "photo" ? watchedPost.song : undefined);
+  // A photo with no song leaves the music going; it fades out when nothing's in focus any more (or the map or page is left).
   const { state: preview, playing } = usePreview(
     watchedSong,
-    focused && !picking && (view === "map" || inFeed) && (watched !== null || (!inFeed && !!chosen)),
+    focused && !picking && onMap && (focusedPost !== null || !!chosen),
     between,
-    touring && !inFeed,
-    inFeed ? feedPost : chosen ? `chosen:${chosen.url}` : focusedKey,
-    // In the feed it's the post's own song, over and over.
-    inFeed,
+    touring && onMap,
+    chosen ? `chosen:${chosen.url}` : focusedKey,
+    false,
     muted,
     // A song tapped in the liner notes cuts straight in, rather than crossfading.
-    !inFeed && !!chosen,
+    !!chosen,
   );
   const { choicesFor, sheets } = usePostActions({ posts, collections });
 
@@ -278,16 +271,9 @@ export default function CollectionScreen() {
               posts={shown}
               collections={collections}
               topInset={headerHeight}
-              onView={(to) => {
-                setView(to);
-                // The post it rested on is stale once it's left.
-                if (to !== "feed") setFeedPost(null);
-              }}
-              onCentred={setFeedPost}
+              onView={setView}
               // Posts are added from the header's +, from all of them.
               newPost={false}
-              // Its feed goes one post at a time, the one in the middle lit up.
-              paged
               map={(wiring) => (
                 <PostMap
                   posts={shown}
