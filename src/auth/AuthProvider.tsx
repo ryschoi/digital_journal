@@ -14,7 +14,7 @@ import { clearMasterKey, loadMasterKey, saveMasterKey } from '../crypto/keystore
 import { randomBytes } from '../crypto/random';
 import { localStore } from '../db/localStore';
 import { LOCAL_ONLY } from '../lib/localMode';
-import { supabase } from '../lib/supabase';
+import { storedSession, supabase } from '../lib/supabase';
 import { syncEngine } from '../sync/syncEngine';
 
 /**
@@ -103,14 +103,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       };
     }
     (async () => {
-      const [{ data }, key] = await Promise.all([supabase.auth.getSession(), loadMasterKey()]);
+      // Opens on the session saved on this device rather than waiting for getSession, which renews an expired token
+      // over the network first (see `storedSession`). If the renewal later fails for good, onAuthStateChange signs out.
+      const saved = storedSession();
+      const key = await loadMasterKey().catch(() => null);
+      if (cancelled) return;
+      if (saved) {
+        setSession(saved);
+        if (key) {
+          setActiveKey(key);
+          setUnlocked(true);
+        }
+        setInitializing(false);
+      }
+      const { data } = await supabase.auth.getSession();
       if (cancelled) return;
       setSession(data.session);
-      if (data.session && key) {
-        setActiveKey(key);
-        setUnlocked(true);
+      if (!saved) {
+        if (data.session && key) {
+          setActiveKey(key);
+          setUnlocked(true);
+        }
+        setInitializing(false);
       }
-      setInitializing(false);
     })();
     const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
     return () => {

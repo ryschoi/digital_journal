@@ -9,6 +9,7 @@ import {
 
 import { measure } from './colors';
 import { see } from './scene';
+import { makeThumb } from './thumbs';
 import type { Photo } from './types';
 
 /** Big enough for a full-width photo on a 3x screen. */
@@ -49,9 +50,13 @@ async function shrink(asset: ImagePickerAsset): Promise<Photo> {
   const rendered = await ImageManipulator.manipulate(asset.uri).resize(resize).renderAsync();
   const saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.75, base64: true });
   if (!saved.base64) throw new Error("Couldn't read that photo.");
-  // Its colours and what's in it go in the encrypted entry with it; if either can't be worked out, it's done again later.
-  const [palette, scene] = await Promise.all([measure(saved.uri).catch(() => undefined), see(saved.base64)]);
-  return { jpeg: saved.base64, width: saved.width, height: saved.height, palette, scene, takenAt: takenAt(asset) };
+  // Its colours, what's in it and its thumbnail go in the encrypted entry with it; if any can't be worked out, it's done again later.
+  const [palette, scene, thumb] = await Promise.all([
+    measure(saved.uri).catch(() => undefined),
+    see(saved.base64),
+    makeThumb(saved.uri, saved.width, saved.height).catch(() => undefined),
+  ]);
+  return { jpeg: saved.base64, thumb, width: saved.width, height: saved.height, palette, scene, takenAt: takenAt(asset) };
 }
 
 async function shrinkAll(picked: ImagePickerResult): Promise<Photo[]> {

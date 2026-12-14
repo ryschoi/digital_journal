@@ -14,6 +14,11 @@ type Dated = { date?: number };
 export type Photo = {
   /** JPEG, base64, resized on the device before it's stored. */
   jpeg: string;
+  /**
+   * A small copy (base64 JPEG, at most THUMB_EDGE across; see thumbs.ts), for where photos are drawn small and many at once:
+   * the map and the calendar. Missing on photos posted before this was added; they get one made each session.
+   */
+  thumb?: string;
   width: number;
   height: number;
   /** When it was taken (epoch ms), from the photo's own data when it was picked. Missing on photos added before this, and ones without it. */

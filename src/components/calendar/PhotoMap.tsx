@@ -33,6 +33,7 @@ import { NewPost } from '@/components/feed/NewPost';
 import { usePostActions } from '@/components/feed/usePostActions';
 import { Text } from '@/components/ui';
 import { hasHue, HUES, measureOld, paletteOf, type Hue } from '@/posts/colors';
+import { useThumbUri } from '@/posts/thumbs';
 import { dayKey } from '@/posts/days';
 import { spreadSongs } from '@/posts/spreadSongs';
 import type { PreviewState } from '@/posts/usePreview';
@@ -198,7 +199,7 @@ const DATE_ROOM = 16 + 14;
 
 /** What's drawn for an item on the map: a picture (a photo, or a song's cover), or a note's words on a card. */
 type Look =
-  | { kind: 'image'; uri: string }
+  | { kind: 'image'; uri: string; photo: Photo }
   | { kind: 'note'; text: string }
   | { kind: 'song'; uri?: string; title: string }
   | { kind: 'chip'; song: SongInfo };
@@ -254,7 +255,7 @@ function itemsOf(posts: Post[], everything: boolean, keep?: (photo: Photo) => bo
     const base = { postId: p.id, day: dayKey(p.createdAt), createdAt: p.createdAt };
     if (p.kind === 'photo')
       return p.photos.flatMap((photo, i): MapItem[] =>
-        keep && !keep(photo) ? [] : [{ ...base, key: `${p.id}-${i}`, note: p.note, look: { kind: 'image', uri: photoUri(photo) }, aspect: photo.width / photo.height }],
+        keep && !keep(photo) ? [] : [{ ...base, key: `${p.id}-${i}`, note: p.note, look: { kind: 'image', uri: photoUri(photo), photo }, aspect: photo.width / photo.height }],
       );
     // Just the songs, as chips (the song chip's design), when the photos are on the map on their own.
     if (!everything && songs && !keep) {
@@ -806,6 +807,8 @@ const MapPhoto = memo(function MapPhoto({
   // than its map size, it's kept at full size instead, so it stays sharp. Only then, as keeping every photo at full size would
   // take a lot of memory.
   const [sharp, setSharp] = useState(false);
+  // Drawn small, it's the photo's thumbnail (made for it, for photos posted before they were saved with one); full size only when sharp.
+  const thumb = useThumbUri(full.look.kind === 'image' ? full.look.photo : undefined);
   // Only while it's on screen and seen, though: zooming in (as a tap does, gliding a photo to the feed) draws every photo on
   // the map bigger, and keeping them all at full size at once, most of them off screen or faded away, takes more memory
   // than the phone will give (it closes the app).
@@ -908,7 +911,10 @@ const MapPhoto = memo(function MapPhoto({
           // Clipped inside, rather than on the card itself, which would cut off its shadow.
           <Animated.View style={[StyleSheet.absoluteFill, corners, { overflow: 'hidden' }]}>
             <Image
-              source={{ uri: full.look.uri }}
+              source={{ uri: sharp || !thumb ? full.look.uri : thumb }}
+              // Going sharp, the thumbnail stays until the full photo's ready.
+              placeholder={thumb ? { uri: thumb } : undefined}
+              placeholderContentFit="cover"
               contentFit="cover"
               allowDownscaling={!sharp}
               transition={150}

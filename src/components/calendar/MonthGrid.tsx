@@ -2,23 +2,30 @@ import { Image } from 'expo-image';
 import { Pressable, StyleSheet, Text as RNText, View } from 'react-native';
 
 import { dayKey, type Day } from '@/posts/days';
-import { textOf, type Post } from '@/posts/types';
+import { fullUri, useThumbUri } from '@/posts/thumbs';
+import { textOf, type Photo, type Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
 /** A week per row. */
 export const COLUMNS = 7;
 
 /** What a day shows in the grid: its newest photo, else its newest song's artwork, else some words from a post. */
-type Cover = { image: string } | { text: string } | { song: true };
+type Cover = { image: string; photo?: Photo } | { text: string } | { song: true };
 
 function cover(posts: Post[]): Cover | null {
   const photo = posts.find((p) => p.kind === 'photo');
-  if (photo?.kind === 'photo') return { image: `data:image/jpeg;base64,${photo.photos[0].jpeg}` };
+  if (photo?.kind === 'photo') return { image: fullUri(photo.photos[0]), photo: photo.photos[0] };
   const song = posts.find((p) => p.kind === 'song');
   if (song?.kind === 'song' && song.song.artworkUrl) return { image: song.song.artworkUrl };
   const words = posts.map((p) => textOf(p).trim()).find(Boolean);
   if (words) return { text: words };
   return song ? { song: true } : null;
+}
+
+/** A day's picture: a photo's thumbnail (once it's made, for photos posted before they were saved with one), or a song's artwork. */
+function DayImage({ uri, photo }: { uri: string; photo?: Photo }) {
+  const thumb = useThumbUri(photo);
+  return <Image source={{ uri: thumb ?? uri }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} />;
 }
 
 /** The date number, drawn over each day. */
@@ -107,7 +114,7 @@ export function MonthGrid({
                   }}
                 >
                   {'image' in c ? (
-                    <Image source={{ uri: c.image }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} />
+                    <DayImage uri={c.image} photo={c.photo} />
                   ) : 'text' in c ? (
                     // Muted, so the date on top stays readable.
                     <RNText numberOfLines={3} style={[type.widgetCaption, { fontSize: 9, lineHeight: 11, color: colors.onBoardMuted, textAlign: 'center' }]}>

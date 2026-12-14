@@ -9,6 +9,7 @@ import Animated, {
   useDerivedValue,
   useSharedValue,
   withDelay,
+  type SharedValue,
   withTiming,
 } from "react-native-reanimated";
 
@@ -40,10 +41,49 @@ export const BAR_BOTTOM = 12;
 const LINGER_MS = 1200;
 /**
  * A mark: a small dot down the track. With marks, they're the handle: there's no bar, and the dot for where it is now is
- * a little bigger, moving from dot to dot as it's scrolled.
+ * a glass pill over the dots (as the app's buttons are), the dots under it drawn bigger as through a lens, moving from dot to dot as it's scrolled.
  */
 const DOT = 3;
-const DOT_NOW = 5.5;
+/** Where it is now: a glass pill, standing up along the track. */
+const DOT_NOW = 12;
+const DOT_NOW_LONG = 34;
+/**
+ * How much bigger the dots under the pill are drawn at its middle, as through a curved lens: towards its ends they're
+ * drawn smaller and closer together, as round the edge of a bead, and the furthest in view only just show.
+ */
+const LENS = 2.2;
+/** The smallest a dot's drawn (of its own size) near the pill's ends before it's left out. */
+const LENS_EDGE = 0.5;
+
+/** Where a dot `d` from the pill's middle is drawn in it, and how much it's scaled there (see LENS). */
+function throughLens(d: number) {
+  "worklet";
+  const half = DOT_NOW_LONG / 2;
+  const k = (LENS * Math.PI) / 2;
+  const u = (d * k) / half;
+  return { offset: half * (2 / Math.PI) * Math.atan(u), scale: LENS / (1 + u * u) };
+}
+
+/**
+ * A dot as seen through the pill (see LENS), worked out each frame from where the pill's middle is (`centre`), so it flows
+ * through the curve as the pill slides over it.
+ */
+function LensDot({ y, color, opacity, centre }: { y: number; color: string; opacity: number; centre: SharedValue<number> }) {
+  const style = useAnimatedStyle(() => {
+    const { offset, scale } = throughLens(y - centre.value);
+    const size = DOT * scale;
+    return {
+      top: DOT_NOW_LONG / 2 + offset - size / 2,
+      left: DOT_NOW / 2 - size / 2,
+      width: size,
+      height: size,
+      borderRadius: size / 2,
+      // Dimmer round the edge, and gone once it's too small to see.
+      opacity: scale < LENS_EDGE ? 0 : opacity * Math.min(1, 0.35 + scale / LENS),
+    };
+  });
+  return <Animated.View style={[{ position: "absolute", backgroundColor: color }, style]} />;
+}
 /** The most fainter dots drawn for those still to come (see `more`); past that, they'd only run together. */
 const MORE_DOTS = 300;
 /** The handle's right edge sits this far in from the bar's. */
@@ -379,6 +419,32 @@ export function EdgeScrollBar({
     },
   );
   const dotted = marks !== undefined && marks.length > 0;
+  // Every dot down the track, where its middle is: the marks (photos quiet; songs and notes, which aren't on the map, bright;
+  // where it is now no different: only the glass over it says so), then those still to come, fainter, evenly down the rest of the bar.
+  const dotY = (at: number) => top + at * track + HANDLE_HEIGHT / 2;
+  const dots = dotted
+    ? [
+        ...marks.map((m, i) => ({
+          key: `m${i}`,
+          y: dotY(Math.min(1, Math.max(0, m.at)) * reach),
+          color: "label" in m ? colors.onBoard : colors.onBoardMuted,
+          opacity: 1,
+        })),
+        ...Array.from({ length: moreDots }, (_, k) => ({
+          key: `more${k}`,
+          y: dotY(reach + ((1 - reach) * (k + 1)) / moreDots),
+          color: colors.onBoardMuted,
+          opacity: 0.4,
+        })),
+      ]
+    : [];
+  // The pill slides with where it is (not from dot to dot), its middle where the handle's is.
+  const lensCentre = useDerivedValue(() => top + Math.min(1, Math.max(0, along.value)) * reach * track + HANDLE_HEIGHT / 2);
+  // Only while the bar's being used, coming and going with the date beside it.
+  const lensStyle = useAnimatedStyle(() => ({ top: lensCentre.value - DOT_NOW_LONG / 2, opacity: labelOn.value }));
+  // Only the dots near it are drawn through it (it's re-chosen as it reaches each dot), with room for it to slide meanwhile.
+  const nearY = dotted && current >= 0 && current < marks.length ? dots[current].y : null;
+  const inLens = nearY === null ? [] : dots.filter((d) => Math.abs(d.y - nearY) < DOT_NOW_LONG * 1.5);
   const nearMarked = near >= 0 ? marks?.[near] : undefined;
   const nearMark = nearMarked && 'label' in nearMarked ? nearMarked : undefined;
 
@@ -398,44 +464,41 @@ export function EdgeScrollBar({
       {/* Down the track, where the handle's middle would be at each; with them, they're the handle. */}
       {dotted ? (
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, marksStyle]}>
-          {marks.map((m, i) => {
-            const now = i === current;
-            const size = now ? DOT_NOW : DOT;
-            return (
-              <View
-                key={i}
-                style={{
-                  position: "absolute",
-                  // Centred where the handle's bar would be.
-                  right: HANDLE_INSET + HANDLE_WIDTH / 2 - size / 2,
-                  top: top + Math.min(1, Math.max(0, m.at)) * reach * track + HANDLE_HEIGHT / 2 - size / 2,
-                  width: size,
-                  height: size,
-                  borderRadius: size / 2,
-                  // Over the dots either side of it, which it's big enough to overlap.
-                  zIndex: now ? 1 : 0,
-                  // Photos quiet; songs and notes, which aren't on the map, bright; where it is now, brightest.
-                  backgroundColor: now || "label" in m ? colors.onBoard : colors.onBoardMuted,
-                }}
-              />
-            );
-          })}
-          {/* Those still to come, fainter, evenly down the rest of the bar. */}
-          {Array.from({ length: moreDots }, (_, k) => (
+          {dots.map((d) => (
             <View
-              key={`more${k}`}
+              key={d.key}
               style={{
                 position: "absolute",
+                // Centred where the handle's bar would be.
                 right: HANDLE_INSET + HANDLE_WIDTH / 2 - DOT / 2,
-                top: top + (reach + ((1 - reach) * (k + 1)) / moreDots) * track + HANDLE_HEIGHT / 2 - DOT / 2,
+                top: d.y - DOT / 2,
                 width: DOT,
                 height: DOT,
                 borderRadius: DOT / 2,
-                backgroundColor: colors.onBoardMuted,
-                opacity: 0.4,
+                backgroundColor: d.color,
+                opacity: d.opacity,
               }}
             />
           ))}
+          {/* Where it is now: a glass pill over the dots, a lens, with the dots under it drawn bigger inside it. */}
+          {/* Where it is now: a glass pill sliding over the dots, a curved lens, the dots under it drawn through it. */}
+          <Animated.View
+            style={[
+              {
+                position: "absolute",
+                right: HANDLE_INSET + HANDLE_WIDTH / 2 - DOT_NOW / 2,
+                width: DOT_NOW,
+                height: DOT_NOW_LONG,
+              },
+              lensStyle,
+            ]}
+          >
+            <Glass style={{ flex: 1, borderRadius: DOT_NOW / 2 }}>
+              {inLens.map((d) => (
+                <LensDot key={d.key} y={d.y} color={d.color} opacity={d.opacity} centre={lensCentre} />
+              ))}
+            </Glass>
+          </Animated.View>
         </Animated.View>
       ) : null}
       <GestureDetector gesture={drag}>

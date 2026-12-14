@@ -67,8 +67,6 @@ const CENTRED_AFTER_MS = 300;
 /** Paged (see Feed's `paged`): how much a post above or below the one in the middle shows, once it's this far from it. */
 const UNFOCUSED = 0.4;
 const UNFOCUSED_FROM = 320;
-/** Paged, the most room between one post's dot on the scroll bar and the next. */
-const PAGED_DOT_SPACING = 14;
 
 /** One post in a paged feed: fully shown in the middle, less so the further its middle is from there. */
 function FocusRow({
@@ -539,11 +537,7 @@ export const Feed = memo(function Feed({
               runOnJS(scrollToOffset)(scrolledFor(targets, at));
             }}
             height={viewHeight}
-            // As the map's: dots for its handle, and the day at the top beside it while it's used.
-            marks={scrollMarks}
-            more={waiting}
-            // Paged, its dots stay close together (in the middle of the edge), rather than spread down all of it.
-            markSpacing={paged ? PAGED_DOT_SPACING : undefined}
+            // A plain bar, not the map's dots (its marks still step it post by post), with the day beside it while it's used.
             label={dateOf(parseDayKey(shownDay).getTime())}
             top={headerHeight - (topInset !== undefined ? GAP : 0) + BAR_DROP}
             bottom={insets.bottom + BAR_BOTTOM}

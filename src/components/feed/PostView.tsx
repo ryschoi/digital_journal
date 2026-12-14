@@ -33,6 +33,7 @@ import { PINCH_BACK, PinchBackContext, usePhotoZoom, ZOOM_MOST, ZOOM_SETTLE } fr
 import { showActionSheet, type PostChoices } from "./postActions";
 import { openLink } from "@/lib/openLink";
 import { usePostMenu } from "./PostMenu";
+import { fullUri } from "@/posts/thumbs";
 
 /** Corners of song covers (Figma 92:190). Song cards use RADIUS. */
 export const COVER_RADIUS = 12;
@@ -42,7 +43,7 @@ export const PHOTO_RADIUS = 0;
 /** Photos are shown whole, at their own shape, as they are on the map (so one opened from there is the same in the feed). */
 export const photoHeight = (photo: Photo, width: number) => (width * photo.height) / photo.width;
 
-export const photoUri = (p: Photo) => `data:image/jpeg;base64,${p.jpeg}`;
+export const photoUri = fullUri;
 const uri = photoUri;
 
 /**
