@@ -90,7 +90,7 @@ export function CalendarHeader({
 /**
  * Switches posts between the views they show in (see MapFeed; the map and the feed unless `views` says otherwise), one after
  * the other: its icon is the next one's, in a glass circle like the header's other buttons (or on its own, `bare`, as on the Posts
- * page), and turns in on each switch, but not as the button appears.
+ * page and in collections), and turns in on each switch, but not as the button appears.
  */
 export function ViewToggle({
   view,
@@ -105,16 +105,19 @@ export function ViewToggle({
 }) {
   const next = views[(views.indexOf(view) + 1) % views.length];
   const { colors } = useTheme();
+  // With no circle round it, the icon's drawn bigger, to hold its own beside the header's glass buttons.
+  const iconSize = bare ? ICON_SIZE.bare : ICON_SIZE.regular;
+  const iconWeight = bare ? 'regular' : 'semibold';
   const accessibilityLabel = next === 'feed' ? 'Show as a feed' : next === 'grid' ? 'Show as a grid' : 'Show on the map';
   // Keyed, so each switch turns the new icon in.
   const icon = (
     <Animated.View key={view} entering={ICON_IN}>
       {next === 'feed' ? (
-        <Icon ios="scroll" material="list" size={ICON_SIZE.regular} color={colors.onBoard} />
+        <Icon ios="scroll" material="list" size={iconSize} weight={iconWeight} color={colors.onBoard} />
       ) : next === 'grid' ? (
-        <Icon ios="square.grid.3x3" material="grid_view" size={ICON_SIZE.regular} color={colors.onBoard} />
+        <Icon ios="square.grid.3x3" material="grid_view" size={iconSize} weight={iconWeight} color={colors.onBoard} />
       ) : (
-        <Icon ios="photo.on.rectangle.angled" material="dashboard" size={ICON_SIZE.regular} color={colors.onBoard} />
+        <Icon ios="photo.on.rectangle.angled" material="dashboard" size={iconSize} weight={iconWeight} color={colors.onBoard} />
       )}
     </Animated.View>
   );

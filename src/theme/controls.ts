@@ -12,10 +12,12 @@ export type ButtonSize = keyof typeof BUTTON_SIZE;
 /**
  * Icon sizes.
  * - In a button: `regular` 16, `small` 12 (a little under half the button, so every symbol has the same room round it).
+ * - On its own, with no glass round it (the header's grid/map/feed switch): `bare` 20, drawn at a regular weight
+ *   rather than semibold, so it doesn't look heavier than the glass buttons' smaller symbols.
  * - Beside text (a row's trailing trash, a menu row's symbol): the text's own font size, so the two line up.
  * - A disclosure chevron after a title: about 0.7× the title's size.
  */
-export const ICON_SIZE = { regular: 16, small: 12 } as const;
+export const ICON_SIZE = { regular: 16, small: 12, bare: 20 } as const;
 
 /** How faded anything tappable gets while it's held down. (List and menu rows shade their background instead, as iOS's do.) */
 export const PRESSED_OPACITY = 0.6;

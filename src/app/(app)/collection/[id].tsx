@@ -402,6 +402,7 @@ export default function CollectionScreen() {
                     <ViewToggle
                       view={view}
                       onView={(to) => mapFeed.current?.show(to)}
+                      bare
                     />
                   ) : null}
                   {editable ? (
