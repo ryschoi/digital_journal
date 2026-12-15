@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -9,7 +9,8 @@ import {
   type ViewInstance,
 } from "react-native";
 import { GestureDetector, ScrollView, usePinchGesture } from "react-native-gesture-handler";
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming, type SharedValue } from "react-native-reanimated";
+import Svg, { Defs, LinearGradient, RadialGradient, Rect, Stop } from "react-native-svg";
 
 import { RADIUS } from "@/components/BoardHeader";
 import { dateOf } from "@/components/calendar/Scrubber";
@@ -21,8 +22,8 @@ import {
   type PhotoPost,
   type Post,
   type PostContent,
-  type SongSize,
 } from "@/posts/types";
+import { useCoverTones } from "@/posts/useCoverTones";
 import type { PreviewState } from "@/posts/usePreview";
 import { DISABLED_OPACITY, MIN_TOUCH, PRESSED_OPACITY } from '@/theme/controls';
 
@@ -302,56 +303,98 @@ export function Photos({
   );
 }
 
+/** How long a song card's colours take to come in, once its cover's been read. */
+const TONES_IN_MS = 450;
+
 /**
- * A song: its cover, title and artist (Figma 92:190, 92:192). `default` puts a
- * small cover beside the words; `large` puts a full-width cover above them.
- * Tapping it opens it in its app; holding it does `onLongPress` (the post's menu, in the feed).
+ * A song card's background, from its cover's main colours (see coverTones.ts): the main one all over, with the next two
+ * glowing in from opposite corners, and a shade along the bottom so the title and artist read on any of them. Fades in over
+ * the plain fill once they're read; at once, if they were read already.
+ */
+function CoverGlow({ tones }: { tones: string[] }) {
+  const { colors } = useTheme();
+  // Ids are page-wide in SVG, so each card's gradients get their own (without useId's colons, which `url(#…)` can't take).
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const [hadTones] = useState(tones.length > 0);
+  const shown = useSharedValue(hadTones ? 1 : 0);
+  const ready = tones.length > 0;
+  useEffect(() => {
+    if (ready) shown.set(withTiming(1, { duration: TONES_IN_MS, easing: Easing.inOut(Easing.sin) }));
+  }, [ready, shown]);
+  const fade = useAnimatedStyle(() => ({ opacity: shown.value }));
+  if (!ready) return null;
+  const [main, second = main, third = second] = tones;
+  return (
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, fade]}>
+      <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <Defs>
+          <RadialGradient id={`${id}a`} cx="88" cy="8" r="80" gradientUnits="userSpaceOnUse">
+            <Stop offset="0" stopColor={second} stopOpacity={1} />
+            <Stop offset="1" stopColor={second} stopOpacity={0} />
+          </RadialGradient>
+          <RadialGradient id={`${id}b`} cx="8" cy="100" r="75" gradientUnits="userSpaceOnUse">
+            <Stop offset="0" stopColor={third} stopOpacity={1} />
+            <Stop offset="1" stopColor={third} stopOpacity={0} />
+          </RadialGradient>
+          {/* Clear over the cover, darkening under the words. */}
+          <LinearGradient id={`${id}s`} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0.6" stopColor={colors.boardScrim} stopOpacity={0} />
+            <Stop offset="1" stopColor={colors.boardScrim} stopOpacity={1} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100" height="100" fill={main} />
+        <Rect width="100" height="100" fill={`url(#${id}a)`} />
+        <Rect width="100" height="100" fill={`url(#${id}b)`} />
+        <Rect width="100" height="100" fill={`url(#${id}s)`} />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/**
+ * A song: a full-width cover, with its title and artist under it (Figma 92:192), on a background of the cover's own colours.
+ * Tapping it opens it in its app; holding it does `onLongPress` (the post's menu in the feed, Remove Song in the post sheet).
  */
 export function SongCard({
   song,
-  size = "default",
   onPress,
   onLongPress,
 }: {
   song: SongInfo;
-  size?: SongSize;
   onPress?: () => void;
   onLongPress?: () => void;
 }) {
   const { colors, type } = useTheme();
-  const large = size === "large";
+  const tones = useCoverTones(song.artworkUrl);
   return (
     <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={350}
-      disabled={!onPress}
+      disabled={!onPress && !onLongPress}
       accessibilityRole={onPress ? "link" : undefined}
       accessibilityLabel={`${song.title}${song.artist ? `, ${song.artist}` : ""}`}
       style={({ pressed }) => ({
-        flexDirection: large ? "column" : "row",
-        alignItems: large ? "stretch" : "flex-end",
         gap: 12,
         padding: 6,
-        paddingRight: large ? 6 : 10,
         borderRadius: RADIUS,
         borderCurve: "continuous",
+        overflow: "hidden",
         backgroundColor: colors.widgetFill,
         opacity: pressed ? PRESSED_OPACITY : 1,
       })}
     >
+      {/* Keyed by cover, so a new song's colours come in afresh. */}
+      <CoverGlow key={song.artworkUrl} tones={tones} />
       <View
-        style={[
-          large
-            ? { width: "100%", aspectRatio: 1 }
-            : { width: 108, height: 108 },
-          {
-            borderRadius: COVER_RADIUS,
-            borderCurve: "continuous",
-            overflow: "hidden",
-            backgroundColor: colors.widgetFill,
-          },
-        ]}
+        style={{
+          width: "100%",
+          aspectRatio: 1,
+          borderRadius: COVER_RADIUS,
+          borderCurve: "continuous",
+          overflow: "hidden",
+          backgroundColor: colors.widgetFill,
+        }}
       >
         {song.artworkUrl ? (
           <Image
@@ -362,25 +405,13 @@ export function SongCard({
           />
         ) : null}
       </View>
-      <View
-        style={{
-          flexShrink: 1,
-          gap: 2,
-          paddingBottom: 8,
-          paddingLeft: large ? 8 : 0,
-        }}
-      >
-        <RNText
-          numberOfLines={1}
-          style={[type.widgetText, { color: colors.onBoard }]}
-        >
+      <View style={{ flexShrink: 1, gap: 2, paddingBottom: 8, paddingLeft: 8 }}>
+        <RNText numberOfLines={1} style={[type.widgetText, { color: colors.onBoard }]}>
           {song.title}
         </RNText>
+        {/* The artist in see-through white rather than the board's grey, so it stays lighter than the colours behind it. */}
         {song.artist ? (
-          <RNText
-            numberOfLines={1}
-            style={[type.widgetCaption, { color: colors.onBoardMuted }]}
-          >
+          <RNText numberOfLines={1} style={[type.widgetCaption, { color: colors.onBoard, opacity: 0.7 }]}>
             {song.artist}
           </RNText>
         ) : null}
@@ -432,7 +463,6 @@ export function PostMedia({
     return (
       <SongCard
         song={post.song}
-        size={post.size}
         onPress={() => void openLink(post.song.url)}
         onLongPress={onLongPress}
       />

@@ -39,7 +39,7 @@ const linear = (c: number) => {
 };
 
 /** A pixel in OKLCH. */
-function oklch(r: number, g: number, b: number) {
+export function oklch(r: number, g: number, b: number) {
   const lr = linear(r);
   const lg = linear(g);
   const lb = linear(b);

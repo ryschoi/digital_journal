@@ -1,26 +1,15 @@
 import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { ActionSheetIOS, Alert, Platform } from 'react-native';
 
-import type { SongSize } from '@/posts/types';
-
-import { SIZES } from './coverSizes';
-
 /** One row in a post's menu: Edit, Delete. */
 export type PostAction = { label: string; systemImage: SFSymbol; materialIcon: AndroidSymbol; destructive?: boolean; onPress: () => void };
 
-/** What a post's menu offers: a song's cover size (shown as a pair of choices on top), then its rows. */
-export type PostChoices = {
-  cover?: { size: SongSize; onChange: (size: SongSize) => void };
-  actions: PostAction[];
-};
+/** What a post's menu offers: its rows. */
+export type PostChoices = { actions: PostAction[] };
 
-/** A post's choices as a sheet, from its ⋮ button. The cover size becomes a "Switch to…" row. */
-export function showActionSheet({ cover, actions }: PostChoices) {
-  const other = cover ? SIZES.find((s) => s.size !== cover.size)! : null;
-  const rows = [
-    ...(cover && other ? [{ label: `Switch to ${other.label.toLowerCase()}`, onPress: () => cover.onChange(other.size) }] : []),
-    ...actions,
-  ];
+/** A post's choices as a sheet, from its ⋮ button. */
+export function showActionSheet({ actions }: PostChoices) {
+  const rows = actions;
   if (Platform.OS === 'ios') {
     const cancel = rows.length;
     ActionSheetIOS.showActionSheetWithOptions(

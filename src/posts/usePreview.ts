@@ -51,6 +51,45 @@ function setVolume(player: AudioPlayer, to: number) {
   player.volume = to;
 }
 
+/** How long the app's previews have to be quiet before the user's own music is let back in (see `report`). */
+const LET_GO_MS = 1000;
+
+/** What each screen's previews are doing (see `report`), and whether they've paused the user's own music. */
+const screens = new Map<symbol, { loud: boolean; going: boolean }>();
+let pausedOthers = false;
+let mode: 'mixWithOthers' | 'doNotMixPersistent' | null = null;
+let letGo: ReturnType<typeof setTimeout> | undefined;
+
+function setMode(to: 'mixWithOthers' | 'doNotMixPersistent') {
+  if (mode === to) return;
+  mode = to;
+  void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: to });
+}
+
+/**
+ * Says what one screen's previews are doing (null once it's gone), and sets how the app's sound sits with the user's own
+ * music (Spotify etc.) from all of them together. Until a preview is really heard (playing, past its start, not muted) the
+ * app mixes with it, so a preview still loading, one that never loads, or one going silently while muted leaves it playing.
+ * Once one is heard their music pauses rather than ducking, and stays paused (persistent: it isn't told it can carry on)
+ * while anything of the app's is still going, even muted. Only once everything has stopped for a moment does the app go back
+ * to mixing; waiting means the session has been let go first, so their music still isn't told to carry on.
+ */
+function report(id: symbol, now: { loud: boolean; going: boolean } | null) {
+  if (now) screens.set(id, now);
+  else screens.delete(id);
+  const all = [...screens.values()];
+  clearTimeout(letGo);
+  if (all.some((s) => s.loud)) {
+    pausedOthers = true;
+    setMode('doNotMixPersistent');
+  } else if (!pausedOthers) setMode('mixWithOthers');
+  else if (!all.some((s) => s.going))
+    letGo = setTimeout(() => {
+      pausedOthers = false;
+      setMode('mixWithOthers');
+    }, LET_GO_MS);
+}
+
 type OnAir = { player: AudioPlayer; preview: string; song: SongInfo };
 
 /**
@@ -118,7 +157,7 @@ function fadeOut(now: OnAir | null, ms = FADE_OUT_MS) {
  * soundtrack goes on to by itself afterwards still crossfade.
  *
  * Says how the focused song's preview is going (null with no song), and which song is on air, if any. Plays even with the
- * ringer off, as music does, but lets what the user is already listening to carry on.
+ * ringer off, as music does; the user's own music only pauses once a preview is really heard (see `report`).
  */
 export function usePreview(
   song: SongInfo | null | undefined,
@@ -200,18 +239,13 @@ export function usePreview(
     [first, second, setAir, ownSong],
   );
 
-  // Whether a preview has played out loud, so the user's own music has been paused by it.
-  const pausedOthers = useRef(false);
-  const loud = !!air && !muted;
-  useEffect(() => {
-    if (loud) pausedOthers.current = true;
-    // Unmuted, the user's own music (Spotify etc.) pauses rather than ducking, so its volume is never touched. Once paused it
-    // stays paused (persistent: it isn't told it can carry on when the previews stop) until the user plays it again themself.
-    // Muted, music that's still playing keeps playing as it was; music the previews have already paused isn't let back in by
-    // muting, as mixing would tell it to carry on once the previews stop.
-    const mix = muted && !pausedOthers.current;
-    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: mix ? 'mixWithOthers' : 'doNotMixPersistent' });
-  }, [muted, loud]);
+  // How this screen's previews stand with the user's own music (see `report`): sounding out loud, or only still going.
+  const [id] = useState(() => Symbol('preview'));
+  const onAirStatus = air?.player === first ? firstStatus : air?.player === second ? secondStatus : null;
+  const going = firstStatus.playing || secondStatus.playing;
+  const heardNow = !muted && !!onAirStatus?.playing && onAirStatus.currentTime > 0;
+  useEffect(() => report(id, { loud: heardNow, going }), [id, heardNow, going]);
+  useEffect(() => () => report(id, null), [id]);
 
   useEffect(() => {
     return () => {
@@ -297,7 +331,7 @@ export function usePreview(
 
   // When the preview on air is nearly over, on to the next song of the soundtrack that has one. Not while the photo in focus
   // has a song of its own: that one's either on air already (and goes round) or about to come in.
-  const status = air?.player === first ? firstStatus : air?.player === second ? secondStatus : null;
+  const status = onAirStatus;
   const isHeld = holding(held, focus, url);
   const ownComing = !!url && !isHeld && (found?.url !== url || found.has);
   const ending = !single && !ownComing && !!status && status.duration > 0 && (status.didJustFinish || status.currentTime >= status.duration - END_LEAD_S);

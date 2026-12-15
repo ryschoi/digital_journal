@@ -1,4 +1,5 @@
 import { Image } from 'expo-image';
+import * as Haptics from 'expo-haptics';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import {
   Alert,
@@ -22,7 +23,7 @@ import { NO_COLLECTIONS, type CollectionChoice } from '@/components/collections/
 import { MAX_PHOTOS, pickPhotos } from '@/posts/photo';
 import type { SongInfo } from '@/posts/song';
 import { Text } from '@/components/ui';
-import { textOf, type Photo, type PostContent, type SongSize } from '@/posts/types';
+import { textOf, type Photo, type PostContent, type SongPost } from '@/posts/types';
 import { BUTTON_SIZE, PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
@@ -30,9 +31,9 @@ import { GlassButton } from './Glass';
 import { CollectionField } from './CollectionField';
 import { DateField } from './DateField';
 import { PhotoSongField } from './PhotoSongField';
-import { photoUri, Photos, photosHeight, PostMedia, type ShowPage } from './PostView';
+import { showActionSheet } from './postActions';
+import { photoUri, Photos, photosHeight, SongCard, type ShowPage } from './PostView';
 import { SheetToolbar } from './SheetToolbar';
-import { SizeSwitch } from './SizeSwitch';
 
 // A writing surface, not a form field, so no browser focus outline.
 const noOutline: TextStyle = { outlineWidth: 0 };
@@ -59,27 +60,31 @@ const NEW_TITLES: Record<PostContent['kind'], string> = {
  * What's being posted, or a post being edited (`id`, with its current date as `createdAt`). A new post can be put in
  * collections as it's posted (`collections`).
  */
-export type Draft = { content: PostContent; id?: string; createdAt?: number; collections?: CollectionChoice };
+export type Draft<C extends DraftContent = DraftContent> = { content: C; id?: string; createdAt?: number; collections?: CollectionChoice };
+/** A new song post, before its song's been added in the sheet. */
+export type NewSong = Omit<SongPost, 'song'> & { song?: undefined };
+export type DraftContent = PostContent | NewSong;
+/** A draft that can be saved: a song post has its song. What the sheet hands back when it's posted. */
+export type ReadyDraft = Draft<PostContent>;
 
-/** The draft with what was chosen and typed: the note, a song's cover size, and the photos, where they were taken and their song. Blank fields are left out. */
+/** What a draft says: a note's text, or the note written with a song or photos. */
+const textOfDraft = (c: DraftContent) => (c.kind === 'note' ? c.text : (c.note ?? ''));
+
+/**
+ * The draft with what was chosen and typed: the note, the song, and the photos and where they were taken. Blank fields are
+ * left out. A song post's song is there by the time it's posted (it can't be before).
+ */
 function withTyped(
-  content: PostContent,
+  content: DraftContent,
   text: string,
   location: string,
-  size: SongSize,
   song: SongInfo | undefined,
   photos: Photo[],
   date: number | undefined,
 ): PostContent {
   if (content.kind === 'note') return { ...content, text, song, date };
   const note = text.trim() ? text : undefined;
-  if (content.kind === 'song')
-    return {
-      ...content,
-      note,
-      size: size === 'large' ? 'large' : undefined,
-      date,
-    };
+  if (content.kind === 'song') return { ...content, song: song!, note, date };
   return {
     ...content,
     photos,
@@ -124,7 +129,7 @@ const LAYOUT_SPRING = {
 };
 
 /** What a sheet inside a batch (see `BatchSheet`) gives back when the batch is posted: its draft, with what was typed and chosen. */
-export type SheetHandle = { build: () => Draft };
+export type SheetHandle = { build: () => ReadyDraft };
 
 /**
  * A sheet for writing a post: the song or photos at the top, as they'll look
@@ -140,9 +145,9 @@ export function Composer({
 }: {
   draft: Draft | null;
   /** Several new posts written side by side, swiped between (photos picked together; some can be joined into one post), posted all at once. */
-  batch?: Draft[] | null;
-  onPost: (draft: Draft) => void;
-  onPostBatch?: (drafts: Draft[]) => void;
+  batch?: ReadyDraft[] | null;
+  onPost: (draft: ReadyDraft) => void;
+  onPostBatch?: (drafts: ReadyDraft[]) => void;
   onClose: () => void;
 }) {
   const { colors } = useTheme();
@@ -160,9 +165,9 @@ export function Composer({
 }
 
 /** One of a batch's posts, with a key that changes when it's joined or split, so its sheet starts over from the new draft. */
-type BatchPost = { key: number; draft: Draft; /** Which photo its carousel opens on: the first one just added, after a join. */ showPhoto?: number };
+type BatchPost = { key: number; draft: ReadyDraft; /** Which photo its carousel opens on: the first one just added, after a join. */ showPhoto?: number };
 
-const photosOf = (d: Draft): Photo[] => (d.content.kind === 'photo' ? d.content.photos : []);
+const photosOf = (d: ReadyDraft): Photo[] => (d.content.kind === 'photo' ? d.content.photos : []);
 
 /** A photo added to a stack grows in from a little under its size, with a spring, but only a little. */
 const dropIn = () => {
@@ -242,7 +247,7 @@ function AddBadge({ onPress, label }: { onPress: () => void; label: string }) {
  * splits it back into one post a photo. The strip follows the page you swipe to. Posting posts them all, each as it's written;
  * cancelling drops them all.
  */
-function BatchSheet({ drafts, onPost, onClose }: { drafts: Draft[]; onPost: (drafts: Draft[]) => void; onClose: () => void }) {
+function BatchSheet({ drafts, onPost, onClose }: { drafts: ReadyDraft[]; onPost: (drafts: ReadyDraft[]) => void; onClose: () => void }) {
   const { colors, type } = useTheme();
   const { width } = useWindowDimensions();
   const nextKey = useRef(drafts.length);
@@ -468,7 +473,7 @@ function Sheet({
   ref,
 }: {
   draft: Draft;
-  onPost: (draft: Draft) => void;
+  onPost: (draft: ReadyDraft) => void;
   onClose: () => void;
   /** One of a batch's pages: no toolbar of its own, and it hands over its draft when asked (`ref`). */
   embedded?: boolean;
@@ -486,12 +491,11 @@ function Sheet({
   const insets = useSafeAreaInsets();
   const screen = useWindowDimensions();
   const width = screen.width;
-  const [text, setText] = useState(textOf(draft.content));
+  const [text, setText] = useState(textOfDraft(draft.content));
   // Location's field is hidden for now; a post that already has one keeps it.
   const [location] = useState(draft.content.kind === 'photo' ? (draft.content.location ?? '') : '');
-  const [size, setSize] = useState<SongSize>(draft.content.kind === 'song' ? (draft.content.size ?? 'default') : 'default');
-  // The song added to photos or a note.
-  const [photoSong, setPhotoSong] = useState<SongInfo | undefined>(draft.content.kind === 'song' ? undefined : draft.content.song);
+  // The post's song: a song post's own (added here, for a new one), or the one added to photos or a note.
+  const [song, setSong] = useState<SongInfo | undefined>(draft.content.song);
   const [photos, setPhotosState] = useState<Photo[]>(draft.content.kind === 'photo' ? draft.content.photos : []);
   // Which photo the carousel is showing, when it's asked to show one (the ones just added).
   const [show, setShow] = useState<ShowPage>({ page: startPhoto ?? 0, n: 0 });
@@ -502,7 +506,8 @@ function Sheet({
     onPhotos?.(next);
   };
   const isNote = draft.content.kind === 'note';
-  const canPost = !isNote || text.trim().length > 0;
+  const isSong = draft.content.kind === 'song';
+  const canPost = isNote ? text.trim().length > 0 : !isSong || !!song;
   const editing = draft.id !== undefined;
   // The post's date: what it was (or now, for a new post), and whether it's been changed. Only a changed date is saved.
   const [shownDate, setShownDate] = useState(() => draft.createdAt ?? Date.now());
@@ -533,7 +538,7 @@ function Sheet({
   useImperativeHandle(ref, () => ({
     build: () => ({
       ...draft,
-      content: withTyped(draft.content, text, location, size, photoSong, photos, date),
+      content: withTyped(draft.content, text, location, song, photos, date),
       collections,
     }),
   }));
@@ -553,7 +558,13 @@ function Sheet({
       </View>
     </View>
   );
-  const media = draft.content.kind === 'song' ? { ...draft.content, note: undefined, size } : null;
+  // A song post's song can be taken off again, to add another in its place: from its x, or by holding it.
+  const askToRemoveSong = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    showActionSheet({
+      actions: [{ label: 'Remove Song', systemImage: 'trash', materialIcon: 'delete', destructive: true, onPress: () => setSong(undefined) }],
+    });
+  };
   // The photos' preview is smaller than in the feed, to leave room for the rows below it.
   const previewWidth = Math.round((width - PHOTO_SHEET_PAD * 2) * PREVIEW_SCALE);
 
@@ -605,7 +616,7 @@ function Sheet({
           onDone={() =>
             onPost({
               ...draft,
-              content: withTyped(draft.content, text, location, size, photoSong, photos, date),
+              content: withTyped(draft.content, text, location, song, photos, date),
               collections,
             })
           }
@@ -669,7 +680,7 @@ function Sheet({
             </View>
             {/* The song, centered under the photos: the one added, or what's playing and a paste button to add one. */}
             <View style={{ marginTop: space[3], width: previewWidth }}>
-              <PhotoSongField song={photoSong} onChange={setPhotoSong} />
+              <PhotoSongField song={song} onChange={setSong} />
             </View>
           </View>
           <TextInput
@@ -708,15 +719,24 @@ function Sheet({
             gap: space[5],
           }}
         >
-          {media ? <PostMedia post={media} width={width - FEED_PAD * 2} /> : null}
+          {/* A song post's song as it'll look in the feed, once it's added; until then, what's playing and a paste button to add one. */}
+          {isSong && song ? (
+            <View>
+              <SongCard song={song} onLongPress={askToRemoveSong} />
+              {/* In the cover's top-right corner (the card's 6pt padding, then the same 8pt in as a photo's x). */}
+              <View style={{ position: 'absolute', top: 6 + 8, right: 6 + 8 }}>
+                <GlassButton ios="xmark" material="close" size="small" onPress={() => setSong(undefined)} accessibilityLabel="Remove song" />
+              </View>
+            </View>
+          ) : null}
+          {isSong && !song ? <PhotoSongField song={undefined} onChange={setSong} /> : null}
           {/* A note can have a song too, above its words as in the feed. */}
-          {isNote ? <PhotoSongField song={photoSong} onChange={setPhotoSong} /> : null}
-          {draft.content.kind === 'song' ? <SizeSwitch value={size} onChange={setSize} /> : null}
+          {isNote ? <PhotoSongField song={song} onChange={setSong} /> : null}
           <TextInput
             value={text}
             onChangeText={setText}
-            // On a new post, straight to writing; when editing, wait to be asked.
-            autoFocus={!editing}
+            // On a new note, straight to writing; otherwise wait to be asked, so the keyboard doesn't cover the song being added.
+            autoFocus={isNote && !editing}
             multiline
             scrollEnabled={false}
             keyboardAppearance="dark"

@@ -6,11 +6,8 @@ import { Modal, Platform, PlatformColor, Pressable, StyleSheet, Text as RNText, 
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { SongSize } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
-import { CoverIcon } from './CoverIcon';
-import { SIZES } from './coverSizes';
 import { Icon } from './Icon';
 import type { PostAction, PostChoices } from './postActions';
 
@@ -18,8 +15,6 @@ import type { PostAction, PostChoices } from './postActions';
 const MENU_WIDTH = 250;
 const MENU_RADIUS = 34;
 const MENU_PAD_Y = 10;
-const TILE_HEIGHT = 56;
-const SEPARATOR_HEIGHT = 21;
 const ROW_HEIGHT = 40;
 /** Between the lifted post and its menu, once the post has grown. */
 const MENU_GAP = 8;
@@ -85,13 +80,13 @@ function LiftedPost({ frame, choices, onClose, children }: { frame: Frame; choic
     shown.set(withTiming(1, { duration: 250, easing: Easing.out(Easing.cubic) }));
   }, [shown]);
 
-  const { cover, actions } = choices;
+  const { actions } = choices;
   // The copy can be shorter than the post (it leaves the time out), so the menu goes under what's drawn.
   const [liftedHeight, setLiftedHeight] = useState(frame.height);
   // It grows from its middle, so its bottom edge moves down by half of that.
   const height = liftedHeight * LIFT - (liftedHeight * (LIFT - 1)) / 2;
   // Moved up just enough for the menu to fit under it; a post taller than that keeps its top on screen.
-  const menuHeight = MENU_PAD_Y * 2 + (cover ? TILE_HEIGHT + SEPARATOR_HEIGHT : 0) + actions.length * ROW_HEIGHT;
+  const menuHeight = MENU_PAD_Y * 2 + actions.length * ROW_HEIGHT;
   const bottom = screen - insets.bottom - MENU_GAP;
   const overflow = frame.y + height + MENU_GAP + menuHeight - bottom;
   const below = height + MENU_GAP + menuHeight <= bottom - insets.top;
@@ -155,18 +150,6 @@ function LiftedPost({ frame, choices, onClose, children }: { frame: Frame; choic
       >
         <MenuGlass>
           <View style={{ paddingVertical: MENU_PAD_Y }}>
-            {cover ? (
-              <>
-                <View style={{ height: TILE_HEIGHT, flexDirection: 'row', gap: 6, paddingHorizontal: 10 }}>
-                  {SIZES.map((s) => (
-                    <CoverTile key={s.size} size={s.size} selected={s.size === cover.size} onPress={() => close(s.size === cover.size ? undefined : () => cover.onChange(s.size))} />
-                  ))}
-                </View>
-                <View style={{ height: SEPARATOR_HEIGHT, justifyContent: 'center', paddingHorizontal: 16 + 8 }}>
-                  <View style={{ height: 1, backgroundColor: menuColors.separator ?? colors.line }} />
-                </View>
-              </>
-            ) : null}
             {actions.map((a) => (
               <MenuRow key={a.label} action={a} onPress={() => close(a.onPress)} />
             ))}
@@ -194,42 +177,7 @@ function MenuGlass({ children }: { children: ReactNode }) {
   );
 }
 
-/** One of the pair of cover sizes along the top of a song's menu, shaded when it's the one in use. */
-function CoverTile({ size, selected, onPress }: { size: SongSize; selected: boolean; onPress: () => void }) {
-  const { colors, type } = useTheme();
-  const label = size === 'large' ? 'Large' : 'Small';
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`${label} cover`}
-      accessibilityState={{ selected }}
-      style={({ pressed }) => ({
-        flex: 1,
-        borderRadius: 20,
-        alignItems: 'center',
-        gap: 5,
-        paddingTop: 6,
-        paddingBottom: 6,
-        paddingHorizontal: 4,
-        backgroundColor: selected ? (menuColors.selected ?? colors.surfaceSunk) : pressed ? (menuColors.pressed ?? colors.surfaceSunk) : undefined,
-      })}
-    >
-      {/* The icons are drawn in the theme's text color; expo-image can only tint with a plain color. */}
-      <View style={{ height: 22, justifyContent: 'center' }}>
-        <CoverIcon size={size} color={colors.text} />
-      </View>
-      <RNText
-        numberOfLines={1}
-        style={[ios ? type.widgetCaption : type.small, { color: menuColors.label ?? colors.text }]}
-      >
-        {label}
-      </RNText>
-    </Pressable>
-  );
-}
-
-/** A row under the cover sizes: its symbol in front, then its label. */
+/** A row: its symbol in front, then its label. */
 function MenuRow({ action, onPress }: { action: PostAction; onPress: () => void }) {
   const { colors, type } = useTheme();
   const color = action.destructive ? (menuColors.destructive ?? colors.dangerFg) : (menuColors.label ?? colors.text);

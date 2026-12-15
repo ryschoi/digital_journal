@@ -42,10 +42,7 @@ export type SongPost = Dated & {
   kind: 'song';
   song: SongInfo;
   note?: string;
-  /** A small cover beside the title, or a large one above it. Missing means small. */
-  size?: SongSize;
 };
-export type SongSize = 'default' | 'large';
 export type PhotoPost = Dated & {
   kind: 'photo';
   photos: Photo[];
@@ -72,7 +69,7 @@ export const textOf = (p: PostContent) => (p.kind === 'note' ? p.text : (p.note 
 /** Just what a post says, without its id and times. */
 export function contentOf(p: Post): PostContent {
   if (p.kind === 'note') return { kind: 'note', text: p.text, song: p.song, date: p.date };
-  if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note, size: p.size, date: p.date };
+  if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note, date: p.date };
   return { kind: 'photo', photos: p.photos, note: p.note, location: p.location, song: p.song, date: p.date };
 }
 
