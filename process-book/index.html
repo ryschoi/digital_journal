@@ -369,7 +369,6 @@
       .device-fig .sound-tag {
         font: 10px var(--mono);
         color: var(--faint);
-        text-transform: uppercase;
         letter-spacing: 0.06em;
       }
       /* An exported image that already shows phones in the bezel: sized so its phones match */
@@ -475,6 +474,7 @@
      media  – files in media/. Optional settings after the path:
               ' | caption text'   a small caption underneath
               recordings (.mp4) loop silently; add '#sound' to the path to give one play controls with sound
+              add '#loop' as well ('#sound#loop') to also autoplay it muted and loop; the controls unmute it
               add '#big' to any image or recording to show it in a full-width box across the page
               app/… screenshots and recordings always show in the iPhone bezel, one shared full-width box per entry
               add '#phones' to an exported image of phones in the bezel (like the canvas examples) to size them the same
@@ -695,72 +695,44 @@
           title: "Posting many photos at once",
           text: "On this day, I opened the app and all my entries had been deleted. I still don't know the cause, but I took that as an opportunity to redo the onboarding process and make it easier for users to add multiple photos at once. Now, you can select many photos and choose to post them together or one post each. Also, previously, posts just used the date of the post, but now this adds the option to use the date of the photo.",
           media: [
-            "app/p-batch-choice.jpg",
-            "app/p-batch-date.jpg",
-            "app/p-batch-composer.mp4 | Dec 14",
+            "app/p-batch-posting.mp4",
           ],
-        },
-        {
-          phase: "replay",
-          date: "Dec 8",
-          title: "Paged collection feed",
-          text: "A collection’s feed snapped one post at a time and played that post’s song.",
-          media: ["app/r4-paged-feed.jpg"],
         },
         {
           phase: "replay",
           date: "Dec 9 – 14",
           title: "Premade collections",
-          text: "Collections the app makes on its own, like “This past week”, on a shelf above yours. A “Morning” one was tried and dropped.",
-          media: ["app/r-premade.mp4", "app/r-morning.jpg | “Morning”"],
-        },
-        {
-          phase: "replay",
-          date: "Dec 12",
-          title: "One set of controls",
-          text: "Every button became the same glass style in two sizes, with one pressed and one disabled state, plus reduced motion throughout.",
-          media: [],
+          text: "I added some premade collections like “This past week”, “Morning” etc. I dropped the morning one but added back similar functionality later on with the filters.",
+          media: ["app/premade.jpg"],
         },
         {
           phase: "replay",
           date: "Dec 12 – 14",
-          title: "Collection playback with sound",
-          text: "Playing a collection tours its photos with each one’s song, notes sitting on the map between them.",
-          media: [
-            "app/r3-playback.mp4#sound",
-            "app/r3-note-on-map.jpg",
-            "app/r3-mute.jpg",
-            "app/r3-nara.mp4",
-          ],
+          title: "Playback experience with sound",
+          text: "Songs in the collection playback experience",
+          media: ["app/r3-playback-sound.mp4#sound#loop"],
         },
         {
           phase: "replay",
           date: "Dec 14",
           title: "Back to the map",
-          text: "The Posts page returned to the map, now a zig-zag scatter with filters by type and time of day.",
+          text: "I decided that the map view of the Posts page had the best solution to quickly skimming through past posts. I also added filters by post type and time of day to narrow the search.",
           media: ["app/l-map-final.mp4", "app/l-filters.mp4"],
         },
         {
           phase: "replay",
           date: "Dec 14",
           title: "Feeds that play",
-          text: "The collection feed now works exactly like the Posts feed. Both play the song of the post in the middle, with a mute beside it.",
-          media: ["app/r4-feed-plays.mp4#sound"],
+          text: "The feed now plays audio too, instead of just the Collection playback experience.",
+          media: ["app/r4-feed-sound.mp4#sound#loop"],
         },
         {
           phase: "replay",
           date: "Dec 14",
-          title: "Loading mark",
-          text: "ito means thread. A springy version felt too sharp, so it stayed a smooth glide.",
+          title: "Loading animation",
+          text: "Since the dev build app takes some time to load, I added a loading animation that shows that the logo is meant to mimic the direction of a timeline.",
           media: ["app/p-loading.mp4"],
-        },
-        {
-          phase: "replay",
-          date: "Dec 15",
-          title: "Songs page",
-          text: "Every song as a stack of album covers you scrub through by date, with the front one’s preview playing.",
-          media: ["app/r4-songs-page.mp4#sound"],
-        },
+        }
       ];
     </script>
 
@@ -784,7 +756,6 @@
           </p>
         </header>
         <div id="phases"></div>
-        <footer>Sep 21 – Dec 15, 2026</footer>
       </div>
     </main>
 
@@ -814,7 +785,7 @@
           return `<figure class="wide"><img src="${path}" alt="" loading="lazy">${cap}</figure>`;
         const inner = /\.mp4$/.test(path)
           ? sound
-            ? `<video src="${path}" controls playsinline preload="metadata"></video><span class="sound">sound</span>`
+            ? `<video src="${path}" controls playsinline preload="metadata"></video><span class="sound">(volume up)</span>`
             : `<video src="${path}" autoplay muted loop playsinline preload="metadata"></video>`
           : `<img src="${path}" alt="${esc(caption || "")}" loading="lazy">`;
         return `<figure class="phone"><div class="frame">${inner}</div>${cap}</figure>`;
@@ -825,13 +796,14 @@
       const deviceHTML = (item) => {
         const [spec, caption] = item.split("|").map((s) => s.trim());
         const sound = /#sound\b/.test(spec),
+          loop = /#loop\b/.test(spec),
           path = "media/" + spec.replace(/#\w+\b/g, "");
         const screen = /\.mp4$/.test(path)
           ? sound
-            ? `<video src="${path}" controls playsinline preload="metadata"></video>`
+            ? `<video src="${path}" controls${loop ? " autoplay muted loop" : ""} playsinline preload="metadata"></video>`
             : `<video src="${path}" autoplay muted loop playsinline preload="metadata"></video>`
           : `<img src="${path}" alt="${esc(caption || "")}" loading="lazy">`;
-        const tag = sound ? `<span class="sound-tag">${caption ? " · " : ""}sound</span>` : "";
+        const tag = sound ? `<span class="sound-tag">${caption ? " · " : ""}(volume up)</span>` : "";
         const cap = caption || sound ? `<figcaption>${caption ? esc(caption) : ""}${tag}</figcaption>` : "";
         return `<figure class="device-fig"><div class="device"><div class="screen">${screen}</div><img class="bezel" src="media/iphone-17-pro.png" alt=""></div>${cap}</figure>`;
       };
