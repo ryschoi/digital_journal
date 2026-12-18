@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PAD } from '@/components/BoardHeader';
 import { setCollectionCover } from '@/posts/posts';
 import type { Collection, Post } from '@/posts/types';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
@@ -21,8 +22,9 @@ const GAP = 2;
  * to make it the cover.
  */
 export function CoverPicker({ collection, posts, visible, onClose }: { collection: Collection; posts: Post[]; visible: boolean; onClose: () => void }) {
+  const { colors } = useTheme();
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.board} onRequestClose={onClose}>
       {/* Started afresh each time it opens, from the cover then. */}
       {visible ? <Sheet collection={collection} posts={posts} onClose={onClose} /> : null}
     </Modal>
@@ -66,7 +68,7 @@ function Sheet({ collection, posts, onClose }: { collection: Collection; posts: 
                 accessibilityRole="radio"
                 accessibilityState={{ selected: on }}
                 accessibilityLabel={item.song ? 'Album cover' : 'Photo'}
-                style={({ pressed }) => ({ width: size, height: size, opacity: pressed ? 0.7 : 1 })}
+                style={({ pressed }) => ({ width: size, height: size, opacity: pressed ? PRESSED_OPACITY : 1 })}
               >
                 <Image source={{ uri: item.uri }} contentFit="cover" style={StyleSheet.absoluteFill} transition={150} />
                 {/* Dimmed with a tick when chosen, as in Photos. */}

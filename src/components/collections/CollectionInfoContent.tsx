@@ -10,6 +10,7 @@ import {
 
 import { renameCollection } from "@/posts/posts";
 import type { Collection, Post } from "@/posts/types";
+import { PRESSED_OPACITY, TEXT_HIT_SLOP } from '@/theme/controls';
 import { useTheme } from "@/theme/useTheme";
 
 import { Icon } from "../feed/Icon";
@@ -96,8 +97,8 @@ export function CollectionInfoContent({
           disabled={!canChoose}
           accessibilityRole="button"
           accessibilityLabel="Change cover"
-          hitSlop={4}
-          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+          hitSlop={TEXT_HIT_SLOP}
+          style={({ pressed }) => ({ opacity: pressed ? PRESSED_OPACITY : 1 })}
         >
           <CollectionCover
             posts={posts}
@@ -204,7 +205,7 @@ export function CollectionInfoContent({
         <Icon
           ios="trash"
           material="delete"
-          size={16}
+          size={type.sheetBody.fontSize}
           color={colors.onBoardDanger}
         />
       </Pressable>

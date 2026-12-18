@@ -6,6 +6,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 
 import { SPOTIFY_ENABLED, spotifyNowPlaying } from '@/lib/spotify';
 import { fetchSongInfo, findSongLink, type SongInfo } from '@/posts/song';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from './Icon';
@@ -60,10 +61,13 @@ export function PhotoSongField({ song, onChange }: { song: SongInfo | undefined;
   }
 
   async function addPlaying() {
+    // The song on the chip is what was tapped, and it's checked every second while it shows, so it goes in at once rather
+    // than after another trip to Spotify.
+    if (playing) return add(playing);
     setBusy('spotify');
     setError(null);
     try {
-      // Asked again, in case the song's changed since the sheet opened. Signs in to Spotify first if needed.
+      // Nothing on the chip yet: asked now, signing in to Spotify first if needed.
       const now = await spotifyNowPlaying();
       if (now) {
         setPlaying(now);
@@ -120,7 +124,7 @@ export function PhotoSongField({ song, onChange }: { song: SongInfo | undefined;
                   alignItems: 'center',
                   justifyContent: 'center',
                   backgroundColor: colors.widgetFill,
-                  opacity: pressed ? 0.6 : 1,
+                  opacity: pressed ? PRESSED_OPACITY : 1,
                 })}
               >
                 <Icon ios="doc.on.clipboard" material="content_paste" size={THUMB - 2} color={colors.onBoard} />

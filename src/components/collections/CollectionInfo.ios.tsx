@@ -11,7 +11,8 @@ import { CollectionInfoContent } from './CollectionInfoContent';
  */
 export function CollectionInfo({ collection, posts, open, onClose, onDelete, children }: CollectionInfoProps) {
   return (
-    <View>
+    // Can shrink, so a long name inside it is cut off rather than pushing past its room.
+    <View style={{ flexShrink: 1 }}>
       {children}
       {collection ? (
         // Behind the name, the same size: what the popover points at. It takes no touches, so the name's tap still works.

@@ -1,7 +1,5 @@
-import { router, Stack } from 'expo-router';
-import { Pressable } from 'react-native';
+import { Stack } from 'expo-router';
 
-import { Text } from '@/components/ui';
 import { headerOptions } from '@/theme/headerOptions';
 import { useTheme } from '@/theme/useTheme';
 
@@ -11,21 +9,8 @@ export default function AppLayout() {
     <Stack screenOptions={headerOptions(theme)}>
       {/* The feed and the calendar, swiped between. They draw their own Today View-style headers. */}
       <Stack.Screen name="index" options={{ headerShown: false }} />
-      {/* A sheet over the calendar rather than a screen to go back from. */}
-      <Stack.Screen
-        name="settings"
-        options={{
-          title: 'Settings',
-          presentation: 'modal',
-          headerRight: () => (
-            <Pressable onPress={() => router.dismiss()} accessibilityRole="button" hitSlop={10}>
-              <Text variant="label" tone="accent">
-                Done
-              </Text>
-            </Pressable>
-          ),
-        }}
-      />
+      {/* A sheet over the calendar rather than a screen to go back from. It draws its own close button, like Apple's profile sheets. */}
+      <Stack.Screen name="settings" options={{ presentation: 'modal', headerShown: false }} />
       {/* A collection, the whole screen, pushed over the pages; it draws its own header, with a back arrow (and the iOS back swipe). */}
       <Stack.Screen name="collection/[id]" options={{ headerShown: false }} />
     </Stack>

@@ -7,10 +7,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD } from '@/components/BoardHeader';
 import { ScrollBar } from '@/components/ScrollBar';
-import { byDay, parseDayKey, type Day } from '@/posts/days';
+import { dayKey, parseDayKey } from '@/posts/days';
 import { setCollectionPosts } from '@/posts/posts';
 import type { SongInfo } from '@/posts/song';
 import { textOf, type Collection, type Photo, type Post } from '@/posts/types';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from '../feed/Icon';
@@ -45,18 +46,18 @@ const FILTERS: { filter: Filter; label: string }[] = [
 ];
 const matches = (p: Post, f: Filter) => (f === 'song' ? p.kind === 'song' || p.song !== undefined : p.kind === f);
 
-/** Room between days, and under a day's date. */
-const DAY_GAP = 28;
-const DATE_GAP = 12;
+/** How many posts go in one list item: the list is virtualised by these, each balanced into two columns. */
+const CHUNK = 24;
 
 /**
- * A sheet of every post, newest first, for choosing what's in a collection: each day under its date, its posts as cards in
+ * A sheet of every post, newest first, for choosing what's in a collection: the posts as cards in one grid of
  * two columns (photos at their own shape, songs with their cover, notes as their words), narrowed to photos, songs or notes
  * by the filters at the top. The ones in the collection start ticked; tap a card to tick or untick it, then Done to save them.
  */
 export function PostPicker({ collection, posts, visible, onClose }: { collection: Collection; posts: Post[]; visible: boolean; onClose: () => void }) {
+  const { colors } = useTheme();
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" backdropColor={colors.board} onRequestClose={onClose}>
       {/* Started afresh each time it opens, from what's in the collection then. */}
       {/* Gestures (the scroll bar's) need a root of their own inside a modal on Android. */}
       <GestureHandlerRootView style={{ flex: 1 }}>{visible ? <Sheet collection={collection} posts={posts} onClose={onClose} /> : null}</GestureHandlerRootView>
@@ -70,7 +71,12 @@ function Sheet({ collection, posts, onClose }: { collection: Collection; posts: 
   const { width } = useWindowDimensions();
   // None chosen shows everything; several show any post that's one of them.
   const [filters, setFilters] = useState<Set<Filter>>(() => new Set());
-  const days = useMemo(() => byDay(filters.size === 0 ? posts : posts.filter((p) => [...filters].some((f) => matches(p, f)))), [posts, filters]);
+  const chunks = useMemo(() => {
+    const shown = filters.size === 0 ? posts : posts.filter((p) => [...filters].some((f) => matches(p, f)));
+    const out: Post[][] = [];
+    for (let i = 0; i < shown.length; i += CHUNK) out.push(shown.slice(i, i + CHUNK));
+    return out;
+  }, [posts, filters]);
   const toggleFilter = (f: Filter) =>
     setFilters((s) => {
       const next = new Set(s);
@@ -91,17 +97,17 @@ function Sheet({ collection, posts, onClose }: { collection: Collection; posts: 
   const colWidth = (width - FEED_PAD * 2 - COL_GAP) / 2;
 
   // For the scroll bar: how far down the list is, how tall it and its contents are, and the day at the top, for its label.
-  const list = useRef<FlatList<Day>>(null);
+  const list = useRef<FlatList<Post[]>>(null);
   const scrollY = useSharedValue(0);
   const [viewHeight, setViewHeight] = useState(0);
   const [contentHeight, setContentHeight] = useState(0);
   const [topDay, setTopDay] = useState<string | null>(null);
   // FlatList doesn't allow this to change, so it depends on nothing.
   const onViewable = useCallback(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
-    const first = viewableItems.find((v) => v.isViewable)?.item as Day | undefined;
-    if (first) setTopDay(first.day);
+    const first = viewableItems.find((v) => v.isViewable)?.item as Post[] | undefined;
+    if (first?.[0]) setTopDay(dayKey(new Date(first[0].createdAt)));
   }, []);
-  const labelDay = parseDayKey(topDay ?? days[0]?.day ?? '1970-01-01');
+  const labelDay = parseDayKey(topDay ?? (chunks[0]?.[0] ? dayKey(new Date(chunks[0][0].createdAt)) : null) ?? '1970-01-01');
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.board }}>
@@ -127,8 +133,8 @@ function Sheet({ collection, posts, onClose }: { collection: Collection; posts: 
       <View style={{ flex: 1 }} onLayout={(e) => setViewHeight(e.nativeEvent.layout.height)}>
       <FlatList
         ref={list}
-        data={days}
-        keyExtractor={(d) => d.day}
+        data={chunks}
+        keyExtractor={(c) => c[0].id}
         // Its own scroll bar, which can be dragged, takes the place of the usual one.
         showsVerticalScrollIndicator={false}
         onScroll={(e) => scrollY.set(e.nativeEvent.contentOffset.y)}
@@ -136,7 +142,7 @@ function Sheet({ collection, posts, onClose }: { collection: Collection; posts: 
         onContentSizeChange={(_, h) => setContentHeight(h)}
         onViewableItemsChanged={onViewable}
         viewabilityConfig={{ itemVisiblePercentThreshold: 10 }}
-        contentContainerStyle={{ gap: DAY_GAP, paddingTop: 8, paddingHorizontal: FEED_PAD, paddingBottom: insets.bottom + 24 }}
+        contentContainerStyle={{ gap: COL_GAP, paddingTop: 8, paddingHorizontal: FEED_PAD, paddingBottom: insets.bottom + 24 }}
         // Photo posts are heavy, so only a few screens' worth are kept drawn.
         initialNumToRender={6}
         windowSize={5}
@@ -145,7 +151,7 @@ function Sheet({ collection, posts, onClose }: { collection: Collection; posts: 
             {posts.length === 0 ? 'Nothing posted yet.' : 'No posts like that yet.'}
           </RNText>
         }
-        renderItem={({ item }) => <DaySection day={item} ticked={ticked} onToggle={toggle} colWidth={colWidth} />}
+        renderItem={({ item }) => <Columns posts={item} ticked={ticked} onToggle={toggle} colWidth={colWidth} />}
       />
       <ScrollBar
         scrollY={scrollY}
@@ -177,7 +183,7 @@ function FilterChip({ label, on, onPress }: { label: string; on: boolean; onPres
         borderRadius: 16,
         borderCurve: 'continuous',
         backgroundColor: on ? colors.onBoard : colors.widgetFill,
-        opacity: pressed ? 0.7 : 1,
+        opacity: pressed ? PRESSED_OPACITY : 1,
       })}
     >
       <RNText style={[type.widgetText, { color: on ? colors.board : colors.onBoard }]}>{label}</RNText>
@@ -211,29 +217,18 @@ function columnsOf(posts: Post[], w: number): [Post[], Post[]] {
   return cols;
 }
 
-/** One day: its date, as at the top of the feed, then its posts in two columns. */
-function DaySection({ day, ticked, onToggle, colWidth }: { day: Day; ticked: Set<string>; onToggle: (id: string) => void; colWidth: number }) {
-  const { colors, type } = useTheme();
-  const date = parseDayKey(day.day);
-  const thisYear = date.getFullYear() === new Date().getFullYear();
-  const cols = useMemo(() => columnsOf(day.posts, colWidth), [day.posts, colWidth]);
+/** A run of posts in two columns, newest first. */
+function Columns({ posts, ticked, onToggle, colWidth }: { posts: Post[]; ticked: Set<string>; onToggle: (id: string) => void; colWidth: number }) {
+  const cols = useMemo(() => columnsOf(posts, colWidth), [posts, colWidth]);
   return (
-    <View style={{ gap: DATE_GAP }}>
-      <RNText accessibilityRole="header">
-        <RNText style={[type.boardDate, { color: colors.onBoardMuted }]}>{date.toLocaleDateString(undefined, { weekday: 'short' })} </RNText>
-        <RNText style={[type.boardDateStrong, { color: colors.onBoard }]}>
-          {date.toLocaleDateString(undefined, thisYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' })}
-        </RNText>
-      </RNText>
-      <View style={{ flexDirection: 'row', gap: COL_GAP, alignItems: 'flex-start' }}>
-        {cols.map((col, i) => (
-          <View key={i} style={{ width: colWidth, gap: COL_GAP }}>
-            {col.map((p) => (
-              <Card key={p.id} post={p} on={ticked.has(p.id)} onPress={() => onToggle(p.id)} width={colWidth} />
-            ))}
-          </View>
-        ))}
-      </View>
+    <View style={{ flexDirection: 'row', gap: COL_GAP, alignItems: 'flex-start' }}>
+      {cols.map((col, i) => (
+        <View key={i} style={{ width: colWidth, gap: COL_GAP }}>
+          {col.map((p) => (
+            <Card key={p.id} post={p} on={ticked.has(p.id)} onPress={() => onToggle(p.id)} width={colWidth} />
+          ))}
+        </View>
+      ))}
     </View>
   );
 }
@@ -252,7 +247,7 @@ function Card({ post, on, onPress, width }: { post: Post; on: boolean; onPress: 
       accessibilityRole="checkbox"
       accessibilityState={{ checked: on }}
       accessibilityLabel={`${kind}, ${when}, ${timeOf(post.createdAt)}`}
-      style={({ pressed }) => ({ gap: 6, opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => ({ gap: 6, opacity: pressed ? PRESSED_OPACITY : 1 })}
     >
       {post.kind === 'photo' && post.song ? <SongLine song={post.song} /> : null}
       <View>

@@ -1,26 +1,27 @@
-import { useState, type ComponentProps } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Profiler, useState, type ComponentProps } from 'react';
+import { Alert } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FEED_PAD } from '@/components/BoardHeader';
 import { useHomeLock } from '@/components/home/Home';
-import { pickPhotos, takePhoto } from '@/posts/photo';
+import { logSlowRender, mark } from '@/lib/perfLog';
+import { photoPosts } from '@/posts/bulk';
+import { BULK_PHOTOS, MAX_PHOTOS, pickPhotos, takePhoto } from '@/posts/photo';
+import type { Photo } from '@/posts/types';
 import type { SongInfo } from '@/posts/song';
+import { BUTTON_SIZE } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { AddFan, NEW_POST_GAP, type AddOption } from './AddFan';
-import type { Draft } from './Composer';
+import type { Draft, ReadyDraft } from './Composer';
 import { Glass, GlassButton } from './Glass';
-import { Icon } from './Icon';
 import { Chip, PlusMark, songLabel, useNowPlaying } from './SongChip';
-import { SongSheet } from './SongSheet';
-import { promptForSong } from './songActions';
 
 /** Whether the song playing on Spotify shows above the + to post in one tap. Hidden for now (and Spotify's not asked while it is). */
 const NOW_PLAYING_CHIP = false;
 /** The + button's size (GlassButton). */
-const PLUS_SIZE = 36;
+const PLUS_SIZE = BUTTON_SIZE.regular;
 
 /**
  * The + at the bottom of the Posts page, on the feed and the map alike: it fans out what you can post, and starts a post
@@ -29,18 +30,19 @@ const PLUS_SIZE = 36;
  */
 export function NewPost({
   setDraft,
+  startBatch,
   writing,
   style,
 }: {
   setDraft: (draft: Draft) => void;
+  /** Starts several new posts side by side, from photos picked together. */
+  startBatch: (drafts: ReadyDraft[]) => void;
   writing: boolean;
   style?: ComponentProps<typeof Animated.View>['style'];
 }) {
-  const { colors, space } = useTheme();
+  const { space } = useTheme();
   const insets = useSafeAreaInsets();
   const [fanOpen, setFanOpen] = useState(false);
-  // Android and web ask for a song link in a sheet; iOS uses the system prompt.
-  const [songSheet, setSongSheet] = useState(false);
   // The fan spins with a sideways swipe, so the pages stay put while it's open.
   useHomeLock(fanOpen);
   // What's playing on Spotify, offered above the + to post in one tap. Not asked while writing a post (that sheet asks itself).
@@ -51,23 +53,25 @@ export function NewPost({
   async function choose(option: AddOption) {
     setFanOpen(false);
     if (option === 'note') return setDraft({ content: { kind: 'note', text: '' } });
-    if (option === 'song') return Platform.OS === 'ios' ? void askForSong() : setSongSheet(true);
+    // Straight to the New Song sheet, where the song's added (what's playing, or a pasted link).
+    if (option === 'song') return setDraft({ content: { kind: 'song' } });
     try {
-      const photos = option === 'camera' ? await takePhoto() : await pickPhotos();
-      if (photos.length > 0) setDraft({ content: { kind: 'photo', photos } });
+      const photos = option === 'camera' ? await takePhoto() : await pickPhotos(BULK_PHOTOS);
+      if (photos.length === 1) {
+        // Dated by when the photo was taken, if it says (as each of several is); the sheet can switch it to today.
+        const [content] = photoPosts(photos, 'each', MAX_PHOTOS);
+        setDraft({ content, createdAt: content.date });
+      }
+      else if (photos.length > 1) startEach(photos);
     } catch (e) {
       Alert.alert("Couldn't add the photo", e instanceof Error ? e.message : String(e));
     }
   }
 
-  // iOS: the system text prompt, as when adding a bookmark in Safari.
-  async function askForSong() {
-    try {
-      const song = await promptForSong();
-      if (song) startSong(song);
-    } catch (e) {
-      Alert.alert("Couldn't add the song", e instanceof Error ? e.message : String(e));
-    }
+  // Several photos picked at once: a post for each, written side by side in the post sheet, where they can be grouped into carousels.
+  // Each starts from the date its photo was taken, if it says; the sheet can switch it to today.
+  function startEach(photos: Photo[]) {
+    startBatch(photoPosts(photos, 'each', MAX_PHOTOS).map((content) => ({ content, createdAt: content.date })));
   }
 
   return (
@@ -95,31 +99,22 @@ export function NewPost({
         </Animated.View>
       ) : null}
 
-      <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
+      <Profiler id="fan" onRender={logSlowRender}>
+        <AddFan visible={fanOpen} onChoose={(o) => void choose(o)} onClose={() => setFanOpen(false)} />
+      </Profiler>
 
       {/* Above the fan, so it can close it again. */}
       <Animated.View pointerEvents="box-none" style={[{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + NEW_POST_GAP, alignItems: 'center' }, style]}>
         <GlassButton
-          icon={
-            fanOpen ? (
-              <Icon ios="xmark" material="close" size={16} color={colors.onBoard} />
-            ) : (
-              <Icon ios="plus" material="add" size={16} color={colors.onBoard} />
-            )
-          }
-          onPress={() => setFanOpen(!fanOpen)}
+          ios={fanOpen ? 'xmark' : 'plus'}
+          material={fanOpen ? 'close' : 'add'}
+          onPress={() => {
+            mark(fanOpen ? '+ tapped (closing)' : '+ tapped (opening)');
+            setFanOpen(!fanOpen);
+          }}
           accessibilityLabel={fanOpen ? 'Close' : 'New post'}
         />
       </Animated.View>
-
-      <SongSheet
-        visible={songSheet}
-        onSubmit={(song) => {
-          setSongSheet(false);
-          startSong(song);
-        }}
-        onClose={() => setSongSheet(false)}
-      />
     </>
   );
 }

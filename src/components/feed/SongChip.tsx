@@ -5,6 +5,7 @@ import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, w
 
 import { isSpotifyConnected, SPOTIFY_ENABLED, spotifyPlayback } from '@/lib/spotify';
 import type { SongInfo } from '@/posts/song';
+import { PRESSED_OPACITY } from '@/theme/controls';
 import { useTheme } from '@/theme/useTheme';
 
 import { Icon } from './Icon';
@@ -17,7 +18,7 @@ export const CHIP_HEIGHT = THUMB + 8 * 2;
 const NOW_PLAYING_EVERY_MS = 1_000;
 
 /** A song's cover, small enough to sit in a line of text. */
-function TinyCover({ song }: { song: SongInfo }) {
+export function TinyCover({ song }: { song: SongInfo }) {
   const { colors } = useTheme();
   return (
     <View style={{ width: THUMB, height: THUMB, borderRadius: 6, borderCurve: 'continuous', overflow: 'hidden', backgroundColor: colors.widgetFill }}>
@@ -46,7 +47,7 @@ function Bar({ ms, delay, color }: { ms: number; delay: number; color: string })
 }
 
 /** Three little bars bouncing, as music apps show beside the song that's playing. They hold still with Reduce Motion on. */
-function SoundBars() {
+export function SoundBars() {
   const { colors } = useTheme();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 1.5, height: BAR_MAX }}>
@@ -94,7 +95,7 @@ export function Chip({
         borderRadius: 100,
         borderCurve: 'continuous',
         backgroundColor: colors.widgetFill,
-        opacity: pressed ? 0.6 : 1,
+        opacity: pressed ? PRESSED_OPACITY : 1,
       })}
     >
       {busy ? (

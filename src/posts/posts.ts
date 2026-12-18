@@ -15,7 +15,8 @@ import type { Collection, CollectionContent, CoverPick, Post, PostContent } from
 
 /**
  * One entry per post. Everything inside it is encrypted as one JSON blob; its
- * date is the entry's `createdAt`, which the server keeps as first written.
+ * date is the entry's `createdAt`, which the server keeps as first written, unless
+ * the blob has a `date` (set by the user), which wins.
  */
 
 /**
@@ -124,7 +125,7 @@ export async function listJournal(onFirst?: (journal: Journal, waiting: number) 
             ? { kind: 'old', value: { row: { id: row.id, createdAt: row.createdAt }, content } }
             : content.kind === 'collection'
               ? { kind: 'collection', value: { ...content, ...times } }
-              : { kind: 'post', value: { ...content, ...times } };
+              : { kind: 'post', value: { ...content, ...times, createdAt: content.date ?? times.createdAt } };
           decrypted.set(row.id, { updatedAt: row.updatedAt, entry });
           took.decrypted++;
         } catch {
@@ -176,14 +177,16 @@ const sorted = ({ posts, collections }: Journal): Journal => ({
 /** Every post, newest first. */
 export const listPosts = async () => (await listJournal()).posts;
 
-export async function createPost(content: PostContent): Promise<void> {
+/** A new post. Resolves its id, once it's been saved. */
+export async function createPost(content: PostContent): Promise<string> {
   const id = randomUUID();
   const now = Date.now();
   await localStore.upsert({ id, ciphertext: encrypt(id, content), createdAt: now, updatedAt: now, deleted: false, dirty: true });
   afterWrite();
+  return id;
 }
 
-/** Changes what a post says. Its date stays when it was posted. */
+/** Changes what a post says, and its date if `content.date` is set. */
 export async function updatePost(id: string, content: PostContent): Promise<void> {
   const existing = await localStore.get(id);
   if (!existing) return;

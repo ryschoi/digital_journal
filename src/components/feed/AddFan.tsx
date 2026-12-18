@@ -1,7 +1,7 @@
-import { GlassView, isGlassEffectAPIAvailable, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { GlassView } from 'expo-glass-effect';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -19,7 +19,9 @@ import type { AndroidSymbol, SFSymbol } from 'expo-symbols';
 import { type } from '@/theme/typography';
 import { useTheme } from '@/theme/useTheme';
 
-import { Glass } from './Glass';
+import { mark } from '@/lib/perfLog';
+
+import { Glass, liquidGlass } from './Glass';
 import { Icon } from './Icon';
 
 export type AddOption = 'note' | 'song' | 'photo' | 'camera';
@@ -48,7 +50,6 @@ export const NEW_POST_GAP = 16;
 /** From the bottom of the + button up to the bottom of the top card. */
 const ABOVE_BUTTON = 56;
 /** Real Liquid Glass on iOS 26+; the board's frosted Glass everywhere else. */
-const liquidGlass = Platform.OS === 'ios' && isLiquidGlassAvailable() && isGlassEffectAPIAvailable();
 /** The most speed (radians/s) a flick keeps when it runs into either end of the wheel. */
 const END_VELOCITY = 1.2;
 /** Opening glides in and settles without overshoot. */
@@ -165,6 +166,14 @@ export function Fan<K extends string>({
       progress.set(withTiming(0, { duration: 180 }));
     }
   }, [visible, spin, progress, step, restSpin, OPENS_ON]);
+
+  // Development only: when the opening actually starts moving, for timing slow taps (see perfLog).
+  useAnimatedReaction(
+    () => progress.value > 0.01,
+    (moving, before) => {
+      if (moving && before === false) runOnJS(mark)('fan started opening');
+    },
+  );
 
   // On while the cards are at least a little visible (see GlassCircle).
   const [glassOn, setGlassOn] = useState(false);

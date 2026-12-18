@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { View } from 'react-native';
 
 import { useAuth } from '@/auth/AuthProvider';
-import { Button, Notice, Screen, Text, TextField } from '@/components/ui';
+import { FieldRow, Footnote, Group, MainButton, OnboardingScreen, TextLink } from '@/components/onboarding';
 
 // Shown when there's an account session but the encryption key isn't on this
 // device, e.g. after closing a browser tab. Works offline.
@@ -25,15 +24,21 @@ export default function Unlock() {
   }
 
   return (
-    <Screen>
-      <View style={{ gap: 8, marginTop: 48, marginBottom: 8 }}>
-        <Text variant="h1">Unlock your journal</Text>
-        <Text tone="muted">{email}</Text>
-      </View>
-      <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" onSubmitEditing={submit} />
-      {error ? <Notice tone="danger">{error}</Notice> : null}
-      <Button label="Unlock" onPress={submit} loading={busy} disabled={!password} />
-      <Button label="Sign out" variant="quiet" onPress={signOut} />
-    </Screen>
+    <OnboardingScreen title="Unlock your journal" subtitle={email ?? undefined}>
+      <Group>
+        <FieldRow
+          placeholder="Password"
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry
+          autoComplete="current-password"
+          textContentType="password"
+          onSubmitEditing={submit}
+        />
+      </Group>
+      {error ? <Footnote tone="danger">{error}</Footnote> : null}
+      <MainButton label="Unlock" busy={busy} disabled={!password} onPress={submit} />
+      <TextLink onPress={signOut}>Sign out</TextLink>
+    </OnboardingScreen>
   );
 }

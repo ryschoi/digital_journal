@@ -47,9 +47,19 @@ export const type = {
   /** The words under each post (and a note post's own), and when it was posted, from Figma (92:162): SF Pro Light. */
   postCaption: { ...system, fontWeight: '300', fontSize: 13, lineHeight: 16 },
   postTime: { ...system, fontWeight: '300', fontSize: 12, lineHeight: 14 },
-  /** A sheet's title and what's typed in it, in iOS's own sizes (Headline, Body). */
+  /**
+   * Sheets, menus and controls on the board, in iOS's own text styles (SF Pro). Use these rather than a fontSize of your own.
+   * largeTitle 34 · sheetTitle (Headline) 17 semibold · sheetBody (Body) 17 · subhead 15 · footnote 13 · caption2 11.
+   */
+  largeTitle: { ...system, fontWeight: '500', fontSize: 34, lineHeight: 41 },
   sheetTitle: { ...system, fontWeight: '600', fontSize: 17, lineHeight: 22 },
   sheetBody: { ...system, fontWeight: '400', fontSize: 17, lineHeight: 22 },
+  subhead: { ...system, fontWeight: '400', fontSize: 15, lineHeight: 20 },
+  subheadStrong: { ...system, fontWeight: '600', fontSize: 15, lineHeight: 20 },
+  footnote: { ...system, fontWeight: '400', fontSize: 13, lineHeight: 18 },
+  caption2: { ...system, fontWeight: '500', fontSize: 11, lineHeight: 13 },
+  /** The words on a glass button (GlassButton). */
+  glassLabel: { ...system, fontWeight: '600', fontSize: 15, lineHeight: 20 },
   /** The new post sheet's caption, from Figma (130:123). */
   composerLabel: { ...system, fontWeight: '400', fontSize: 16, lineHeight: 18, letterSpacing: -0.08 },
   /** The person's name, above the calendar. */

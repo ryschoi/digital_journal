@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useHeaderHeight } from '@/components/BoardHeader';
 import { FadeTop } from '@/components/FadeTop';
 import { READABLE, TopBlur } from '@/components/TopBlur';
+import type { SongInfo } from '@/posts/song';
 import type { Post } from '@/posts/types';
 import { useTheme } from '@/theme/useTheme';
 
@@ -15,12 +16,18 @@ import { countsOf, linerPosts, PeekRow, Tracklist } from './LinerNotesContent';
 
 /** How much of the sheet shows while it's down: the row of covers and counts. */
 const PEEK = 72;
+/** How far the closed sheet's line sits below the top of the sheet. */
+const PEEK_DOWN = 16;
 /** How much of the screen the sheet takes when it's first opened. Dragged further, it goes up to just under the header. */
 const OPEN_SHARE = 0.5;
 /** All the way up, how far below the header its top edge stops. */
 const UNDER_HEADER = 8;
 /** How much of the top of the sheet the handle takes for dragging, its pill a little way down it. */
 const HANDLE_ZONE = 48;
+/** How tall the line with the song playing (or the counts) is, up top, under the handle. */
+const NOW_ROW = 28;
+/** Extra room between the handle and that line. */
+const NOW_TOP = 16;
 /** How far above the sheet its blur reaches, fading out. */
 const BLUR_FADE = 72;
 /** How far inside the sheet's top edge the blur and its darkening start to fade, so the edge is soft rather than a line. */
@@ -31,11 +38,17 @@ const SPRING = { damping: 22, stiffness: 220, mass: 0.8 };
 
 export type LinerNotesProps = {
   posts: Post[];
+  /** The song whose preview is playing, shown (with sound bars) where the counts are while the sheet's down. */
+  playing?: SongInfo | null;
+  /** A song in the list tapped: it plays in the map's playback. */
+  onPlay: (song: SongInfo) => void;
   /** A song or note was held, to take it out of the collection. */
   onHold: (postId: string) => void;
   /** Whether it's on screen. Hidden, it hears `onDismiss` once it's gone, so whatever's next can show. */
   visible: boolean;
   onDismiss: () => void;
+  /** Hears it come up off the bottom (or go back down), so what sits over the bottom of the screen can get out of its way. */
+  onOpen?: (open: boolean) => void;
   /** Where it starts out, when it's first put on screen. Down, unless said. */
   initial?: Detent;
   ref?: Ref<LinerNotesHandle>;
@@ -57,12 +70,14 @@ export type LinerNotesHandle = {
  * to the top. The map above it still moves while it's up. Swipe down on the list (at its top) or drag the handle to bring it
  * back down, or tap the map, which calls `close` on `ref`, to put it away. Nothing shows if there are neither songs nor notes.
  */
-export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'closed', ref }: LinerNotesProps) {
+export function LinerNotes({ posts, playing, onPlay, onHold, visible, onDismiss, onOpen, initial = 'closed', ref }: LinerNotesProps) {
   const { colors, space } = useTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const { height: screen } = useWindowDimensions();
-  const { songs, notes } = useMemo(() => linerPosts(posts), [posts]);
+  // The sheet is the soundtrack alone: a collection's notes are on its map, among the photos.
+  const songs = useMemo(() => linerPosts(posts).songs, [posts]);
+  const notes = useMemo(() => [], []);
 
   // The sheet is as tall as it is all the way up; lower down, it's pushed down off the bottom of the screen.
   const height = screen - headerHeight - UNDER_HEADER;
@@ -75,6 +90,10 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
   const offset = useSharedValue(initial === 'full' ? 0 : initial === 'half' ? half : closed);
   const [detent, setDetent] = useState<Detent>(initial);
   const open = detent !== 'closed';
+  useEffect(() => {
+    onOpen?.(open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   // Where it's resting (its offset): a drag on the list never takes it higher than this, only the handle does.
   const restAt = useSharedValue(initial === 'full' ? 0 : initial === 'half' ? half : closed);
   // How far the list is scrolled: a swipe down only moves the sheet once it's at the top.
@@ -219,24 +238,28 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
           <GestureDetector gesture={pull}>
             <Animated.View style={[StyleSheet.absoluteFill, content]} pointerEvents={open ? 'auto' : 'none'}>
 
-              {/* What scrolls up fades out under the top edge, where the blur fades too, rather than being cut off in a line. */}
-              <FadeTop fade={FADE_INTO} height={height} style={{ flex: 1 }}>
+              {/* Up, the same line as when it's down (the song playing, or the counts), at the top, under the handle. */}
+              <View style={{ paddingTop: HANDLE_ZONE + NOW_TOP, height: HANDLE_ZONE + NOW_TOP + NOW_ROW }} pointerEvents="none">
+                <PeekRow songs={songs} notes={notes} playing={playing} />
+              </View>
+              {/* What scrolls up fades out under the list's top edge rather than being cut off in a line. */}
+              <FadeTop fade={FADE_INTO} height={height - HANDLE_ZONE - NOW_TOP - NOW_ROW} style={{ flex: 1 }}>
               <ScrollView
                 ref={list}
                 simultaneousWith={pull}
                 bounces={false}
                 onScroll={(e) => scrollY.set(e.nativeEvent.contentOffset.y)}
                 scrollEventThrottle={16}
-                // Starts below where the blur begins to fade, so the first words are on the full blur. Halfway, the bottom of
-                // the list is off the bottom of the screen, so there's that much more room at its end to scroll it into view.
+                // Starts below the list's own top fade, so the first song isn't faded until it's scrolled. Halfway, the bottom
+                // of the list is off the bottom of the screen, so there's that much more room at its end to scroll it into view.
                 contentContainerStyle={{
-                  paddingTop: FADE_INTO + space[3],
+                  paddingTop: FADE_INTO,
                   paddingBottom: insets.bottom + space[6] + (detent === 'half' ? half : 0),
                 }}
                 showsVerticalScrollIndicator={false}
                 scrollEnabled={open}
               >
-                <Tracklist songs={songs} notes={notes} onHold={onHold} />
+                <Tracklist songs={songs} notes={notes} playing={playing} onPlay={onPlay} onHold={onHold} />
               </ScrollView>
               </FadeTop>
             </Animated.View>
@@ -265,9 +288,9 @@ export function LinerNotes({ posts, onHold, visible, onDismiss, initial = 'close
                 accessible={!open}
                 accessibilityRole="button"
                 accessibilityLabel={`Open liner notes: ${countsOf(songs, notes)}`}
-                style={[{ position: 'absolute', left: 0, right: 0, top: 0, height: PEEK, justifyContent: 'center' }, peekRow]}
+                style={[{ position: 'absolute', left: 0, right: 0, top: PEEK_DOWN, height: PEEK, justifyContent: 'center' }, peekRow]}
               >
-                <PeekRow songs={songs} notes={notes} trailing={<Icon ios="chevron.up" material="expand_less" size={16} color={colors.onBoardMuted} />} />
+                <PeekRow songs={songs} notes={notes} playing={playing} trailing={<Icon ios="chevron.up" material="expand_less" size={16} color={colors.onBoardMuted} />} />
               </Animated.View>
           </GestureDetector>
         </View>

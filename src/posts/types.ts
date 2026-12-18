@@ -6,13 +6,23 @@ import type { Scene } from './subjects';
  * A post is one note, song or set of photos, posted whenever. Songs and photos
  * can have a note written with them. Everything here lives inside the post's
  * encrypted blob (see posts.ts), so new kinds can be added without any server
- * changes. A post's date is when it was created, and it never changes.
+ * changes. A post's date is when it was created, unless it was set to another (`date`).
  */
+/** The date a post was set to, when it isn't the one it was posted on (epoch ms). Kept in the blob, as the server pins `created_at`. */
+type Dated = { date?: number };
+
 export type Photo = {
   /** JPEG, base64, resized on the device before it's stored. */
   jpeg: string;
+  /**
+   * A small copy (base64 JPEG, at most THUMB_EDGE across; see thumbs.ts), for where photos are drawn small and many at once:
+   * the map and the calendar. Missing on photos posted before this was added; they get one made each session.
+   */
+  thumb?: string;
   width: number;
   height: number;
+  /** When it was taken (epoch ms), from the photo's own data when it was picked. Missing on photos added before this, and ones without it. */
+  takenAt?: number;
   /**
    * How much of it is each colour, for filtering by colour. Missing on photos posted before this was added. (An older
    * `colors`, measured a different way, may also be in some photos' entries; it's ignored.)
@@ -22,21 +32,18 @@ export type Photo = {
   scene?: Scene;
 };
 
-export type NotePost = {
+export type NotePost = Dated & {
   kind: 'note';
   text: string;
   /** A song to go with it, shown above the words. */
   song?: SongInfo;
 };
-export type SongPost = {
+export type SongPost = Dated & {
   kind: 'song';
   song: SongInfo;
   note?: string;
-  /** A small cover beside the title, or a large one above it. Missing means small. */
-  size?: SongSize;
 };
-export type SongSize = 'default' | 'large';
-export type PhotoPost = {
+export type PhotoPost = Dated & {
   kind: 'photo';
   photos: Photo[];
   note?: string;
@@ -51,7 +58,7 @@ export type PostKind = PostContent['kind'];
 
 export type Post = PostContent & {
   id: string;
-  /** When it was posted (epoch ms). Its day is this, in the device's time zone. */
+  /** The post's date (epoch ms): when it was posted, or the date it was set to. Its day is this, in the device's time zone. */
   createdAt: number;
   updatedAt: number;
 };
@@ -61,9 +68,9 @@ export const textOf = (p: PostContent) => (p.kind === 'note' ? p.text : (p.note 
 
 /** Just what a post says, without its id and times. */
 export function contentOf(p: Post): PostContent {
-  if (p.kind === 'note') return { kind: 'note', text: p.text, song: p.song };
-  if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note, size: p.size };
-  return { kind: 'photo', photos: p.photos, note: p.note, location: p.location, song: p.song };
+  if (p.kind === 'note') return { kind: 'note', text: p.text, song: p.song, date: p.date };
+  if (p.kind === 'song') return { kind: 'song', song: p.song, note: p.note, date: p.date };
+  return { kind: 'photo', photos: p.photos, note: p.note, location: p.location, song: p.song, date: p.date };
 }
 
 /** A song post, or a song with some photos or a note (as if posted on its own, with the photos' note or the note's words, and the same id). */
@@ -92,4 +99,5 @@ export type CollectionContent = {
 };
 /** A collection's cover: a photo post and which of its photos, or a song post (no `photo`), for its album cover. */
 export type CoverPick = { postId: string; photo?: number };
-export type Collection = CollectionContent & { id: string; createdAt: number; updatedAt: number };
+/** `smart`: a premade one, its posts picked by a rule rather than by you (see smartCollections.ts): not saved, so not editable. */
+export type Collection = CollectionContent & { id: string; createdAt: number; updatedAt: number; smart?: true };

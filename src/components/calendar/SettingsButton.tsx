@@ -1,17 +1,25 @@
 import { router } from 'expo-router';
+import { Text as RNText } from 'react-native';
 
+import { useAuth } from '@/auth/AuthProvider';
 import { GlassButton } from '@/components/feed/Glass';
-import { Icon } from '@/components/feed/Icon';
 import { useTheme } from '@/theme/useTheme';
 
-/** Opens settings as a sheet. On the calendar's header; there's no back, since the feed is a swipe away. */
+/**
+ * The profile button: opens the account page as a sheet. In the Posts page's header; there's no back, since it's a sheet to
+ * dismiss. It shows the same initial as the account page's avatar (the email's first letter), or a person when there's no email.
+ */
 export function SettingsButton() {
-  const { colors } = useTheme();
+  const { email } = useAuth();
+  const { colors, type } = useTheme();
+  const initial = email?.trim().charAt(0).toUpperCase();
+  const open = () => router.push('/settings');
+  if (!initial) {
+    return <GlassButton ios="person.crop.circle" material="account_circle" onPress={open} accessibilityLabel="Account" />;
+  }
   return (
-    <GlassButton
-      icon={<Icon ios="gearshape" material="settings" size={16} color={colors.onBoard} />}
-      onPress={() => router.push('/settings')}
-      accessibilityLabel="Settings"
-    />
+    <GlassButton onPress={open} accessibilityLabel="Account">
+      <RNText style={[type.glassLabel, { color: colors.onBoard, includeFontPadding: false }]}>{initial}</RNText>
+    </GlassButton>
   );
 }

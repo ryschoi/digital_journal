@@ -1,0 +1,877 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ito — Process</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fragment+Mono&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      /* Colours follow the app's board tokens (styles/tokens.css); type is the system font (SF Pro), with Fragment Mono for small labels. */
+      :root {
+        --board: #141414;
+        --raised: #1d1d1d;
+        --line: rgba(255, 255, 255, 0.09);
+        --text: #f2f2f2;
+        --muted: #999;
+        --faint: #6b6b6b;
+        --sage: #c8d3bb;
+        --ui:
+          -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui,
+          sans-serif;
+        --mono: "Fragment Mono", ui-monospace, Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+        scroll-padding-top: 24px;
+      }
+      body {
+        margin: 0;
+        background: var(--board);
+        color: var(--text);
+        font: 15px/1.6 var(--ui);
+        -webkit-font-smoothing: antialiased;
+      }
+      img,
+      video {
+        display: block;
+        max-width: 100%;
+      }
+
+      /* Progress rail: one segment per phase, each as tall as its section on the page */
+      nav.rail {
+        position: fixed;
+        left: 24px;
+        top: 28px;
+        bottom: 28px;
+        width: 24px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        z-index: 10;
+      }
+      nav.rail .home {
+        position: relative;
+        flex: none;
+        width: 22px;
+        height: 22px;
+        opacity: 0.55;
+        transition: opacity 0.2s;
+      }
+      nav.rail .home:hover {
+        opacity: 1;
+      }
+      nav.rail .home img {
+        width: 22px;
+        height: 22px;
+      }
+      nav.rail .segs {
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      nav.rail a.p {
+        position: relative;
+        display: block;
+        flex: 1 1 0;
+        min-height: 10px;
+        text-decoration: none;
+      }
+      nav.rail a.p::before,
+      nav.rail .fill {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 0;
+        width: 3px;
+        margin-left: -1.5px;
+        border-radius: 2px;
+      }
+      nav.rail a.p::before {
+        bottom: 0;
+        background: rgba(255, 255, 255, 0.12);
+        transition: background 0.2s;
+      }
+      nav.rail a.p:hover::before {
+        background: rgba(255, 255, 255, 0.24);
+      }
+      nav.rail .fill {
+        height: 100%;
+        background: var(--faint);
+        transform-origin: top;
+        transform: scaleY(0);
+        transition: background 0.2s;
+      }
+      nav.rail a.p.on .fill {
+        background: var(--text);
+      }
+      nav.rail .tip {
+        position: absolute;
+        left: 28px;
+        top: 50%;
+        transform: translate(-4px, -50%);
+        white-space: nowrap;
+        padding: 7px 11px;
+        border-radius: 8px;
+        background: var(--raised);
+        border: 1px solid var(--line);
+        font-size: 13px;
+        line-height: 1.35;
+        color: var(--text);
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 0.15s,
+          transform 0.15s;
+      }
+      nav.rail .tip small {
+        display: block;
+        font: 11px var(--mono);
+        color: var(--faint);
+        margin-top: 2px;
+      }
+      nav.rail a:hover .tip,
+      nav.rail a:focus-visible .tip {
+        opacity: 1;
+        transform: translate(0, -50%);
+      }
+      /* One reading column, centred on the page; dates hang in the margin to its left */
+      .wrap {
+        max-width: calc(680px + 2 * 56px);
+        margin: 0 auto;
+        padding: 0 56px;
+      }
+
+      header.hero {
+        padding: 72px 0 64px;
+        border-bottom: 1px solid var(--line);
+      }
+      .kicker {
+        font: 13px var(--mono);
+        color: var(--muted);
+        margin-bottom: 32px;
+      }
+      h1 {
+        margin: 32px 0 28px;
+      }
+      h1 .logo {
+        height: 56px;
+        width: auto;
+      }
+      .lede {
+        font: 400 17px/1.5 var(--ui);
+        color: #d8d8d8;
+        max-width: 620px;
+        margin: 0;
+      }
+
+      /* Phases and entries */
+      section.phase {
+        padding: 88px 0 24px;
+      }
+      .phase-title {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 8px;
+      }
+      .phase-title h2 {
+        font: 600 26px/1.15 var(--ui);
+        margin: 0;
+      }
+      .phase-title span {
+        font: 12px var(--mono);
+        color: var(--muted);
+      }
+
+      article.entry {
+        position: relative;
+        padding: 36px 0;
+        border-bottom: 1px dashed var(--line);
+      }
+      article.entry:last-child {
+        border-bottom: 0;
+      }
+      .entry time {
+        position: absolute;
+        right: calc(100% + 28px);
+        width: 112px;
+        text-align: right;
+        font: 12px/1.9 var(--mono);
+        color: var(--muted);
+      }
+      .entry h3 {
+        font: 500 18px/1.35 var(--ui);
+        margin: 0 0 8px;
+      }
+      .entry p {
+        margin: 0;
+        color: #cfcfcf;
+      }
+      .entry p.after {
+        margin-top: 24px;
+      }
+      .lists {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 28px;
+        margin-top: 20px;
+        max-width: 680px;
+      }
+      .lists h4 {
+        margin: 0 0 8px;
+        font: 500 12px var(--mono);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+      .lists ul {
+        margin: 0;
+        padding-left: 18px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .lists li {
+        margin-bottom: 8px;
+      }
+      .lists li::marker {
+        color: var(--faint);
+      }
+      .lists li.hl {
+        color: var(--text);
+      }
+      .media {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-top: 20px;
+        align-items: flex-start;
+      }
+      .media figure {
+        margin: 0;
+      }
+      .media figcaption {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 8px;
+        line-height: 1.4;
+      }
+      .media .phone {
+        width: 200px;
+      }
+      .media .phone .frame {
+        aspect-ratio: 9 / 19.5;
+        border-radius: 22px;
+        overflow: hidden;
+        background: var(--raised);
+        border: 1px solid var(--line);
+        position: relative;
+      }
+      .media .phone img,
+      .media .phone video {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .media .phone img {
+        object-fit: contain;
+      }
+      .media .slide {
+        width: 100%;
+        max-width: 760px;
+      }
+      .media .slide img {
+        border-radius: 8px;
+        border: 1px solid var(--line);
+      }
+      /* Big images break out of the text column, centred on the page */
+      .media .big {
+        --w: min(1440px, calc(100vw - 160px));
+        flex: 0 0 auto;
+        width: var(--w);
+        max-width: none;
+        margin-left: calc((100% - var(--w)) / 2);
+      }
+      /* The full-width box: 5% white on the page, like the widget sheet's panel in Figma */
+      .media .big .box {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 40px;
+        background: rgba(255, 255, 255, 0.05);
+        border-radius: 8px;
+      }
+      /* Every app screenshot and recording sits in the iPhone 17 Pro bezel at one size,
+         the size of the canvas example phones; all of an entry's phones share one box */
+      :root {
+        --phone-h: min(72vh, 660px, calc((100vw - 80px) * 2.04));
+      }
+      .media .big .box.phones {
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 40px 56px;
+      }
+      .device-fig {
+        margin: 0;
+      }
+      .device {
+        position: relative;
+        height: var(--phone-h);
+        width: calc(var(--phone-h) * 1350 / 2760);
+      }
+      /* The bezel image is 1350 × 2760 with its screen opening at 72, 69, 1206 × 2622 */
+      .device .screen {
+        position: absolute;
+        left: calc(72 / 1350 * 100%);
+        top: calc(69 / 2760 * 100%);
+        width: calc(1206 / 1350 * 100%);
+        height: calc(2622 / 2760 * 100%);
+        border-radius: 13% / 6%;
+        overflow: hidden;
+        background: #000;
+      }
+      .media .device .screen img,
+      .media .device .screen video {
+        display: block;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        object-fit: cover;
+      }
+      .media .device img.bezel {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        pointer-events: none;
+      }
+      .device-fig figcaption {
+        text-align: center;
+        margin-top: 12px;
+      }
+      .device-fig .sound-tag {
+        font: 10px var(--mono);
+        color: var(--faint);
+        letter-spacing: 0.06em;
+      }
+      /* An exported image that already shows phones in the bezel: sized so its phones match */
+      .media .big.matched img {
+        height: calc(var(--phone-h) * 1016 / 920);
+        max-height: none;
+      }
+      .media .big img,
+      .media .big video {
+        width: auto;
+        height: auto;
+        max-width: 100%;
+        max-height: 80vh;
+      }
+      .media .wide {
+        width: 100%;
+        max-width: 620px;
+      }
+      .media .wide img {
+        border-radius: 8px;
+        border: 1px solid var(--line);
+      }
+      .media .tall img {
+        max-height: 420px;
+        width: auto;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+      }
+      .sound {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        font: 10px var(--mono);
+        background: rgba(0, 0, 0, 0.6);
+        color: #ddd;
+        padding: 3px 7px;
+        border-radius: 99px;
+        pointer-events: none;
+      }
+
+      footer {
+        padding: 64px 0 120px;
+        color: var(--faint);
+        font-size: 13px;
+      }
+
+      /* Not enough margin for the dates: put them above the titles */
+      @media (max-width: 1100px) {
+        .entry time {
+          position: static;
+          display: block;
+          width: auto;
+          text-align: left;
+          margin-bottom: 4px;
+        }
+      }
+      @media (max-width: 900px) {
+        nav.rail {
+          display: none;
+        }
+        .wrap {
+          padding: 0 20px;
+        }
+        .media .phone {
+          width: calc(50% - 8px);
+        }
+        .media .big {
+          --w: calc(100vw - 40px);
+          margin-left: calc((100% - var(--w)) / 2);
+        }
+        .media .big .box {
+          padding: 16px;
+        }
+      }
+      @media print {
+        nav.rail {
+          display: none;
+        }
+        article.entry {
+          break-inside: avoid;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      /* ─────────────────────────────────────────────────────────────────────
+   THE CONTENT. Edit here: everything on the page is built from these two lists.
+
+   PHASES: the sections of the page (and the progress bar), in order. weeks is no longer shown.
+   ENTRIES: one per idea or change, in date order within each phase.
+     phase  – the id of the phase it belongs to
+     date   – shown as written
+     title  – the change or idea explored
+     text   – 1–3 sentences, in your words
+     after  – optional text shown below the media
+     lists  – optional bulleted lists, one under another: [{ heading, items: [...] }]; start an item with * to highlight it
+     media  – files in media/. Optional settings after the path:
+              ' | caption text'   a small caption underneath
+              recordings (.mp4) loop silently; add '#sound' to the path to give one play controls with sound
+              add '#loop' as well ('#sound#loop') to also autoplay it muted and loop; the controls unmute it
+              add '#big' to any image or recording to show it in a full-width box across the page
+              app/… screenshots and recordings always show in the iPhone bezel, one shared full-width box per entry
+              add '#phones' to an exported image of phones in the bezel (like the canvas examples) to size them the same
+              figma/… slides show wide; everything else is shown as a phone screen
+   ───────────────────────────────────────────────────────────────────── */
+      const PHASES = [
+        {
+          id: "ideation",
+          name: "Project brainstorming",
+          dates: "Sep 21 – Oct 4",
+          weeks: [1, 2],
+        },
+        {
+          id: "foundations",
+          name: "Foundations",
+          dates: "Oct 5 – Oct 18",
+          weeks: [3, 4],
+        },
+        {
+          id: "v1",
+          name: "v1 • Canvas-based",
+          dates: "Oct 16 – Oct 24",
+          weeks: [5, 5],
+        },
+        {
+          id: "v2",
+          name: "v2 • Post-based",
+          dates: "Oct 24 – Nov 15",
+          weeks: [6, 8],
+        },
+        {
+          id: "memories",
+          name: "Memories",
+          dates: "Nov 16 – Nov 22",
+          weeks: [9, 9],
+        },
+        {
+          id: "replay",
+          name: "v3 • Playback Experience + Tidying",
+          dates: "Nov 22 – Dec 15",
+          weeks: [10, 13],
+        },
+      ];
+
+      const ENTRIES = [
+        // Ideation
+        {
+          phase: "ideation",
+          date: "Sep 21",
+          title: "Brainstorming project ideas",
+          text: "I had some UX idea and personal/fun ideas. I considered three of them: a design-system-first design tool, an end-to-end product platform, and a digital life journal.",
+          lists: [
+            {
+              heading: "UX ideas",
+              items: [
+                "AI x Design. What’s the role of AI in UX design? Humans? What does it mean (and take) to be a UX designer in 2026?",
+                "The future of design tools / reimagining end-to-end product processes. A platform that can manage the end-to-end process of a project (design, content, and development + QA).",
+                "A tool to document why decisions were made, not just what.",
+                "Design system link design and devs.",
+                "Research: an interface/product that respects fragmented attention, does not require or assume full loyalty and attention.",
+                "A new design tool for products. Separate design system creation (creating things from scratch) and putting them together to create screens. Tasks: design system, product areas, prototyping/flows/experience.",
+                "Figma feature: creating different versions of one screen.",
+              ],
+            },
+            {
+              heading: "Personal/fun ideas",
+              items: [
+                "A lamp",
+                "A recipe book, but personal (less commercial feel, more homey, generational). Mimicking how recipes are passed down, including the significance of the recipes themselves.",
+                "Furniture / woodworking",
+                "The most holistic design case study (psychology + tech + UX design + AI + business)",
+                "A process book creator. Modular format, polished by default. Shareable.",
+                "*A journal–digital, but not. Addresses these issues: wanting to hand-write but not have it saved digitally. Wanting to notice patterns across time. Wanting to embed quotes, images, songs, notes, etc. Solution for quick thoughts.",
+                "Community connection/messaging. Group chats, channels, share photos, events, polls, etc.",
+                "UI/UX for smart glasses (by Apple)",
+              ],
+            },
+          ],
+          media: [],
+        },
+        {
+          phase: "ideation",
+          date: "Oct 4",
+          title: "I chose the digital journal",
+          text: "The aim was to create a home for things we want to keep record of, as right now, we keep pieces of memories in different places (Photos, Spotify, Notes, etc.)",
+          media: [],
+        },
+
+        // Foundations
+        {
+          phase: "foundations",
+          date: "Oct 5 – 18",
+          title: "Thinking about the organizing principle",
+          text: "To start, I started by thinking about the main organizing principle: group memories by time? By type of entry? I also considered how to capture the weight of things that users might post (how to make them come alive when looking back).",
+          media: [],
+        },
+        {
+          phase: "foundations",
+          date: "Oct 18",
+          title: "Privacy x design",
+          text: "All journal entries are encrypted on the phone before they sync, and the app works offline. I also considered if I should build it around a social network, but decided to focus on the personal experience first.",
+          media: [],
+        },
+
+        // v1
+        {
+          phase: "v1",
+          date: "Oct 16 – 20",
+          title: "Building a canvas for each day",
+          text: "In the first format of the journal, each day was a board that the user would fill with widget-like objects (songs, photos, notes, stamps, captions). It was meant to give users a raw canvas to creatively capture their days.",
+          after:
+            "As I was testing it though, I realized that it made each day feel like a design task I had to repeat daily so I sought out another approach to the journal.",
+          media: ["figma/v1-canvas-examples.jpg#phones", "figma/v1-widgets.svg#big"],
+        },
+
+        // v2
+        {
+          phase: "v2",
+          date: "Oct 24",
+          title: "Instead of canvases being the smallest unit of information, posts are",
+          text: "I got rid of the idea of everything you post from a day getting added to that day's canvas. Instead, each post stands on its own. This takes the pressure off for the user to curate a canvas that accurately and beautifully captures their days. It also shifts the focus more on to individual memories rather than entire days.",
+          media: ["app/v2-feed.jpg | Feed of posts"],
+        },
+        {
+          phase: "v2",
+          date: "Oct 26",
+          title: "Photo map and song albums stack",
+          text: "I added a randomly scattered photos map and a songs page (two other ways to look back).",
+          media: ["app/v2-photos.jpg", "app/v2-album-stack.jpg"],
+        },
+        // {
+        //   phase: "v2",
+        //   date: "Nov 1 – 4",
+        //   title: "Feed zoom levels",
+        //   text: "Pinching between one and several columns. Back to one column three days later.",
+        //   media: ["app/v2-feed-zoom.mp4"],
+        // },
+        {
+          phase: "v2",
+          date: "Nov 4 – 9",
+          title: "Collections",
+          text: "Name a group of posts. Each collection opens on its photos scattered on a map, with its songs and notes in a sheet underneath.",
+          media: [
+            "app/v2-collections-home.jpg",
+            "app/v2-collection-map.jpg",
+            "app/v2-collection-sheet.jpg",
+          ],
+        },
+        {
+          phase: "v2",
+          date: "Nov 1",
+          title: "Connecting to Spotify",
+          text: "Instead of making users manually paste in Spotify links, I connected the app to their Spotify account so it can detect what they're listening to. Users can add the song that's playing with one tap on \"Now Playing on Spotify\".",
+          media: ["app/v2-spotify-now-playing.jpg"],
+        },
+
+        // Memories
+        {
+          phase: "memories",
+          date: "Nov 16",
+          title: "Professor meeting w/ Bolor Amgalan: Memories",
+          text: "For my professor meeting, I met with Bolor, and she helped me get started on thinking about what differentiated my app from other journaling apps by encouraging me to focus on the memory aspect more. Specifically, how do people remember memories, and how might I digitally recreate that experience?",
+          media: [],
+        },
+        {
+          phase: "memories",
+          date: "Nov 16",
+          title: "Color filters",
+          text: "I explored filtering photos on the map by color. However, I didn't see it adding much value to how people experienced those photos, so I got rid of it.",
+          media: ["app/hidden-color-filters.mp4"],
+        },
+        {
+          phase: "memories",
+          date: "Nov 16 – 17",
+          title: "Songs attached to photos",
+          text: "At this point, I also made it so that users could attach songs to photos, and with the Spotify connection, in the New Photo sheet, you can add the song you're listening to directly to that photo. I got the functionality down and then improved the UI later on.",
+          media: ["app/m-now-playing.jpg"],
+        },
+        {
+          phase: "memories",
+          date: "Nov 21",
+          title: "Tap to go from the map to the feed",
+          text: "I got rid of the Photo Map page, and turned it into the general Posts page, but at that point was only accounting for photos in the map. I added a tap gesture where tapping on something in the map takes you to the feed.",
+          media: [
+            "app/m-shared-photo-glide.mp4",
+          ],
+        },
+        {
+          phase: "memories",
+          date: "Nov 21",
+          title: "Dual column feed",
+          text: "To explore how to incorporate songs and notes into the map, I tried a dual column feed where swiping to the left from the dot timeline bar would show the song and note for that post. However, it didn't feel like a good use of space on the right side (too much empty, unused space) so I got rid of it.",
+          media: ["app/hidden-dual-column.mp4", "app/m-dual-column.jpg"],
+        },
+
+        // Replay · looking back · polish
+        {
+          phase: "replay",
+          date: "Nov 22",
+          title: "First iteration of the collection playback experience",
+          text: "To make the collections become more interactive, I added a playback experience where the map cycles through the posts.",
+          media: ["app/r2-step-in-place.mp4"],
+        },
+        {
+          phase: "replay",
+          date: "Nov 30 – Dec 2",
+          title: "Post page exploration",
+          text: "I really wanted to nail the experience of quickly looking through past posts. I tried out a single-column feed with a bulge towards the center, a dense map with a lens that enlarges the posts where the finger touched the screen, and a small grid that enlarged individual photos. Pinching out turned the view into a single-column feed.",
+          media: [
+            "app/l-dots.mp4 | Single-column curved feed",
+            "app/l-lens.mp4 | Dense map with lens",
+            "app/l-grid.mp4 | Dense map with selective zoom and post timeline",
+          ],
+        },
+        {
+          phase: "replay",
+          date: "Dec 7",
+          title: "Posting many photos at once",
+          text: "On this day, I opened the app and all my entries had been deleted. I still don't know the cause, but I took that as an opportunity to redo the onboarding process and make it easier for users to add multiple photos at once. Now, you can select many photos and choose to post them together or one post each. Also, previously, posts just used the date of the post, but now this adds the option to use the date of the photo.",
+          media: [
+            "app/p-batch-posting.mp4",
+          ],
+        },
+        {
+          phase: "replay",
+          date: "Dec 9 – 14",
+          title: "Premade collections",
+          text: "I added some premade collections like “This past week”, “Morning” etc. I dropped the morning one but added back similar functionality later on with the filters.",
+          media: ["app/premade.jpg"],
+        },
+        {
+          phase: "replay",
+          date: "Dec 12 – 14",
+          title: "Playback experience with sound",
+          text: "Songs in the collection playback experience",
+          media: ["app/r3-playback-sound.mp4#sound#loop"],
+        },
+        {
+          phase: "replay",
+          date: "Dec 14",
+          title: "Back to the map",
+          text: "I decided that the map view of the Posts page had the best solution to quickly skimming through past posts. I also added filters by post type and time of day to narrow the search.",
+          media: ["app/l-map-final.mp4", "app/l-filters.mp4"],
+        },
+        {
+          phase: "replay",
+          date: "Dec 14",
+          title: "Feeds that play",
+          text: "The feed now plays audio too, instead of just the Collection playback experience.",
+          media: ["app/r4-feed-sound.mp4#sound#loop"],
+        },
+        {
+          phase: "replay",
+          date: "Dec 14",
+          title: "Loading animation",
+          text: "Since the dev build app takes some time to load, I added a loading animation that shows that the logo is meant to mimic the direction of a timeline.",
+          media: ["app/p-loading.mp4"],
+        }
+      ];
+    </script>
+
+    <nav class="rail" aria-label="Phases">
+      <a class="home" href="#top" aria-label="Back to the top"
+        ><img src="media/ito-mark.png" alt=""
+      /></a>
+      <div class="segs" id="segs"></div>
+    </nav>
+
+    <main id="top">
+      <div class="wrap">
+        <header class="hero">
+          <div class="kicker">
+            Rebecca Choi · ARTG 4550 Design Degree · Fall 2026
+          </div>
+          <h1><img class="logo" src="media/ito-logo.png" alt="ito" /></h1>
+          <p class="lede">
+            Post photos, songs and notes as they happen, and
+            come back to them as memories
+          </p>
+        </header>
+        <div id="phases"></div>
+      </div>
+    </main>
+
+    <script>
+      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const mediaHTML = (item) => {
+        const [spec, caption] = item.split("|").map((s) => s.trim());
+        const sound = /#sound\b/.test(spec),
+          matched = /#phones\b/.test(spec),
+          big = matched || /#big\b/.test(spec);
+        const raw = spec.replace(/#(sound|big|phones)\b/g, ""),
+          path = "media/" + raw;
+        const cap = caption ? `<figcaption>${esc(caption)}</figcaption>` : "";
+        if (big) {
+          const el = /\.mp4$/.test(path)
+            ? `<video src="${path}" autoplay muted loop playsinline preload="metadata"></video>`
+            : `<img src="${path}" alt="${esc(caption || "")}" loading="lazy">`;
+          return `<figure class="big${matched ? " matched" : ""}"><div class="box">${el}</div>${cap}</figure>`;
+        }
+        if (raw.startsWith("figma/")) {
+          const cls = /w4-widget/.test(raw)
+            ? "tall"
+            : "slide";
+          return `<figure class="${cls}"><img src="${path}" alt="${esc(caption || "")}" loading="lazy">${cap}</figure>`;
+        }
+        if (/design-system/.test(raw))
+          return `<figure class="wide"><img src="${path}" alt="" loading="lazy">${cap}</figure>`;
+        const inner = /\.mp4$/.test(path)
+          ? sound
+            ? `<video src="${path}" controls playsinline preload="metadata"></video><span class="sound">(volume up)</span>`
+            : `<video src="${path}" autoplay muted loop playsinline preload="metadata"></video>`
+          : `<img src="${path}" alt="${esc(caption || "")}" loading="lazy">`;
+        return `<figure class="phone"><div class="frame">${inner}</div>${cap}</figure>`;
+      };
+
+      // App screenshots and recordings: in the iPhone bezel, all of an entry's together in one full-width box.
+      const isPhone = (item) => /^app\//.test(item.trim()) && !/design-system/.test(item);
+      const deviceHTML = (item) => {
+        const [spec, caption] = item.split("|").map((s) => s.trim());
+        const sound = /#sound\b/.test(spec),
+          loop = /#loop\b/.test(spec),
+          path = "media/" + spec.replace(/#\w+\b/g, "");
+        const screen = /\.mp4$/.test(path)
+          ? sound
+            ? `<video src="${path}" controls${loop ? " autoplay muted loop" : ""} playsinline preload="metadata"></video>`
+            : `<video src="${path}" autoplay muted loop playsinline preload="metadata"></video>`
+          : `<img src="${path}" alt="${esc(caption || "")}" loading="lazy">`;
+        const tag = sound ? `<span class="sound-tag">${caption ? " · " : ""}(volume up)</span>` : "";
+        const cap = caption || sound ? `<figcaption>${caption ? esc(caption) : ""}${tag}</figcaption>` : "";
+        return `<figure class="device-fig"><div class="device"><div class="screen">${screen}</div><img class="bezel" src="media/iphone-17-pro.png" alt=""></div>${cap}</figure>`;
+      };
+      const mediaBlock = (items) => {
+        const out = [], phones = [];
+        items.forEach((it) => {
+          if (isPhone(it)) {
+            if (!phones.length) out.push(null);
+            phones.push(deviceHTML(it));
+          } else out.push(mediaHTML(it));
+        });
+        return out
+          .map((x) => x ?? `<figure class="big"><div class="box phones">${phones.join("")}</div></figure>`)
+          .join("");
+      };
+
+      phases.innerHTML = PHASES.map(
+        (p) => `
+    <section class="phase" id="${p.id}">
+      <div class="phase-title"><h2>${p.name}</h2><span>${p.dates}</span></div>
+      ${ENTRIES.filter((e) => e.phase === p.id)
+        .map(
+          (e) => `
+        <article class="entry">
+          <time>${e.date}</time>
+          <div>
+            <h3>${esc(e.title)}</h3>
+            <p>${esc(e.text)}</p>
+            ${e.lists ? `<div class="lists">${e.lists.map((l) => `<div><h4>${esc(l.heading)}</h4><ul>${l.items.map((i) => (i.startsWith("*") ? `<li class="hl">${esc(i.slice(1))}</li>` : `<li>${esc(i)}</li>`)).join("")}</ul></div>`).join("")}</div>` : ""}
+            ${e.media.length ? `<div class="media">${mediaBlock(e.media)}</div>` : ""}
+            ${e.after ? `<p class="after">${esc(e.after)}</p>` : ""}
+          </div>
+        </article>`,
+        )
+        .join("")}
+    </section>`,
+      ).join("");
+
+      // Progress rail: a segment per phase, sized to its section, filling as you read through it.
+      segs.innerHTML = PHASES.map(
+        (p) =>
+          `<a class="p" href="#${p.id}" aria-label="${p.name}, ${p.dates}"><span class="fill"></span><span class="tip">${p.name}<small>${p.dates}</small></span></a>`,
+      ).join("");
+      const links = [...segs.children];
+      const secs = PHASES.map((p) => document.getElementById(p.id));
+      const progress = () => {
+        // The reading point runs from the top of the window (page top) to its bottom (page end), so the last section fills too.
+        const max = document.documentElement.scrollHeight - innerHeight;
+        const y = scrollY + innerHeight * (max > 0 ? scrollY / max : 0);
+        secs.forEach((s, i) => {
+          const f = Math.min(1, Math.max(0, (y - s.offsetTop) / s.offsetHeight));
+          links[i].firstChild.style.transform = `scaleY(${f})`;
+          links[i].classList.toggle("on", f > 0 && f < 1);
+        });
+      };
+      new ResizeObserver(() => {
+        secs.forEach((s, i) => (links[i].style.flexGrow = s.offsetHeight));
+        progress();
+      }).observe(phases);
+      addEventListener("scroll", progress, { passive: true });
+      addEventListener("resize", progress);
+      // The label follows the pointer along tall segments.
+      links.forEach((a) =>
+        a.addEventListener("mousemove", (e) => {
+          a.querySelector(".tip").style.top =
+            e.clientY - a.getBoundingClientRect().top + "px";
+        }),
+      );
+    </script>
+  </body>
+</html>
