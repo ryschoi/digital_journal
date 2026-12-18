@@ -2,6 +2,38 @@
 
 An end-to-end encrypted, offline-first journal for iOS, Android and web, built from one codebase (Expo + Supabase + TypeScript). Product details are in [PRODUCT.md](PRODUCT.md).
 
+## Try it on your phone
+
+The quickest way is **Expo Go**, a free app that runs this project straight from a computer. The project's database settings are already in the repo (`.env`), so there's nothing to set up. You need a computer with [Node.js](https://nodejs.org) (version 20 or later) and [Git](https://git-scm.com), and an iPhone or Android phone.
+
+1. **On your phone,** install **Expo Go** from the App Store or Google Play.
+2. **On your computer,** open a terminal and get the code:
+   ```sh
+   git clone https://github.com/ryschoi/digital_journal.git
+   cd digital_journal
+   npm install
+   ```
+3. **Start it:**
+   ```sh
+   npx expo start
+   ```
+   A QR code appears in the terminal.
+4. **Open it on your phone.** Make sure the phone is on the same Wi-Fi as the computer.
+   - **iPhone:** scan the QR code with the Camera app and tap the banner to open it in Expo Go.
+   - **Android:** open Expo Go and tap **Scan QR code**.
+
+   The first load takes a minute while the app is sent over.
+5. **Create an account** on the sign-in screen with your email and a password (if a confirmation email arrives, click its link, then sign in). Write down the 24-word recovery phrase it shows. Then tap **+** to post a photo, song or note. Your posts are encrypted with your password before they leave the phone, so nobody else, including the author, can read them.
+
+**If it won't connect.** Campus and office Wi-Fi often stop devices from reaching each other. Stop the server (Ctrl+C) and start it through a tunnel instead, then scan the new QR code (say yes if it asks to install `@expo/ngrok`):
+```sh
+npx expo start --tunnel
+```
+
+**Good to know.** Spotify's Now Playing is hidden unless a Spotify app is set up (see below), but songs can still be added by pasting a Spotify or Apple Music link. If Expo Go says the project needs a different version, it's because Expo Go only runs the latest Expo SDK. In that case, ask for an install link to a preview build instead (see [Builds](#builds-eas)).
+
+**Without an account:** create `.env.local` containing `EXPO_PUBLIC_LOCAL_ONLY=true` and start the server again. The app opens straight to an empty journal, and posts stay on that phone only (see Local-only mode below).
+
 ## Setup
 
 1. **Install dependencies**
@@ -10,7 +42,7 @@ An end-to-end encrypted, offline-first journal for iOS, Android and web, built f
    ```
 2. **Create a Supabase project** at [supabase.com](https://supabase.com). The free tier is fine.
 3. **Create the database table.** In the Supabase dashboard, open **SQL Editor** and run each file in [`supabase/migrations/`](supabase/migrations/) in order: `0001_entries.sql` creates the table, and `0002_entries_grants.sql` lets signed-in users reach it (new Supabase projects don't expose tables to the API by default).
-4. **Add your keys.** Copy `.env.example` to `.env.local` and fill in the values from **Project Settings → API**.
+4. **Add your keys.** The committed `.env` points at the author's Supabase project. To use your own, copy `.env.example` to `.env.local` and fill in the values from **Project Settings → API**; `.env.local` overrides `.env`. Only ever put the publishable key in either file, never a secret key.
 5. **Email confirmation (optional for development).** Supabase requires new users to confirm their email by default. To skip that while developing, turn off **Authentication → Sign In / Providers → Email → Confirm email**.
 6. **Run the app**
    ```sh
