@@ -167,7 +167,8 @@ function Letter({ clock, phase, from, to, spread }: { clock: SharedValue<number>
 
 const SPLASH = require('../../assets/splash-icon.png');
 
-const Mark = () => (
+/** The resting "ito" mark, as on the native launch screen. */
+export const Mark = () => (
   <Image source={SPLASH} style={{ width: SIZE, height: SIZE }} accessibilityLabel="ito" />
 );
 
