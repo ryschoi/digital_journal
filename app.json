@@ -2,6 +2,7 @@
   "expo": {
     "name": "Journal",
     "slug": "digital-journal",
+    "owner": "ryschoi",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -51,11 +52,17 @@
       ],
       "@react-native-community/datetimepicker",
       "expo-sharing",
-      "expo-audio"
+      "expo-audio",
+      "expo-asset"
     ],
     "scheme": "journal",
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "c260c92b-3246-4027-8c79-2826d48f6458"
+      }
     }
   }
 }
